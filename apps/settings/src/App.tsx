@@ -394,6 +394,7 @@ export function App() {
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
+    { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
     { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
     { section: "bar", label: t.clockIcon, target: "bar-clock", keywords: "clock icon reloj icono" },
     { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
@@ -668,6 +669,13 @@ export function App() {
         </Row>
       </Card>
       <Card id="bar-status" title={t.statusIcons}>
+        <Row label={t.keyboardLanguage} hint={t.keyboardLanguageHint}>
+          <Toggle label={t.keyboardLanguage}
+            checked={config.bar.statusIcons.some((e) => e.id === "kbLayout" && e.enabled)}
+            onChange={(enabled) => change({ bar: {
+              statusIcons: config.bar.statusIcons.map((e) => e.id === "kbLayout" ? { ...e, enabled } : e),
+            } })} />
+        </Row>
         <ListEditor items={config.bar.statusIcons} names={statusNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
@@ -777,6 +785,9 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
+        <DashboardMascotSource value={config.dashboard.mascot ?? ""}
+          label={t.dashboardMascot} hint={t.dashboardMascotHint} browse={t.dashboardMascotBrowse}
+          reset={t.dashboardMascotReset} onSave={(mascot) => change({ dashboard: { mascot } })} />
         <SubRow open={config.dashboard.enabled} label={t.dashboardSections}>
           <div className="dashboard-sections">
             {([
@@ -840,9 +851,6 @@ export function App() {
             ]}
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
-        <DashboardMascotSource value={config.dashboard.mascot ?? ""}
-          label={t.dashboardMascot} hint={t.dashboardMascotHint} browse={t.dashboardMascotBrowse}
-          reset={t.dashboardMascotReset} onSave={(mascot) => change({ dashboard: { mascot } })} />
       </Card>
       <Card id="launcher" title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>

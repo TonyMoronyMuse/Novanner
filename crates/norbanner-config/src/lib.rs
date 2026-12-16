@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -304,7 +304,8 @@ section!(
             ("lockStatus", true),
             ("audio", false),
             ("microphone", false),
-            ("kbLayout", false),
+            // Only shows with two or more keyboard layouts installed.
+            ("kbLayout", true),
             ("network", true),
             ("bluetooth", true),
             ("battery", true),
@@ -358,7 +359,8 @@ section!(
         media_style: String = "front".into(),
         /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
         performance_style: String = "rings".into(),
-        /// Local image/GIF path or an HTTPS URL for the Dashboard mascot.
+        /// Local image/GIF path or an HTTPS URL for the Dashboard mascot
+        /// (kept by the fork; upstream removed it in 0.1.94).
         mascot: String = String::new(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
@@ -389,7 +391,8 @@ section!(
 );
 
 section!(
-    /// Volume and brightness sliders on the right edge.
+    /// Volume and brightness sliders on the right edge (the left one when
+    /// the bar is on the right).
     Osd {
         enabled: bool = true,
         hide_delay: u32 = 2000,
@@ -874,6 +877,16 @@ section!(
 );
 
 impl Config {
+    /// Whether the bar shows the keyboard language, and so the shell (not
+    /// Windows) answers Win+Space.
+    #[must_use]
+    pub fn keyboard_switcher(&self) -> bool {
+        self.bar
+            .status_icons
+            .iter()
+            .any(|e| e.id == "kbLayout" && e.enabled)
+    }
+
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -930,6 +943,25 @@ impl Config {
                     enabled: true,
                 },
             );
+        }
+        // Version 3: the language indicator became the keyboard switcher,
+        // on by default; before, it did nothing and was off.
+        if self.version < 3 {
+            match self
+                .bar
+                .status_icons
+                .iter_mut()
+                .find(|e| e.id == "kbLayout")
+            {
+                Some(entry) => entry.enabled = true,
+                None => self.bar.status_icons.insert(
+                    0,
+                    Entry {
+                        id: "kbLayout".to_string(),
+                        enabled: true,
+                    },
+                ),
+            }
         }
         self.launcher.max_shown = self.launcher.max_shown.clamp(1, 20);
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
@@ -1288,6 +1320,26 @@ mod tests {
         assert_eq!(config.appearance.neon_height, 4.0);
         assert_eq!(config.appearance.neon_expand, 0.0);
         assert_eq!(config.appearance.neon_intensity, 2.0);
+    }
+
+    #[test]
+    fn the_keyboard_switcher_turns_on_once() {
+        let off = |version| {
+            let mut config = Config {
+                version,
+                ..Config::default()
+            };
+            for entry in &mut config.bar.status_icons {
+                entry.enabled = false;
+            }
+            config.sanitized()
+        };
+        // Saved by an older version: on, and saved as this one.
+        let config = off(2);
+        assert!(config.keyboard_switcher());
+        assert_eq!(config.version, CURRENT_VERSION);
+        // Turned off by the user since: it stays off.
+        assert!(!off(CURRENT_VERSION).keyboard_switcher());
     }
 
     #[test]

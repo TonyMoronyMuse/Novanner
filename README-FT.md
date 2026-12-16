@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.1.93+ft.3** (base Norbanner 0.1.93, commit upstream `47c1960`).
+Versión del fork: **0.1.94+ft.3** (base Norbanner 0.1.94, commit upstream `f337342`).
 
 ## Convivencia con el Norbanner original
 
@@ -98,14 +98,14 @@ la versión nueva; solo con su aprobación se fusionan en el fork, resolviendo
 conflictos con plugins/mascota/branding, y la base de versión sube en
 consecuencia (p. ej. `0.1.94+ft.N`).
 
-- Base actual: **0.1.93**, commit `47c1960` (2026-12-16).
+- Base actual: **0.1.94**, commit `f337342` (2026-12-16), fusionada con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota.
 - Revisado 2026-12-16: upstream va en **0.1.94** (commit `f337342`,
   2026-12-16) — idioma del teclado en la barra + Win+Espacio, tecla Windows
   abre el lanzador sobre apps de administrador, carpetas de apps como
   galería, arrastrar del escritorio a carpetas, volumen/brillo al lado
   opuesto, y **quita la mascota de la barra** (ojo: choca con nuestra
   mascota del dashboard, hay que resolverlo al fusionar).
-  **Pendiente de aprobación de Tony; ft.3 no lo fusiona.**
+  Aprobado por Tony el 2026-12-16 y fusionado en ft.3; la mascota se conservó (plumbing restaurado tras la eliminación upstream).
 
 ## Atribución
 

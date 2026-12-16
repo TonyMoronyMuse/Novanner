@@ -30,7 +30,8 @@ pub fn decode_large(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImag
     decode_sized(bytes, side, max_pixels)
 }
 
-/// Decode a bounded animation (or a still image as one frame) for UI use.
+/// Decode a bounded animation (kept by fork ft TonyMorony for the
+/// dashboard mascot; upstream removed it in 0.1.94) (or a still image as one frame) for UI use.
 /// Frames are scaled to the same maximum side and capped to keep user assets
 /// from consuming unbounded memory. The caller initializes COM.
 #[must_use]
@@ -99,6 +100,7 @@ pub fn decode_frames(
         (!images.is_empty()).then_some(images)
     }
 }
+
 
 fn decode_sized(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
     if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {

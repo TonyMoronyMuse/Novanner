@@ -6,7 +6,7 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [0.1.93+ft.3] — Norbanner ft TonyMorony
+## [0.1.94+ft.3] — Norbanner ft TonyMorony
 
 ### Español
 
@@ -16,8 +16,9 @@ copia la sección de la versión que se publica a la release de GitHub.
   instalador no sobrescribía los plugins en APPDATA y el *Página web* viejo
   de ft.1 (con iframe, muse.ai bloqueado) sobrevivió a ft.2.
 - Regla nueva: antes de cada cambio se revisa el Norbanner original y se le
-  dice a Tony qué trae; la fusión espera su aprobación. Upstream va en
-  0.1.94 (2026-12-16), aún sin fusionar.
+  dice a Tony qué trae; la fusión espera su aprobación. La 0.1.94 upstream
+  (2026-12-16) se fusionó con aprobación de Tony, conservando plugins, tema
+  Nova y la mascota (upstream la quitó; el fork la mantiene).
 
 ### English
 
@@ -26,8 +27,9 @@ copia la sección de la versión que se publica a la release de GitHub.
   keeping your config (URL, zoom, bar). The installer used to leave APPDATA
   plugins untouched, so ft.1's iframe-based *Página web* survived ft.2.
 - New rule: check upstream Norbanner before every fork change and tell Tony
-  what it brings; merging waits for his approval. Upstream is at 0.1.94
-  (2026-12-16), not merged yet.
+  what it brings; merging waits for his approval. Upstream 0.1.94
+  (2026-12-16) was merged with Tony's approval, keeping plugins, the Nova
+  theme and the mascot (upstream removed it; the fork keeps it).
 
 ## [0.1.93+ft.2] — Norbanner ft TonyMorony
 
@@ -51,6 +53,31 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Hideable top bar**: an eye button on the *Página web* bar; hidden,
   the page takes the whole card and the bar reappears on hover over
   the top strip. The state is remembered.
+## [0.1.94]
+
+### English
+
+- **Keyboard language in the bar**: with two or more layouts installed, the bar shows the one in use (ES, EN; LAA or ESP with both Spanish keyboards). Click it to open a bubble and change to another, or to add languages. Turn it off in Settings → Bar → Status icons.
+- **Win+Space is Norbanner's**: it goes to the next keyboard language (with Shift, the previous one) and shows the bubble instead of Windows' switcher.
+- **The Windows key opens the launcher over administrator apps too**: with Task Manager or similar in front, Windows kept the key and opened its own Start menu; Norbanner's launcher now takes its place.
+- **App folders open as a gallery**, and no longer overlap the window previews of other apps.
+- **Drag from the desktop into app folders**: onto a folder in the bar or into its open gallery.
+- **Volume and brightness on the side opposite the bar**: with the bar on the right they come out on the left, and the other way round. At an edge shared with another monitor, rest the pointer there for a moment.
+- Closing the launcher gives the keyboard back to the app you were using.
+- The battery panel has its background again.
+- The bar's mascot and its settings are gone.
+
+### Español
+
+- **Idioma del teclado en la barra**: con dos o más distribuciones instaladas, la barra muestra la que está en uso (ES, EN; LAA o ESP si tienes los dos teclados de español). Haz clic para abrir una burbuja y cambiar a otra, o para añadir idiomas. Se desactiva en Ajustes → Barra → Iconos de estado.
+- **Win+Espacio es de Norbanner**: pasa al siguiente idioma del teclado (con Mayús, al anterior) y muestra la burbuja en vez del selector de Windows.
+- **La tecla Windows abre el lanzador también sobre apps de administrador**: con el Administrador de tareas o similares delante, Windows se quedaba la tecla y abría su menú Inicio; ahora el lanzador de Norbanner ocupa su lugar.
+- **Las carpetas de apps se abren como una galería** y ya no se montan sobre las vistas previas de otras apps.
+- **Arrastra desde el escritorio a las carpetas de apps**: sobre una carpeta de la barra o dentro de su galería abierta.
+- **Volumen y brillo en el lado opuesto a la barra**: con la barra a la derecha salen a la izquierda, y viceversa. En un borde compartido con otro monitor, deja el puntero quieto un momento.
+- Al cerrar el lanzador, el teclado vuelve a la app que estabas usando.
+- El panel de la batería vuelve a tener fondo.
+- Se han quitado la mascota de la barra y sus ajustes.
 
 ## [0.1.93]
 
