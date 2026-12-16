@@ -1,6 +1,7 @@
 //! The panel listing an app's open windows, out of the bar beside the app's
 //! tile while the pointer rests on it: a picture of each window (taken when
-//! the panel opens) and its title. Click a row to bring that window
+//! the panel opens) and its title — or only one of the two, when
+//! `bar.windowPreview` says so (`ambas` | `texto` | `miniatura`, fork). Click a row to bring that window
 //! forward, or its ✕ to close it. When the app is the one playing music,
 //! the window pictures give way to a small player (the cover, the song, its
 //! bars and the buttons), with the ✕ beside the app's name.
@@ -26,7 +27,22 @@ fn thumb_size(ui: &Ctx) -> (f32, f32) {
 }
 
 fn row_height(ui: &Ctx) -> f32 {
-    thumb_size(ui).1 + ui.t.padding.small * 2.0
+    if solo_texto(ui) {
+        // A compact list: one title line per window.
+        ui.t.bar_inner * 0.95
+    } else {
+        thumb_size(ui).1 + ui.t.padding.small * 2.0
+    }
+}
+
+/// Fork ft TonyMorony: `bar.windowPreview` — `texto` drops the picture,
+/// `miniatura` drops the title beside it, `ambas` is the classic panel.
+fn solo_texto(ui: &Ctx) -> bool {
+    ui.config.bar.window_preview == "texto"
+}
+
+fn solo_miniatura(ui: &Ctx) -> bool {
+    ui.config.bar.window_preview == "miniatura"
 }
 
 fn header_height(ui: &Ctx) -> f32 {
@@ -53,8 +69,21 @@ pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
         ui.config.bar.side,
         norbanner_config::Side::Top | norbanner_config::Side::Bottom
     );
-    let base = if horizontal { 310.0 } else { 380.0 };
-    let w = base * (t.bar_inner / 44.0) + t.padding.medium * 2.0;
+    let base = if solo_texto(ui) {
+        300.0
+    } else if solo_miniatura(ui) {
+        // Just the picture (and the close button over its corner).
+        136.0 * (t.bar_inner / 44.0) + t.padding.medium * 2.0 + t.spacing.small
+    } else if horizontal {
+        310.0
+    } else {
+        380.0
+    };
+    let w = if solo_miniatura(ui) {
+        base
+    } else {
+        base * (t.bar_inner / 44.0) + t.padding.medium * 2.0
+    };
     // The playing app: its name and the player, no window pictures.
     let body = if app.and_then(|a| playing(ui.state, a)).is_some() {
         controls_height(ui) + t.spacing.small
@@ -71,6 +100,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
     let pal = *ui.pal;
     let (a, b) = (pal.primary, pal.tertiary);
     let ctx = ui.ctx();
+    let texto = solo_texto(&ctx);
+    let miniatura = solo_miniatura(&ctx);
     let header_h = header_height(&ctx);
     let row_h = row_height(&ctx);
     let (tw, th) = thumb_size(&ctx);
@@ -178,8 +209,10 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
             Action::CloseWindow(hwnd),
         );
         // The window's picture, or the app's icon until there is one (and
-        // for minimized windows, which cannot draw themselves).
+        // for minimized windows, which cannot draw themselves). In
+        // `texto` mode there is no picture: the title takes the row.
         let thumb = Rect::new(row.x + t.padding.medium, row.y + (row.h - th) / 2.0, tw, th);
+        if !texto {
         match ui.state.previews.get(&hwnd) {
             Some((key, image)) => {
                 let (iw, ih) = (image.width as f32, image.height as f32);
@@ -202,28 +235,35 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
                 }
             }
         }
+        }
         let mut title = norbanner_shell::tracker::title(hwnd);
         if title.trim().is_empty() {
             title.clone_from(&name);
         }
-        let text_x = thumb.right() + t.spacing.medium;
-        ui.p.text(
-            &title,
-            Rect::new(
-                text_x,
-                row.y + t.padding.small,
-                close.x - text_x - t.spacing.small,
-                row.h - t.padding.small * 2.0,
-            ),
+        if !miniatura {
+            let text_x = if texto {
+                row.x + t.padding.medium
+            } else {
+                thumb.right() + t.spacing.medium
+            };
+            ui.p.text(
+                &title,
+                Rect::new(
+                    text_x,
+                    row.y + t.padding.small,
+                    close.x - text_x - t.spacing.small,
+                    row.h - t.padding.small * 2.0,
+                ),
             TextStyle::new(t.font.smaller)
                 .weight(if is_front { 600.0 } else { 400.0 })
                 .wrap(),
-            if is_front {
-                pal.on_surface
-            } else {
-                pal.on_surface_variant
-            },
-        );
+                if is_front {
+                    pal.on_surface
+                } else {
+                    pal.on_surface_variant
+                },
+            );
+        }
         y += row_h;
     }
 }

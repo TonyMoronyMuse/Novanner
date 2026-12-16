@@ -314,6 +314,9 @@ section!(
         clock: BarClock = BarClock::default(),
         scroll_actions: ScrollActions = ScrollActions::default(),
         popouts: BarPopouts = BarPopouts::default(),
+        /// Fork ft TonyMorony: what the open-app preview panel shows per
+        /// window: `ambas` (thumbnail and title), `texto` or `miniatura`.
+        window_preview: String = "ambas".into(),
         /// Apps pinned to the bar, in order (`shell:AppsFolder\…` ids or
         /// program paths). Unset, the bar shows Windows' taskbar pins; the
         /// first pin or unpin in the bar starts this list from them.
@@ -472,6 +475,15 @@ section!(
         /// Fork ft TonyMorony: which web plugin a `plugin` widget shows
         /// (the folder name under `plugins\` in the data directory).
         plugin: String = String::new(),
+        /// Fork ft TonyMorony: which instance of that plugin this widget
+        /// is. Each instance keeps its own plugin config
+        /// (`plugins\<id>\instancias\<instancia>.json`), so several
+        /// *Página web* cards can show different pages. Empty in files
+        /// from before ft.4: the shell assigns ids on load, the first
+        /// widget of each plugin becoming `principal` (it inherits the
+        /// old per-plugin `config.json`).
+        #[serde(skip_serializing_if = "String::is_empty")]
+        instancia: String = String::new(),
     }
 );
 
@@ -736,6 +748,7 @@ fn plugin_widget(plugin: &str, x: f32, y: f32, width: f32, height: f32) -> Widge
         kind: "plugin".into(),
         style: "web".into(),
         plugin: plugin.into(),
+        instancia: "principal".into(),
         x,
         y,
         width,
@@ -873,6 +886,10 @@ section!(
         services: Services = Services::default(),
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
+        /// Fork ft TonyMorony: plugin ids switched off in Settings →
+        /// Plugins. Their widgets stay placed but do not render.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        plugins_desactivados: Vec<String> = Vec::new(),
     }
 );
 
@@ -912,6 +929,9 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        if !matches!(self.bar.window_preview.as_str(), "ambas" | "texto" | "miniatura") {
+            self.bar.window_preview = "ambas".into();
+        }
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {

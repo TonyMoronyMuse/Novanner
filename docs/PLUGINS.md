@@ -7,7 +7,7 @@ dentro de una tarjeta (widget) del escritorio. Sin compilar nada, sin DLL,
 sin frameworks: HTML, CSS y JavaScript normales.
 
 El host inyecta un objeto `window.NorbannerFt` con el tema actual del shell,
-una config persistente por plugin y unas pocas funciones del sistema
+una config persistente por instancia y unas pocas funciones del sistema
 (abrir URLs, lanzar apps, leer/escribir archivos), estas últimas protegidas
 por permisos declarados en el manifest.
 
@@ -60,7 +60,7 @@ Cada plugin instalado vive en su propia carpeta:
 
 | Campo | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
-| `id` | string | Sí | Identificador único, en minúsculas y sin espacios (`a-z`, `0-9`, `-`). Debe coincidir con el nombre de la carpeta. Es también la clave de la config persistente. |
+| `id` | string | Sí | Identificador único, en minúsculas y sin espacios (`a-z`, `0-9`, `-`). Debe coincidir con el nombre de la carpeta.  |
 | `nombre` | string | Sí | Nombre visible en la lista de widgets de Configuración. |
 | `descripcion` | string | No | Frase corta que explica qué hace el plugin. |
 | `version` | string | No | Versión del plugin, p. ej. `"1.0.0"`. |
@@ -71,7 +71,7 @@ Cada plugin instalado vive en su propia carpeta:
 | `permisos` | string[] | No | Permisos que pide el plugin (ver §5). Sin permiso, la función correspondiente rechaza la promesa. Pide solo los que uses. |
 | `rutasPermitidas` | string[] | No | Carpetas bajo las que `leerArchivo`/`escribirArchivo` pueden trabajar (ver §5). Admite variables como `%APPDATA%`. |
 | `tipo` | string | No | `"html"` (por defecto): tu HTML es toda la tarjeta. `"web"`: tu HTML es solo la barra de controles (52 px) y el shell carga `url` en su propio WebView2 debajo, sin iframe (ver §3.1). |
-| `url` | string | Solo `tipo:"web"` | Página inicial de la vista web. La URL guardada en la config del plugin manda sobre esta. |
+| `url` | string | Solo `tipo:"web"` | Página inicial de la vista web. La URL guardada en la config de la instancia manda sobre esta. |
 | `zoom` | número | Solo `tipo:"web"` | Zoom inicial en % (25–300). El guardado en config manda. |
 
 ## 3. La API `window.NorbannerFt`
@@ -197,7 +197,7 @@ el login funcionan como en un navegador, y la sesión persiste en
 puente `NorbannerFt` **no** se inyecta en la página, solo en tu barra.
 
 La barra maneja la vista con `vistaWeb(obj)`, que resuelve el estado
-`{ url, zoom, barraVisible }` (también persistido en tu `config.json`):
+`{ url, zoom, barraVisible }` (también persistido en la config de tu instancia):
 
 ```js
 await NorbannerFt.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
@@ -288,8 +288,17 @@ activar el plugin. Sin el permiso declarado, la función rechaza siempre.
 
 ## 6. Config persistente
 
-Cada plugin tiene un objeto de config propio, guardado por el host y
-entregado en `NorbannerFt.config` al cargar. Tú decides su forma:
+Cada **instancia** tiene un objeto de config propio, guardado por el
+host y entregado en `NorbannerFt.config` al cargar. Cada tarjeta que
+el usuario coloca es una instancia independiente (su id va en
+`NorbannerFt.instancia` y en el campo `instancia` del widget en
+`shell.json`); su config vive en
+`plugins\<id>\instancias\<instancia>.json`, así dos tarjetas del mismo
+plugin no se pisan (p. ej. dos *Página web* con enlaces distintos). La
+primera tarjeta de cada plugin es la instancia `principal` y hereda el
+`config.json` de versiones anteriores a ft.4. Ojo: el perfil WebView2
+de los plugins `tipo:"web"` sí es compartido por plugin (un solo
+login para todas sus tarjetas). Tú decides la forma de la config:
 
 ```js
 // Al cargar: mezcla tus valores por defecto con lo guardado.
@@ -416,7 +425,7 @@ de ahí, añade permisos solo cuando los necesites.
 
 Para actualizar un plugin, sustituye los archivos de su carpeta y
 desactívalo/vuélvelo a activar (o reinicia el shell) para que recargue.
-Para desinstalarlo, desactívalo y borra su carpeta; su config persistente
+Para desinstalarlo, desactívalo en Configuración → Plugins ft y borra su carpeta; su config persistente
 se descarta con él.
 
 > Los plugins incluidos en el repositorio (`plugins/agrupacionia/` y

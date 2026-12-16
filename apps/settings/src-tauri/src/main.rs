@@ -73,6 +73,9 @@ struct PluginInfo {
     version: String,
     ancho: f32,
     alto: f32,
+    autor: String,
+    tipo: String,
+    incluido: bool,
 }
 
 #[tauri::command]
@@ -108,6 +111,12 @@ fn list_plugins() -> Vec<PluginInfo> {
             version: text_of("version"),
             ancho: manifest["ancho"].as_f64().unwrap_or(360.0) as f32,
             alto: manifest["alto"].as_f64().unwrap_or(280.0) as f32,
+            autor: text_of("autor"),
+            tipo: {
+                let tipo = text_of("tipo");
+                if tipo.is_empty() { "html".into() } else { tipo }
+            },
+            incluido: manifest["incluido"].as_bool().unwrap_or(false),
         });
     }
     out.sort_by(|a, b| a.nombre.cmp(&b.nombre));

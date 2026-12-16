@@ -10,7 +10,10 @@
 //! placeholder shows, so dragging and resizing stay native.
 //!
 //! The bridge is `window.NorbannerFt` (see `docs/PLUGINS.md`): theme,
-//! persistent per-plugin config, and permission-gated actions
+//! persistent per-instance config (each placed widget is an instance
+//! with its own `instancias\<instancia>.json`, so several *Página web*
+//! cards show different pages; the WebView2 profile stays shared per
+//! plugin, one login), and permission-gated actions
 //! (`lanzar-app`, `leer-archivo`, `escribir-archivo` with
 //! `rutasPermitidas` prefixes). Dropping a new folder in `plugins\`
 //! makes it appear in the editor toolbar without restarting; editing a
@@ -130,11 +133,58 @@ impl Manifest {
     fn has(&self, permiso: &str) -> bool {
         self.permisos.iter().any(|p| p == permiso)
     }
+    /// Legacy per-plugin config (before ft.4). Only the `principal`
+    /// instance still reads it, as migration; writes go per instance.
     fn config_path(&self) -> PathBuf {
         self.dir.join("config.json")
     }
+    /// This instance's own config file.
+    fn config_path_instancia(&self, instancia: &str) -> PathBuf {
+        self.dir
+            .join("instancias")
+            .join(format!("{}.json", instancia_segura(instancia)))
+    }
+    /// Loads an instance's config: its own file, or — for `principal`
+    /// only — the legacy per-plugin `config.json` it inherits.
+    fn cargar_config(&self, instancia: &str) -> serde_json::Value {
+        let leer = |path: &Path| {
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        };
+        leer(&self.config_path_instancia(instancia))
+            .or_else(|| {
+                (instancia == "principal").then(|| leer(&self.config_path())).flatten()
+            })
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+    /// Saves an instance's config, creating `instancias\` as needed.
+    fn guardar_config(&self, instancia: &str, config: &serde_json::Value) -> std::io::Result<()> {
+        let path = self.config_path_instancia(instancia);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(
+            path,
+            serde_json::to_string_pretty(config).unwrap_or_else(|_| "{}".into()),
+        )
+    }
     fn es_web(&self) -> bool {
         self.tipo == "web"
+    }
+}
+
+/// Instance ids become file names: keep them to a safe alphabet.
+fn instancia_segura(instancia: &str) -> String {
+    let limpia: String = instancia
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if limpia.is_empty() {
+        "principal".into()
+    } else {
+        limpia
     }
 }
 
@@ -241,8 +291,10 @@ fn copy_plugin(src: &Path, dst: &Path) {
         let from = entry.path();
         let to = dst.join(entry.file_name());
         if from.is_dir() {
-            copy_plugin(&from, &to);
-        } else if entry.file_name() != "config.json" {
+            if entry.file_name() != "instancias" {
+                copy_plugin(&from, &to);
+            }
+        } else if entry.file_name() != "config.json" && entry.file_name() != "instancias" {
             let _ = fs::copy(&from, &to);
         }
     }
@@ -251,6 +303,8 @@ fn copy_plugin(src: &Path, dst: &Path) {
 /// One plugin card the desktop wants on screen right now.
 pub struct Desired {
     pub plugin: String,
+    /// Which instance of the plugin this card is (its own config).
+    pub instancia: String,
     /// Overlay rectangle in physical virtual-screen pixels.
     pub rect: (i32, i32, i32, i32),
     /// The desktop layer that owns the overlay.
@@ -262,6 +316,7 @@ pub struct Desired {
 
 struct View {
     plugin: String,
+    instancia: String,
     manifest: Manifest,
     hwnd: HWND,
     owner: HWND,
@@ -330,9 +385,9 @@ pub struct PluginHost {
     manifests: Vec<Manifest>,
     scanned: Option<Instant>,
     tema_json: String,
-    /// Bridge requests from the pages: (plugin id, JSON message).
-    inbox: Receiver<(String, String)>,
-    outbox: Sender<(String, String)>,
+    /// Bridge requests from the pages: (plugin id, instance, JSON).
+    inbox: Receiver<(String, String, String)>,
+    outbox: Sender<(String, String, String)>,
 }
 
 impl Default for PluginHost {
@@ -387,6 +442,7 @@ impl PluginHost {
                 .find(|(i, v)| {
                     !taken[*i]
                         && v.plugin == want.plugin
+                        && v.instancia == want.instancia
                         && v.owner == want.owner
                         && manifests
                             .iter()
@@ -422,7 +478,12 @@ impl PluginHost {
                 .views
                 .iter()
                 .enumerate()
-                .find(|(i, v)| !claimed[*i] && v.plugin == want.plugin && v.owner == want.owner)
+                .find(|(i, v)| {
+                    !claimed[*i]
+                        && v.plugin == want.plugin
+                        && v.instancia == want.instancia
+                        && v.owner == want.owner
+                })
                 .map(|(i, _)| i);
             let index = match at {
                 Some(i) => {
@@ -502,19 +563,22 @@ impl PluginHost {
                 manifest.nombre, manifest.entrada
             )
         });
-        let config = fs::read_to_string(manifest.config_path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .unwrap_or_else(|| serde_json::json!({}));
-        let bridge = bridge_script(tema_json, &config);
+        let instancia = instancia_segura(&want.instancia);
+        let config = manifest.cargar_config(&instancia);
+        let bridge = bridge_script(tema_json, &config, &instancia);
         let sender = self.outbox.clone();
         let plugin = manifest.id.clone();
+        let instancia_ipc = instancia.clone();
         let webview = WebViewBuilder::new()
             .with_transparent(true)
             .with_html(html)
             .with_initialization_script(&bridge)
             .with_ipc_handler(move |request: wry::http::Request<String>| {
-                let _ = sender.send((plugin.clone(), request.body().clone()));
+                let _ = sender.send((
+                    plugin.clone(),
+                    instancia_ipc.clone(),
+                    request.body().clone(),
+                ));
             })
             .build(&HwndHandle(hwnd));
         let webview = match webview {
@@ -557,6 +621,7 @@ impl PluginHost {
                 .or_insert_with(|| WebContext::new(Some(profile)));
             let sender = self.outbox.clone();
             let plugin = manifest.id.clone();
+            let instancia_pagina = instancia.clone();
             let built = WebViewBuilder::new_with_web_context(context)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
@@ -567,7 +632,7 @@ impl PluginHost {
                             "args": { "url": cargada },
                         })
                         .to_string();
-                        let _ = sender.send((plugin.clone(), message));
+                        let _ = sender.send((plugin.clone(), instancia_pagina.clone(), message));
                     }
                 })
                 .build_as_child(&HwndHandle(hwnd));
@@ -589,6 +654,7 @@ impl PluginHost {
         };
         let view = View {
             plugin: manifest.id.clone(),
+            instancia,
             manifest: manifest.clone(),
             hwnd,
             owner: want.owner,
@@ -608,14 +674,18 @@ impl PluginHost {
 
     /// Answers queued bridge requests from the pages.
     fn answer(&mut self) {
-        while let Ok((plugin, message)) = self.inbox.try_recv() {
+        while let Ok((plugin, instancia, message)) = self.inbox.try_recv() {
             let Ok(request) = serde_json::from_str::<serde_json::Value>(&message) else {
                 continue;
             };
             let id = request["id"].as_u64().unwrap_or(0);
             let metodo = request["metodo"].as_str().unwrap_or_default().to_string();
             let args = request["args"].clone();
-            let Some(index) = self.views.iter().position(|v| v.plugin == plugin) else {
+            let Some(index) = self
+                .views
+                .iter()
+                .position(|v| v.plugin == plugin && v.instancia == instancia)
+            else {
                 continue;
             };
             // Internal: the page finished loading somewhere; remember
@@ -635,7 +705,7 @@ impl PluginHost {
                 vista_web(&mut self.views[index], &args)
             } else {
                 let manifest = self.views[index].manifest.clone();
-                handle(&manifest, &metodo, &args)
+                handle(&manifest, &instancia, &metodo, &args)
             };
             let (ok, value) = match result {
                 Ok(value) => (true, value),
@@ -663,23 +733,17 @@ fn estado_vista_web(view: &View) -> serde_json::Value {
     })
 }
 
-/// Persists url/zoom/barraVisible into the plugin's config.json,
-/// keeping whatever else the plugin saved there.
+/// Persists url/zoom/barraVisible into this instance's config,
+/// keeping whatever else the instance saved there.
 fn guardar_vista_web(view: &View) {
-    let mut config = fs::read_to_string(view.manifest.config_path())
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut config = view.manifest.cargar_config(&view.instancia);
     if !config.is_object() {
         config = serde_json::json!({});
     }
     config["url"] = serde_json::json!(view.url);
     config["zoom"] = serde_json::json!(view.zoom);
     config["barraVisible"] = serde_json::json!(view.barra_visible);
-    let _ = fs::write(
-        view.manifest.config_path(),
-        serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into()),
-    );
+    let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
 /// Pushes the web-view state into the control bar's HTML.
@@ -788,7 +852,8 @@ fn destroy(view: View) {
 }
 
 /// The `window.NorbannerFt` bridge injected before the plugin's scripts.
-fn bridge_script(tema_json: &str, config: &serde_json::Value) -> String {
+fn bridge_script(tema_json: &str, config: &serde_json::Value, instancia: &str) -> String {
+    let instancia = serde_json::to_string(instancia).unwrap_or_else(|_| "\"principal\"".into());
     format!(
         r#"
 window.NorbannerFt = (() => {{
@@ -812,6 +877,7 @@ window.NorbannerFt = (() => {{
   }});
   const api = {{
     tema: {tema_json},
+    instancia: {instancia},
     config: {config},
     guardarConfig: (obj) => {{ api.config = obj; return call('guardarConfig', {{config: obj}}); }},
     abrirUrl: (url) => call('abrirUrl', {{url}}),
@@ -887,6 +953,7 @@ fn allowed(manifest: &Manifest, path: &Path) -> bool {
 
 fn handle(
     manifest: &Manifest,
+    instancia: &str,
     metodo: &str,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
@@ -894,11 +961,9 @@ fn handle(
     match metodo {
         "guardarConfig" => {
             let config = &args["config"];
-            fs::write(
-                manifest.config_path(),
-                serde_json::to_string_pretty(config).unwrap_or_else(|_| "{}".into()),
-            )
-            .map_err(|e| e.to_string())?;
+            manifest
+                .guardar_config(instancia, config)
+                .map_err(|e| e.to_string())?;
             Ok(serde_json::Value::Bool(true))
         }
         "abrirUrl" => {

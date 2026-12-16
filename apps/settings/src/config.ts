@@ -21,7 +21,7 @@ export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
-  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number; plugin?: string;
+  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number; plugin?: string; instancia?: string;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -75,6 +75,8 @@ export interface Config {
     clock: { showIcon: boolean; showDate: boolean; showSeconds: boolean };
     scrollActions: { workspaces: boolean; volume: boolean; brightness: boolean };
     popouts: { activeWindow: boolean; tray: boolean; statusIcons: boolean };
+    /** Fork: open-app preview panel: thumbnail+text, text or thumbnail. */
+    windowPreview?: "ambas" | "texto" | "miniatura";
   };
   dashboard: {
     enabled: boolean; sections?: string[]; showOnHover: boolean; dragThreshold: number; resourceUpdateInterval: number;
@@ -110,6 +112,8 @@ export interface Config {
     brightnessIncrement: number; weatherLocation: string; useFahrenheit: boolean;
   };
   paths: { wallpaperDir: string };
+  /** Fork: plugin ids switched off in Settings → Plugins. */
+  pluginsDesactivados?: string[];
   /** Norbanner's own desktop; its widgets are arranged on the desktop itself. */
   desktop: {
     enabled: boolean;
@@ -218,7 +222,7 @@ export const applyWallpaper = async (id: number, preview: string) => {
 
 /** Fork ft TonyMorony: an installed web plugin. */
 export interface PluginInfo {
-  id: string; nombre: string; descripcion: string; version: string; ancho: number; alto: number;
+  id: string; nombre: string; descripcion: string; version: string; ancho: number; alto: number; autor?: string; tipo?: string; incluido?: boolean;
 }
 export const listPlugins = () => invoke<PluginInfo[]>("list_plugins");
 export const openPluginsFolder = () => invoke<void>("open_plugins_folder");

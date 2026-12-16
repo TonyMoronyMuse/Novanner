@@ -706,6 +706,7 @@ impl App {
                 .plugins
                 .manifests()
                 .iter()
+                .filter(|m| !self.config.plugins_desactivados.contains(&m.id))
                 .map(|m| (m.id.clone(), m.nombre.clone()))
                 .collect(),
         };
@@ -850,10 +851,41 @@ impl App {
     }
 
 
+    /// Fork ft TonyMorony: every placed plugin widget gets its own
+    /// instance id (its own config), so several cards of one plugin are
+    /// independent. Widgets from before ft.4 have none: the first of
+    /// each plugin becomes `principal` and inherits the old per-plugin
+    /// config; the rest (Tony's linked pair) get fresh ids and start
+    /// from the manifest defaults. Duplicated ids are also split.
+    pub(super) fn asignar_instancias(&mut self) {
+        let mut vistas: Vec<(String, String)> = Vec::new();
+        let mut cambio = false;
+        for widget in &mut self.config.desktop.widgets {
+            if widget.kind != "plugin" || widget.plugin.is_empty() {
+                continue;
+            }
+            if widget.instancia.is_empty()
+                || vistas.contains(&(widget.plugin.clone(), widget.instancia.clone()))
+            {
+                widget.instancia = if vistas.iter().any(|(p, _)| *p == widget.plugin) {
+                    nueva_instancia()
+                } else {
+                    "principal".into()
+                };
+                cambio = true;
+            }
+            vistas.push((widget.plugin.clone(), widget.instancia.clone()));
+        }
+        if cambio {
+            self.save_desktop();
+        }
+    }
+
     /// Fork ft TonyMorony: keeps the plugin WebView2 overlays over their
     /// cards (below the native grip strip), hidden while editing or
     /// covered so native drag/resize and the placeholder take over.
     pub(super) fn sync_plugins(&mut self) {
+        self.asignar_instancias();
         let mut desired = Vec::new();
         if self.config.desktop.enabled {
             for desk in &self.desks {
@@ -862,7 +894,10 @@ impl App {
                     let Some(widget) = self.config.desktop.widgets.get(*index) else {
                         continue;
                     };
-                    if widget.kind != "plugin" || widget.plugin.is_empty() {
+                    if widget.kind != "plugin"
+                        || widget.plugin.is_empty()
+                        || self.config.plugins_desactivados.contains(&widget.plugin)
+                    {
                         continue;
                     }
                     let grip = crate::plugins::GRIP;
@@ -872,6 +907,7 @@ impl App {
                     let h = ((r.h - grip - 2.0).max(1.0) * desk.scale).round() as i32;
                     desired.push(crate::plugins::Desired {
                         plugin: widget.plugin.clone(),
+                        instancia: widget.instancia.clone(),
                         rect: (x, y, w, h),
                         owner: desk.hwnd,
                         visible,
@@ -1860,10 +1896,22 @@ impl App {
                     .filter(|w| w.screen == screen)
                     .count() as f32;
                 let offset = (n % 6.0) * 0.03;
+                let instancia = if self
+                    .config
+                    .desktop
+                    .widgets
+                    .iter()
+                    .any(|w| w.kind == "plugin" && w.plugin == plugin)
+                {
+                    nueva_instancia()
+                } else {
+                    "principal".into()
+                };
                 let mut widget = Widget {
                     kind: "plugin".into(),
                     style: "web".into(),
                     plugin,
+                    instancia,
                     screen,
                     x: 0.35 + offset,
                     y: 0.25 + offset,
@@ -2186,4 +2234,15 @@ pub(super) fn open_item(id: String) {
         };
         desktop_items::open(&id);
     });
+}
+
+
+/// A fresh plugin instance id: time-based, unique enough per card.
+fn nueva_instancia() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("i{nanos:x}")
 }

@@ -15,7 +15,7 @@ import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
-export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "about";
+export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "plugins" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
@@ -42,7 +42,7 @@ function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   </Row>;
 }
 
-const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "general", "about"];
+const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "general", "plugins", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
 
@@ -147,6 +147,7 @@ function NavIcon({ section }: { section: Section }) {
     look: <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
     performance: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6" /></>,
+    plugins: <path d="M9 3.5a2 2 0 1 1 3 1.7V7h4.5a2 2 0 0 1 2 2v3.5h1.8a2 2 0 1 1-1.8 3v3a2 2 0 0 1-2 2H12v-1.8a2 2 0 1 0-3 1.8H6.5a2 2 0 0 1-2-2V12H6.3a2 2 0 1 0-1.8-3V6.5a2 2 0 0 1 2-2H9V3.5Z" />,
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="8" r=".8" /></>,
   };
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[section]}</svg>;
@@ -155,7 +156,7 @@ function NavIcon({ section }: { section: Section }) {
 function sectionLabel(t: Texts, section: Section): string {
   return {
     style: t.navStyle, bar: t.navBar, panels: t.navPanels, look: t.navLook, performance: t.performance,
-    general: t.navGeneral, about: t.navAbout,
+    general: t.navGeneral, plugins: t.navPlugins, about: t.navAbout,
   }[section];
 }
 
@@ -471,6 +472,8 @@ export function App() {
     { section: "general", label: t.checkUpdates, target: "updates", keywords: "check updates buscar actualizaciones" },
     { section: "general", label: t.autoUpdate, target: "updates", keywords: "auto update actualizar automatico" },
     { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
+    { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
+    { section: "plugins", label: t.pluginsTitle, hint: t.pluginsHint, target: "plugins", keywords: "plugins ft tonyMorony widgets web pagina agrupacionia" },
     { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
     { section: "about", label: t.checkNow, target: "about", keywords: "check now buscar actualizacion" },
     { section: "about", label: t.repository, target: "about", keywords: "github repository repositorio" },
@@ -649,6 +652,15 @@ export function App() {
           <Stepper label={t.workspacesApps} min={1} max={20} value={config.bar.workspaces.maxWindowIcons}
             onChange={(maxWindowIcons) => change({ bar: { workspaces: { maxWindowIcons } } })} />
         </SubRow>
+        <Row label={t.windowPreview} hint={t.windowPreviewHint} stacked>
+          <Segmented label={t.windowPreview} value={config.bar.windowPreview ?? "ambas"}
+            options={[
+              { value: "ambas", label: t.windowPreviewBoth },
+              { value: "texto", label: t.windowPreviewText },
+              { value: "miniatura", label: t.windowPreviewThumb },
+            ]}
+            onChange={(windowPreview) => change({ bar: { windowPreview } })} />
+        </Row>
       </Card>
       <Card id="bar-clock" title={t.clock}>
         <Row label={t.clockIcon}>
@@ -742,41 +754,6 @@ export function App() {
         <Card id="desktop-themes" title={t.desktopThemes}>
           <Row label={t.desktopThemes} hint={t.desktopThemesHint} stacked>
             <DesktopThemes t={t} config={config} change={change} />
-          </Row>
-        </Card>
-      )}
-      {(config.desktop?.enabled ?? true) && (
-        <Card id="plugins" title="Plugins">
-          <Row label="Plugins web" hint="Suelta una carpeta con manifest.json e index.html en la carpeta de plugins y aparecerá aquí y en el editor del escritorio, sin reiniciar." stacked>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {plugins.length === 0 && <span>No hay plugins instalados todavía.</span>}
-              {plugins.map((plugin) => (
-                <div key={plugin.id} style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <div style={{ flex: 1 }}>
-                    <strong>{plugin.nombre}</strong>
-                    {plugin.version && <span> · v{plugin.version}</span>}
-                    {plugin.descripcion && <div style={{ opacity: 0.75 }}>{plugin.descripcion}</div>}
-                  </div>
-                  <button type="button" className="tonal-button" onClick={() => {
-                    const widgets = config.desktop?.widgets ?? [];
-                    const n = widgets.length;
-                    change({ desktop: { widgets: [...widgets, {
-                      kind: "plugin", style: "web", color: "primary", background: "glass",
-                      screen: 0, x: 0.35 + (n % 6) * 0.03, y: 0.25 + (n % 6) * 0.03,
-                      width: Math.min(Math.max(plugin.ancho || 360, 200), 1200),
-                      height: Math.min(Math.max(plugin.alto || 280, 140), 1200),
-                      text: "", parts: [], font: "", tilt: 0, plugin: plugin.id,
-                    }] } });
-                  }}>Agregar al escritorio</button>
-                </div>
-              ))}
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="tonal-button"
-                  onClick={() => void openPluginsFolder()}>Abrir carpeta de plugins</button>
-                <button type="button" className="tonal-button"
-                  onClick={() => listPlugins().then(setPlugins).catch(() => {})}>Recargar lista</button>
-              </div>
-            </div>
           </Row>
         </Card>
       )}
@@ -1120,6 +1097,55 @@ export function App() {
       <div id="reset" className="danger-zone">
         <button type="button" className="text-button" onClick={reset}>{t.reset}</button>
       </div>
+    </>,
+    plugins: <>
+      <Card id="plugins" title={t.pluginsTitle}>
+        <Row label={t.pluginsTitle} hint={t.pluginsHint} stacked>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {plugins.length === 0 && <span>{t.pluginsNone}</span>}
+            {plugins.map((plugin) => {
+              const desactivado = (config.pluginsDesactivados ?? []).includes(plugin.id);
+              const enEscritorio = (config.desktop?.widgets ?? [])
+                .filter((w) => w.kind === "plugin" && w.plugin === plugin.id).length;
+              return (
+                <div key={plugin.id} style={{ display: "flex", alignItems: "center", gap: 12, opacity: desactivado ? 0.55 : 1 }}>
+                  <div style={{ flex: 1 }}>
+                    <strong>{plugin.nombre}</strong>
+                    {plugin.version && <span> · v{plugin.version}</span>}
+                    {plugin.incluido && <span> · {t.pluginsBundled}</span>}
+                    {plugin.autor && <span> · {plugin.autor}</span>}
+                    {enEscritorio > 0 && <span> · {enEscritorio} {t.pluginsOnDesktop}</span>}
+                    {plugin.descripcion && <div style={{ opacity: 0.75 }}>{plugin.descripcion}</div>}
+                  </div>
+                  <Toggle label={`${t.pluginsEnabled}: ${plugin.nombre}`} checked={!desactivado}
+                    onChange={(enabled) => change({ pluginsDesactivados: enabled
+                      ? (config.pluginsDesactivados ?? []).filter((id) => id !== plugin.id)
+                      : [...(config.pluginsDesactivados ?? []), plugin.id] })} />
+                  <button type="button" className="tonal-button" disabled={desactivado} onClick={() => {
+                    const widgets = config.desktop?.widgets ?? [];
+                    const n = widgets.length;
+                    const yaHay = widgets.some((w) => w.kind === "plugin" && w.plugin === plugin.id);
+                    change({ desktop: { widgets: [...widgets, {
+                      kind: "plugin", style: "web", color: "primary", background: "glass",
+                      screen: 0, x: 0.35 + (n % 6) * 0.03, y: 0.25 + (n % 6) * 0.03,
+                      width: Math.min(Math.max(plugin.ancho || 360, 200), 1200),
+                      height: Math.min(Math.max(plugin.alto || 280, 140), 1200),
+                      text: "", parts: [], font: "", tilt: 0, plugin: plugin.id,
+                      instancia: yaHay ? `i${Date.now().toString(16)}` : "principal",
+                    }] } });
+                  }}>{enEscritorio > 0 ? t.pluginsAddAnother : t.pluginsAdd}</button>
+                </div>
+              );
+            })}
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="tonal-button"
+                onClick={() => void openPluginsFolder()}>{t.pluginsOpenFolder}</button>
+              <button type="button" className="tonal-button"
+                onClick={() => listPlugins().then(setPlugins).catch(() => {})}>{t.pluginsReload}</button>
+            </div>
+          </div>
+        </Row>
+      </Card>
     </>,
     about: <>
       <Card id="about">

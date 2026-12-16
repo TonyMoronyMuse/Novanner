@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.1.94+ft.3** (base Norbanner 0.1.94, commit upstream `f337342`).
+Versión del fork: **0.1.94+ft.4** (base Norbanner 0.1.94, commit upstream `f337342`).
 
 ## Convivencia con el Norbanner original
 
@@ -50,6 +50,14 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   ella; la página ocupa toda la tarjeta y la franja nativa de agarre
   sigue moviendo el widget. La cabecera de *AgrupacionIA* no se oculta:
   es parte de su HTML, no una barra de controles.
+- **Instancias independientes** (ft.4): cada tarjeta de un plugin tiene
+  su propia configuración (`instancias\<instancia>.json`), así puedes
+  tener varios *Página web* con enlaces distintos sin que se enlacen.
+  La sesión (login) sigue compartida por plugin.
+- **Vista previa de apps abiertas a tu gusto** (ft.4): en Configuración
+  → Barra eliges miniatura y texto, solo texto o solo miniatura.
+- **Pestaña Plugins ft** (ft.4) en Configuración: activar/desactivar
+  plugins, agregar tarjetas y abrir la carpeta, en su propia pestaña.
 - **Tema Nova por defecto**: azul eléctrico `#00BFFF` vibrante oscuro,
   widgets a la derecha, mascota Nova en el dashboard.
 - **La mascota del dashboard ahora sí se dibuja** (en el original se cargaba
@@ -57,8 +65,9 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
 
 ## Cómo se usa un plugin
 
-1. En Configuración → Escritorio → **Plugins**: lista de instalados, botón
-   *Agregar al escritorio* y *Abrir carpeta de plugins*.
+1. En Configuración → **Plugins ft**: lista de instalados con
+   activar/desactivar, botón *Agregar al escritorio* (cada tarjeta es
+   una instancia independiente) y *Abrir carpeta de plugins*.
 2. O en el editor del escritorio (clic derecho → editar): la barra inferior
    trae un chip por cada plugin instalado.
 3. La tarjeta se mueve arrastrando su **franja superior** (donde va el nombre
@@ -99,6 +108,8 @@ conflictos con plugins/mascota/branding, y la base de versión sube en
 consecuencia (p. ej. `0.1.94+ft.N`).
 
 - Base actual: **0.1.94**, commit `f337342` (2026-12-16), fusionada con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota.
+- Revisado de nuevo 2026-12-16 para ft.4: upstream sigue en **0.1.94**
+  (`f337342`), sin commits nuevos; nada que fusionar.
 - Revisado 2026-12-16: upstream va en **0.1.94** (commit `f337342`,
   2026-12-16) — idioma del teclado en la barra + Win+Espacio, tecla Windows
   abre el lanzador sobre apps de administrador, carpetas de apps como

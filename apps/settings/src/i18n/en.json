@@ -289,5 +289,21 @@
   "dashboardMascot": "Dashboard mascot",
   "dashboardMascotHint": "Choose an animated GIF or image from your computer, or paste an HTTPS image URL. Large or unsupported files fall back to Bongo Cat.",
   "dashboardMascotBrowse": "Choose image or GIF",
-  "dashboardMascotReset": "Use Bongo Cat"
+  "dashboardMascotReset": "Use Bongo Cat",
+  "navPlugins": "Plugins ft",
+  "windowPreview": "Open app preview",
+  "windowPreviewHint": "What the panel beside an open app shows for each of its windows.",
+  "windowPreviewBoth": "Thumbnail and text",
+  "windowPreviewText": "Text only",
+  "windowPreviewThumb": "Thumbnail only",
+  "pluginsTitle": "Plugins ft TonyMorony",
+  "pluginsHint": "Web widgets added by this fork. Drop a folder with manifest.json and index.html into the plugins folder and it appears here and in the desktop editor, no restart. Each placed card is an independent instance with its own settings.",
+  "pluginsNone": "No plugins installed yet.",
+  "pluginsAdd": "Add to desktop",
+  "pluginsAddAnother": "Add another",
+  "pluginsOpenFolder": "Open plugins folder",
+  "pluginsReload": "Reload list",
+  "pluginsEnabled": "Enabled",
+  "pluginsBundled": "bundled",
+  "pluginsOnDesktop": "on the desktop"
 }

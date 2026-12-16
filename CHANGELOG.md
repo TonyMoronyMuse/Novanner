@@ -6,6 +6,43 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.94+ft.4] — Norbanner ft TonyMorony
+
+### Español
+
+- **Varios widgets web independientes**: cada tarjeta colocada de un
+  plugin es una instancia con su propia configuración
+  (`plugins\<id>\instancias\<instancia>.json`): URL, zoom y barra de
+  *Página web* ya no se enlazan entre tarjetas. La primera tarjeta de
+  cada plugin hereda la configuración anterior (tu muse.ai al 60 % se
+  conserva); las demás nacen con los valores del manifest. La sesión
+  WebView2 sigue compartida por plugin: un solo login.
+- **Vista previa de aplicaciones abiertas configurable** en
+  Configuración → Barra: miniatura y texto, solo texto o solo
+  miniatura (`bar.windowPreview`).
+- **Pestaña propia de plugins** en Configuración (**Plugins ft**):
+  lista con versión/autor, activar o desactivar cada plugin, agregar
+  tarjetas (otra instancia incluida) y abrir la carpeta de plugins.
+  La tarjeta que vivía en Paneles se mudó ahí.
+- Upstream revisado el 2026-12-16: el original sigue en 0.1.94
+  (`f337342`), sin cambios nuevos que fusionar.
+
+### English
+
+- **Several independent web widgets**: every placed plugin card is an
+  instance with its own config
+  (`plugins\<id>\instancias\<instancia>.json`): *Página web* URL, zoom
+  and bar no longer link across cards. The first card of each plugin
+  inherits the previous config; the rest start from the manifest. The
+  WebView2 session stays shared per plugin: one login.
+- **Configurable open-app preview** in Settings → Bar: thumbnail and
+  text, text only, or thumbnail only (`bar.windowPreview`).
+- **Dedicated plugins tab** in Settings (**Plugins ft**): list with
+  version/author, enable or disable each plugin, add cards (another
+  instance included), open the plugins folder.
+- Upstream checked 2026-12-16: still 0.1.94 (`f337342`), nothing new
+  to merge.
+
 ## [0.1.94+ft.3] — Norbanner ft TonyMorony
 
 ### Español

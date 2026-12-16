@@ -289,5 +289,21 @@
   "dashboardMascot": "Mascota del panel",
   "dashboardMascotHint": "Elige un GIF animado o una imagen del equipo, o pega una URL HTTPS. Los archivos grandes o no compatibles usarán Bongo Cat.",
   "dashboardMascotBrowse": "Elegir imagen o GIF",
-  "dashboardMascotReset": "Usar Bongo Cat"
+  "dashboardMascotReset": "Usar Bongo Cat",
+  "navPlugins": "Plugins ft",
+  "windowPreview": "Vista previa de aplicaciones abiertas",
+  "windowPreviewHint": "Qué muestra el panel junto a una app abierta por cada una de sus ventanas.",
+  "windowPreviewBoth": "Miniatura y texto",
+  "windowPreviewText": "Solo texto",
+  "windowPreviewThumb": "Solo miniatura",
+  "pluginsTitle": "Plugins ft TonyMorony",
+  "pluginsHint": "Widgets web agregados por este fork. Suelta una carpeta con manifest.json e index.html en la carpeta de plugins y aparecerá aquí y en el editor del escritorio, sin reiniciar. Cada tarjeta colocada es una instancia independiente con su propia configuración.",
+  "pluginsNone": "No hay plugins instalados todavía.",
+  "pluginsAdd": "Agregar al escritorio",
+  "pluginsAddAnother": "Agregar otro",
+  "pluginsOpenFolder": "Abrir carpeta de plugins",
+  "pluginsReload": "Recargar lista",
+  "pluginsEnabled": "Activado",
+  "pluginsBundled": "incluido",
+  "pluginsOnDesktop": "en el escritorio"
 }

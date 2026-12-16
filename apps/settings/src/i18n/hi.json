@@ -289,5 +289,21 @@
   "dashboardMascot": "डैशबोर्ड शुभंकर",
   "dashboardMascotHint": "कंप्यूटर से एनिमेटेड GIF या चित्र चुनें, या HTTPS चित्र लिंक डालें। बड़ी या असमर्थित फ़ाइल पर Bongo Cat दिखेगा।",
   "dashboardMascotBrowse": "चित्र या GIF चुनें",
-  "dashboardMascotReset": "Bongo Cat इस्तेमाल करें"
+  "dashboardMascotReset": "Bongo Cat इस्तेमाल करें",
+  "navPlugins": "Plugins ft",
+  "windowPreview": "Open app preview",
+  "windowPreviewHint": "What the panel beside an open app shows for each of its windows.",
+  "windowPreviewBoth": "Thumbnail and text",
+  "windowPreviewText": "Text only",
+  "windowPreviewThumb": "Thumbnail only",
+  "pluginsTitle": "Plugins ft TonyMorony",
+  "pluginsHint": "Web widgets added by this fork. Drop a folder with manifest.json and index.html into the plugins folder and it appears here and in the desktop editor, no restart. Each placed card is an independent instance with its own settings.",
+  "pluginsNone": "No plugins installed yet.",
+  "pluginsAdd": "Add to desktop",
+  "pluginsAddAnother": "Add another",
+  "pluginsOpenFolder": "Open plugins folder",
+  "pluginsReload": "Reload list",
+  "pluginsEnabled": "Enabled",
+  "pluginsBundled": "bundled",
+  "pluginsOnDesktop": "on the desktop"
 }
