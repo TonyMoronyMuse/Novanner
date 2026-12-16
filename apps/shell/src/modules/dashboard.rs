@@ -375,8 +375,34 @@ fn user_card(ui: &mut Ui, rect: Rect) {
             pal.on_primary_container,
         );
     }
+    // Fork ft TonyMorony: the dashboard mascot, drawn at last (upstream
+    // loaded and ticked it but never painted a frame). Right end of the
+    // card, square, animated at the tick's 10 fps.
+    let mascot_side = side;
+    let mascot = Rect::new(
+        rect.right() - t.padding.large - mascot_side,
+        rect.y + t.padding.large,
+        mascot_side,
+        mascot_side,
+    );
+    let frames = &ui.state.dashboard_mascot;
+    if !frames.is_empty() && mascot.x > avatar.right() + t.spacing.large + 120.0 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let start = *START.get_or_init(Instant::now);
+        let index = (ui.now.duration_since(start).as_millis() / 100) as usize % frames.len();
+        let key = state::image_key(&format!(
+            "dashboard-mascot:{}:{index}",
+            ui.state.dashboard_mascot_version
+        ));
+        ui.p.image_fit(key, &frames[index], mascot);
+    }
     let x = avatar.right() + t.spacing.large;
-    let w = (rect.right() - t.padding.large - x).max(1.0);
+    let text_right = if frames.is_empty() {
+        rect.right() - t.padding.large
+    } else {
+        mascot.x - t.spacing.large
+    };
+    let w = (text_right - x).max(1.0);
     // Name, how long the machine has been on, and which Windows: three
     // lines beside the avatar, with the whole card's width for them.
     let name = ui.state.user_name.clone();

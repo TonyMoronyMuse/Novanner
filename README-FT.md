@@ -1,0 +1,115 @@
+# Norbanner ft TonyMorony
+
+Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
+ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
+que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
+
+Versión del fork: **0.1.93+ft.3** (base Norbanner 0.1.93, commit upstream `47c1960`).
+
+## Convivencia con el Norbanner original
+
+El fork se instala **junto** al original, sin tocarlo:
+
+| | Original | Fork ft TonyMorony |
+|---|---|---|
+| Ejecutables | `norbanner.exe`, `norbanner-settings.exe` | `norbanner-ft.exe`, `norbanner-ft-settings.exe` |
+| Carpeta de instalación | `%LOCALAPPDATA%\Programs\Norbanner` | `%LOCALAPPDATA%\Programs\NorbannerFtTonyMorony` |
+| Configuración | `%APPDATA%\Norbanner\shell.json` | `%APPDATA%\NorbannerFtTonyMorony\shell.json` |
+| Plugins | — | `%APPDATA%\NorbannerFtTonyMorony\plugins\` |
+| Mutex / IPC / autostart | propios del original | propios del fork (`NorbannerFtTonyMorony.*`) |
+
+⚠️ **No corras los dos shells a la vez.** Ambos reemplazan la barra de
+tareas y reservan el área de trabajo; si los dos corren se pelean por el
+escritorio. Cierra el original antes de abrir el fork (y viceversa). El
+instalador del fork **no** activa el arranque con Windows ni lo lanza solo:
+eso lo decides tú en Configuración.
+
+El fork no se actualiza solo desde el repositorio original (el actualizador
+está desactivado a propósito, para que nunca se "actualice" a la versión sin
+plugins). Las versiones nuevas del fork se instalan encima con su instalador.
+
+## Qué trae de nuevo
+
+- **Plugins web** como widgets del escritorio: carpeta con `manifest.json` +
+  `index.html`, renderizados en WebView2 dentro de la tarjeta, con el tema
+  del shell inyectado (`window.NorbannerFt.tema`), config persistente por
+  plugin y permisos declarados (`lanzar-app`, `leer-archivo`,
+  `escribir-archivo` con rutas acotadas). Guía completa en
+  [`docs/PLUGINS.md`](docs/PLUGINS.md).
+- **Plugins incluidos**: *AgrupacionIA* (botones por IA desde el `sitios.json`
+  de AgrupacionIA, clic abre la app en esa pestaña) y *Página web* (enlace
+  configurable con vista viva y zoom; viene con Pendientes DDG).
+- **Plugins tipo `web`** (ft.2): el HTML del plugin es solo la barra de
+  controles y el shell carga la página en su propio WebView2, como
+  navegación principal y **sin iframe**, así muse.ai y demás sitios que
+  bloquean marcos (`X-Frame-Options`) cargan de verdad, con sesión
+  persistente en `%APPDATA%\NorbannerFtTonyMorony\webview\<plugin>\`
+  (el login se mantiene entre reinicios) y zoom real de WebView2. La
+  barra de *Página web* se puede **ocultar** con el botón del ojo: queda
+  una franja fina arriba y la barra reaparece al pasar el puntero por
+  ella; la página ocupa toda la tarjeta y la franja nativa de agarre
+  sigue moviendo el widget. La cabecera de *AgrupacionIA* no se oculta:
+  es parte de su HTML, no una barra de controles.
+- **Tema Nova por defecto**: azul eléctrico `#00BFFF` vibrante oscuro,
+  widgets a la derecha, mascota Nova en el dashboard.
+- **La mascota del dashboard ahora sí se dibuja** (en el original se cargaba
+  el GIF y avanzaba el tick, pero nadie pintaba el frame).
+
+## Cómo se usa un plugin
+
+1. En Configuración → Escritorio → **Plugins**: lista de instalados, botón
+   *Agregar al escritorio* y *Abrir carpeta de plugins*.
+2. O en el editor del escritorio (clic derecho → editar): la barra inferior
+   trae un chip por cada plugin instalado.
+3. La tarjeta se mueve arrastrando su **franja superior** (donde va el nombre
+   con el punto rojo); el resto es la página del plugin, clicable de verdad.
+   Redimensionar y quitar: en el editor del escritorio, como cualquier widget.
+4. Para crear uno: suelta tu carpeta en
+   `%APPDATA%\NorbannerFtTonyMorony\plugins\` y aparece en la lista sin
+   reiniciar. Editar sus archivos recarga la tarjeta sola.
+
+## Compilar (desde Linux, cross a Windows)
+
+```sh
+# Requiere: cargo-xwin, llvm-rc en el PATH, mingw-w64 (windres/ar), pnpm, makensis
+# (makensis no sobrevive reemplazos de VM: dpkg -i ../tools/nsis*.deb)
+export PATH="$HOME/.cargo/bin:$PATH"   # + la carpeta con llvm-rc
+cd apps/settings && pnpm install && pnpm build && cd ../..
+cargo xwin build --release -p norbanner-ft -p norbanner-ft-settings \
+  --target x86_64-pc-windows-msvc
+makensis installer-ft/installer.nsi   # genera el instalador en la raíz
+```
+
+El instalador es por usuario, sin firma (SmartScreen puede avisar), instala
+en `%LOCALAPPDATA%\Programs\NorbannerFtTonyMorony`, siembra los plugins
+incluidos en `%APPDATA%\NorbannerFtTonyMorony\plugins\` si no existen, y crea
+acceso en el menú Inicio. Los plugins incluidos también viajan junto al exe
+(`plugins\` en la carpeta de instalación): al arrancar, el shell compara su
+versión con la instalada en APPDATA y, si la incluida es mayor, actualiza el
+plugin conservando tu `config.json` (URL, zoom, barra). Tus plugins propios
+nunca se tocan. (En ft.2 esto no existía y el plugin viejo de ft.1, con
+iframe, sobrevivió a la actualización; ft.3 lo corrige.)
+
+## Sincronización con el Norbanner original (regla de Tony)
+
+Antes de cada cambio del fork se revisa el repo original
+(github.com/NobodyNot543/Norbanner) y **se le dice a Tony qué cambios trae**
+la versión nueva; solo con su aprobación se fusionan en el fork, resolviendo
+conflictos con plugins/mascota/branding, y la base de versión sube en
+consecuencia (p. ej. `0.1.94+ft.N`).
+
+- Base actual: **0.1.93**, commit `47c1960` (2026-12-16).
+- Revisado 2026-12-16: upstream va en **0.1.94** (commit `f337342`,
+  2026-12-16) — idioma del teclado en la barra + Win+Espacio, tecla Windows
+  abre el lanzador sobre apps de administrador, carpetas de apps como
+  galería, arrastrar del escritorio a carpetas, volumen/brillo al lado
+  opuesto, y **quita la mascota de la barra** (ojo: choca con nuestra
+  mascota del dashboard, hay que resolverlo al fusionar).
+  **Pendiente de aprobación de Tony; ft.3 no lo fusiona.**
+
+## Atribución
+
+Norbanner es obra de sus contribuidores (y de Muelle, el proyecto en el que
+se basa), bajo licencia MIT. Este fork conserva el `LICENSE` original y
+agrega los cambios descritos arriba. La mascota y el logo Nova son de
+TonyMorony / Nova Vega.

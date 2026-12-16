@@ -1,0 +1,454 @@
+# Plugins web de Norbanner ft TonyMorony
+
+**Norbanner ft TonyMorony** es un fork de [Norbanner](https://github.com/NobodyNot543/Norbanner)
+(MIT) que añade algo que el original no tiene: **plugins web**. Un plugin es una
+carpeta con un `manifest.json` y un `index.html` que se renderiza con WebView2
+dentro de una tarjeta (widget) del escritorio. Sin compilar nada, sin DLL,
+sin frameworks: HTML, CSS y JavaScript normales.
+
+El host inyecta un objeto `window.NorbannerFt` con el tema actual del shell,
+una config persistente por plugin y unas pocas funciones del sistema
+(abrir URLs, lanzar apps, leer/escribir archivos), estas últimas protegidas
+por permisos declarados en el manifest.
+
+Plugins incluidos de serie:
+
+| Plugin | Carpeta | Tamaño | Permisos | Qué hace |
+|---|---|---|---|---|
+| **AgrupacionIA** | `plugins/agrupacionia/` | 340×220 | `lanzar-app`, `leer-archivo`, `escribir-archivo` | Botones con favicon para cada IA de AgrupacionIA; lee `sitios.json` y abre la app en la pestaña elegida. |
+| **Página web** | `plugins/pagina-web/` | 420×520 | — | Una página viva en la tarjeta (por defecto Pendientes DDG), cargada por el shell sin iframe, con barra de dirección ocultable, recarga y zoom. |
+
+---
+
+## 1. Estructura de un plugin
+
+Cada plugin instalado vive en su propia carpeta:
+
+```
+%APPDATA%\NorbannerFtTonyMorony\plugins\
+└── mi-plugin\
+    ├── manifest.json     ← obligatorio: describe el plugin
+    ├── index.html        ← obligatorio: la interfaz (o el nombre que diga "entrada")
+    ├── estilos.css       ← opcional
+    ├── script.js         ← opcional
+    └── icono.png         ← opcional, lo que necesites
+```
+
+- El nombre de la carpeta debe coincidir con el `id` del manifest.
+- Puedes repartir el código en varios archivos locales (CSS, JS, imágenes)
+  y referenciarlos con rutas relativas desde el HTML.
+- Evita dependencias externas (CDN, fuentes remotas…): el plugin debe
+  funcionar sin red salvo que su función sea precisamente mostrar algo de
+  internet (como los favicons del plugin AgrupacionIA).
+
+## 2. `manifest.json` campo a campo
+
+```json
+{
+  "id": "mi-plugin",
+  "nombre": "Mi plugin",
+  "descripcion": "Qué hace, en una o dos frases.",
+  "version": "1.0.0",
+  "autor": "Tu nombre",
+  "ancho": 340,
+  "alto": 220,
+  "entrada": "index.html",
+  "permisos": [],
+  "rutasPermitidas": []
+}
+```
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `id` | string | Sí | Identificador único, en minúsculas y sin espacios (`a-z`, `0-9`, `-`). Debe coincidir con el nombre de la carpeta. Es también la clave de la config persistente. |
+| `nombre` | string | Sí | Nombre visible en la lista de widgets de Configuración. |
+| `descripcion` | string | No | Frase corta que explica qué hace el plugin. |
+| `version` | string | No | Versión del plugin, p. ej. `"1.0.0"`. |
+| `autor` | string | No | Quién lo hizo. |
+| `ancho` | número | Sí | Ancho inicial de la tarjeta, en píxeles. |
+| `alto` | número | Sí | Alto inicial de la tarjeta, en píxeles. |
+| `entrada` | string | Sí | Archivo HTML principal dentro de la carpeta. Normalmente `"index.html"`. |
+| `permisos` | string[] | No | Permisos que pide el plugin (ver §5). Sin permiso, la función correspondiente rechaza la promesa. Pide solo los que uses. |
+| `rutasPermitidas` | string[] | No | Carpetas bajo las que `leerArchivo`/`escribirArchivo` pueden trabajar (ver §5). Admite variables como `%APPDATA%`. |
+| `tipo` | string | No | `"html"` (por defecto): tu HTML es toda la tarjeta. `"web"`: tu HTML es solo la barra de controles (52 px) y el shell carga `url` en su propio WebView2 debajo, sin iframe (ver §3.1). |
+| `url` | string | Solo `tipo:"web"` | Página inicial de la vista web. La URL guardada en la config del plugin manda sobre esta. |
+| `zoom` | número | Solo `tipo:"web"` | Zoom inicial en % (25–300). El guardado en config manda. |
+
+## 3. La API `window.NorbannerFt`
+
+Antes de cargar tu HTML, el host inyecta este objeto. Ya está disponible
+cuando corre tu primer `<script>`:
+
+```js
+window.NorbannerFt = {
+  tema: { /* ver §4 */ },
+  config: { /* tu config persistente, ver §6 */ },
+
+  guardarConfig(obj),            // → Promise
+  abrirUrl(url),                 // → Promise
+  lanzarApp(ruta, args),         // → Promise<boolean>   (permiso "lanzar-app")
+  procesoCorriendo(nombreExe),   // → Promise<boolean>   (permiso "lanzar-app")
+  leerArchivo(ruta),             // → Promise<string>    (permiso "leer-archivo")
+  escribirArchivo(ruta, texto),  // → Promise            (permiso "escribir-archivo")
+  alCambiarTema(cb),             // cb(tema) al cambiar el tema del shell
+  vistaWeb(obj),                 // → Promise<estado>    (solo tipo "web", §3.1)
+  alCambiarVistaWeb(cb)          // cb(estado) cuando la página navega
+}
+```
+
+Todas las operaciones asíncronas devuelven promesas: usa `await` o
+`.then()/.catch()`. Si falta un permiso o la ruta no está permitida, la
+promesa **rechaza** con un error: captura siempre el fallo y muéstralo en
+la tarjeta, no lo dejes en silencio.
+
+### Funciones
+
+#### `guardarConfig(obj)` → `Promise`
+
+Persiste `obj` como la config del plugin. La próxima vez que el plugin
+cargue, ese objeto estará en `NorbannerFt.config`. Guarda el objeto
+**completo** (sustituye al anterior, no mezcla). Sin permiso especial.
+
+```js
+await NorbannerFt.guardarConfig({ url: "https://ejemplo.com", zoom: 110 });
+```
+
+#### `abrirUrl(url)` → `Promise`
+
+Abre la URL en el navegador por defecto del sistema. Sin permiso especial.
+Solo acepta `http://` y `https://`.
+
+```js
+await NorbannerFt.abrirUrl("https://tonymoronymuse.github.io/PendientesDDG/");
+```
+
+#### `lanzarApp(ruta, args)` → `Promise<boolean>` · permiso `lanzar-app`
+
+Lanza un ejecutable. `ruta` admite variables de entorno (`%LOCALAPPDATA%`,
+`%APPDATA%`, `%ProgramFiles%`…). `args` es un arreglo de argumentos.
+Resuelve `true` si el proceso arrancó y `false` si la ruta no existe o no
+se pudo lanzar (así puedes probar varias rutas candidatas en orden).
+
+```js
+const ok = await NorbannerFt.lanzarApp(
+  "%LOCALAPPDATA%\\AgrupacionIA Tauri PoC\\AgrupacionIA Tauri PoC.exe",
+  ["--site", "gemini"]
+);
+if (!ok) { /* probar otra ruta o avisar en la tarjeta */ }
+```
+
+#### `procesoCorriendo(nombreExe)` → `Promise<boolean>` · permiso `lanzar-app`
+
+Dice si hay un proceso con ese nombre de ejecutable en marcha
+(p. ej. `"AgrupacionIA Tauri PoC.exe"`). Útil para decidir entre lanzar la
+app o pedirle algo a la instancia que ya vive.
+
+#### `leerArchivo(ruta)` → `Promise<string>` · permiso `leer-archivo`
+
+Lee un archivo de texto (UTF-8) y resuelve con su contenido. La ruta debe
+estar **bajo** alguna de las `rutasPermitidas` del manifest; en caso
+contrario rechaza. Admite `%APPDATA%` y demás variables. Si el archivo no
+existe, rechaza: captura el error y usa valores por defecto.
+
+```js
+try {
+  const texto = await NorbannerFt.leerArchivo(
+    "%APPDATA%\\com.tonymorony.agrupacionia.poc\\sitios.json"
+  );
+  const datos = JSON.parse(texto);
+} catch {
+  // la app no está instalada o aún no creó el archivo
+}
+```
+
+#### `escribirArchivo(ruta, contenido)` → `Promise` · permiso `escribir-archivo`
+
+Escribe `contenido` (texto) en `ruta`, creando el archivo si no existe.
+Mismas reglas de rutas que `leerArchivo`.
+
+```js
+await NorbannerFt.escribirArchivo(
+  "%APPDATA%\\com.tonymorony.agrupacionia.poc\\abrir-sitio.txt",
+  "gemini"
+);
+```
+
+#### `alCambiarTema(cb)`
+
+Registra una función que el host llama con el nuevo tema cada vez que el
+usuario cambia el tema del shell. Equivale a escuchar el evento
+`norbannerft-tema` en `window`, cuyo `detail` es el tema:
+
+```js
+NorbannerFt.alCambiarTema(aplicarTema);
+// o bien:
+window.addEventListener("norbannerft-tema", (e) => aplicarTema(e.detail));
+```
+
+### 3.1 Plugins tipo `web`: la página la carga el shell
+
+Con `"tipo": "web"` en el manifest, tu HTML deja de ser la tarjeta
+entera: es solo la **barra de controles** de arriba (52 px; 14 px
+cuando está oculta) y el shell renderiza la página en un segundo
+WebView2 debajo, como **navegación principal, sin iframe**. Así cargan
+muse.ai, Google y cualquier sitio que bloquee marcos, la navegación y
+el login funcionan como en un navegador, y la sesión persiste en
+`%APPDATA%\NorbannerFtTonyMorony\webview\<id>\` entre reinicios. El
+puente `NorbannerFt` **no** se inyecta en la página, solo en tu barra.
+
+La barra maneja la vista con `vistaWeb(obj)`, que resuelve el estado
+`{ url, zoom, barraVisible }` (también persistido en tu `config.json`):
+
+```js
+await NorbannerFt.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
+await NorbannerFt.vistaWeb({ accion: "recargar" });
+await NorbannerFt.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
+await NorbannerFt.vistaWeb({ accion: "barra", visible: false }); // ocultar (persistente)
+await NorbannerFt.vistaWeb({ accion: "barraTemporal", expandida: true });  // hover
+const estado = await NorbannerFt.vistaWeb({ accion: "estado" });
+NorbannerFt.alCambiarVistaWeb((estado) => { /* la página navegó */ });
+```
+
+Ocultar la barra la colapsa a una franja de 14 px y la página ocupa
+toda la tarjeta; tu HTML debe pintar esa franja (p. ej. una pastilla) y
+pedir `barraTemporal` al pasar el puntero. La franja nativa de agarre
+del shell sigue arriba para mover el widget. El plugin *Página web*
+incluido es la referencia completa de este modo.
+
+## 4. El tema
+
+`NorbannerFt.tema` describe el aspecto actual del shell para que tu tarjeta
+se vea parte del escritorio y no un parche:
+
+| Campo | Tipo | Qué es |
+|---|---|---|
+| `oscuro` | boolean | `true` si el tema del shell es oscuro. |
+| `primario` | string `#rrggbb` | Color principal del tema. |
+| `secundario` | string `#rrggbb` | Color secundario. |
+| `terciario` | string `#rrggbb` | Color terciario / de apoyo. |
+| `superficie` | string (color CSS) | Fondo de tarjeta recomendado; puede llevar alfa para el efecto cristal. |
+| `texto` | string (color CSS) | Color de texto principal. |
+| `textoSuave` | string (color CSS) | Color de texto secundario. |
+| `borde` | string (color CSS) | Color de bordes y separadores. |
+| `redondeo` | número | Radio de esquina de las tarjetas, en píxeles. |
+| `fuente` | string | Familia tipográfica del shell (valor CSS `font-family`). |
+
+El fondo del WebView es **transparente**: tu plugin pinta su propia tarjeta.
+La receta glass recomendada es un contenedor a pantalla completa con
+`background: tema.superficie`, `border: 1px solid tema.borde`,
+`border-radius: tema.redondeo px` y un `backdrop-filter: blur(...)`.
+Lo más práctico es volcar el tema a variables CSS al cargar y en cada
+cambio:
+
+```js
+function aplicarTema(tema) {
+  const r = document.documentElement.style;
+  r.setProperty("--superficie", tema.superficie);
+  r.setProperty("--texto", tema.texto);
+  r.setProperty("--texto-suave", tema.textoSuave);
+  r.setProperty("--borde", tema.borde);
+  r.setProperty("--primario", tema.primario);
+  r.setProperty("--redondeo", tema.redondeo + "px");
+  r.setProperty("--fuente", tema.fuente);
+}
+aplicarTema(NorbannerFt.tema);
+NorbannerFt.alCambiarTema(aplicarTema);
+```
+
+Colores de marca de la casa, por si quieres acentos propios además del
+tema: azul eléctrico `#00BFFF` y rojo `#E61414`.
+
+## 5. Permisos y `rutasPermitidas`
+
+Los permisos se declaran en el manifest y el usuario los ve antes de
+activar el plugin. Sin el permiso declarado, la función rechaza siempre.
+
+| Permiso | Habilita | Notas |
+|---|---|---|
+| `lanzar-app` | `lanzarApp`, `procesoCorriendo` | Lanzar ejecutables arbitrarios es delicado: pide este permiso solo si tu plugin de verdad abre una app. |
+| `leer-archivo` | `leerArchivo` | Solo bajo `rutasPermitidas`. |
+| `escribir-archivo` | `escribirArchivo` | Solo bajo `rutasPermitidas`. |
+
+`abrirUrl`, `guardarConfig` y el tema no necesitan permiso.
+
+`rutasPermitidas` es la lista blanca de carpetas para leer/escribir:
+
+```json
+"permisos": ["leer-archivo", "escribir-archivo"],
+"rutasPermitidas": ["%APPDATA%\\com.tonymorony.agrupacionia.poc"]
+```
+
+- Una ruta es válida si, ya expandidas las variables (`%APPDATA%`,
+  `%LOCALAPPDATA%`…), queda **dentro** de alguna carpeta de la lista
+  (la propia carpeta o una subcarpeta/archivo suyo).
+- Las rutas con `..` que intenten salirse de la carpeta permitida se
+  rechazan.
+- Declara la carpeta más estrecha posible: la de datos de tu app, no
+  `%APPDATA%` a secas.
+
+## 6. Config persistente
+
+Cada plugin tiene un objeto de config propio, guardado por el host y
+entregado en `NorbannerFt.config` al cargar. Tú decides su forma:
+
+```js
+// Al cargar: mezcla tus valores por defecto con lo guardado.
+const config = Object.assign({ url: "https://ejemplo.com", zoom: 100 },
+                             NorbannerFt.config);
+
+// Cuando el usuario cambie algo: guarda el objeto completo.
+config.zoom = 120;
+await NorbannerFt.guardarConfig(config);
+```
+
+Consejos: valida lo que venga de `config` (puede ser de una versión
+anterior de tu plugin) y no guardes en cada tecla; un pequeño *debounce*
+de 250 ms basta.
+
+## 7. Ejemplo mínimo funcional: un reloj
+
+Carpeta `reloj/` con dos archivos.
+
+`manifest.json`:
+
+```json
+{
+  "id": "reloj",
+  "nombre": "Reloj",
+  "descripcion": "La hora, con el tema del shell. Al hacer clic abre una web.",
+  "version": "1.0.0",
+  "autor": "Tony Morony",
+  "ancho": 260,
+  "alto": 140,
+  "entrada": "index.html",
+  "permisos": [],
+  "rutasPermitidas": []
+}
+```
+
+`index.html`:
+
+```html
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Reloj</title>
+<style>
+  :root{
+    --superficie:rgba(18,22,32,.78); --texto:#F4F7FB;
+    --texto-suave:rgba(244,247,251,.62); --borde:rgba(255,255,255,.14);
+    --primario:#00BFFF; --redondeo:18px;
+    --fuente:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0}
+  html,body{height:100%;background:transparent}
+  body{font-family:var(--fuente);color:var(--texto)}
+  .tarjeta{
+    height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    background:var(--superficie);border:1px solid var(--borde);
+    border-radius:var(--redondeo);backdrop-filter:blur(18px);cursor:pointer;
+  }
+  .hora{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}
+  .hora b{color:var(--primario)}
+  .fecha{font-size:12px;color:var(--texto-suave);text-transform:capitalize}
+</style>
+</head>
+<body>
+  <main class="tarjeta" id="tarjeta" title="Clic: abrir en el navegador">
+    <div class="hora" id="hora">--<b>:</b>--</div>
+    <div class="fecha" id="fecha">hola</div>
+  </main>
+<script>
+  "use strict";
+  const host = window.NorbannerFt;
+
+  function aplicarTema(tema) {
+    if (!tema) return;
+    const r = document.documentElement.style;
+    r.setProperty("--superficie", tema.superficie);
+    r.setProperty("--texto", tema.texto);
+    r.setProperty("--texto-suave", tema.textoSuave);
+    r.setProperty("--borde", tema.borde);
+    r.setProperty("--primario", tema.primario);
+    r.setProperty("--redondeo", tema.redondeo + "px");
+    r.setProperty("--fuente", tema.fuente);
+  }
+  aplicarTema(host.tema);
+  host.alCambiarTema(aplicarTema);
+
+  function pintar() {
+    const ahora = new Date();
+    const hh = String(ahora.getHours()).padStart(2, "0");
+    const mm = String(ahora.getMinutes()).padStart(2, "0");
+    document.getElementById("hora").innerHTML = hh + "<b>:</b>" + mm;
+    document.getElementById("fecha").textContent =
+      ahora.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
+  }
+  pintar();
+  setInterval(pintar, 10000);
+
+  document.getElementById("tarjeta").addEventListener("click", () => {
+    host.abrirUrl("https://tonymoronymuse.github.io/PendientesDDG/");
+  });
+</script>
+</body>
+</html>
+```
+
+Eso es todo: tema aplicado, reloj vivo y un clic que usa la API. A partir
+de ahí, añade permisos solo cuando los necesites.
+
+## 8. Instalar un plugin
+
+1. Copia la carpeta del plugin (con su `manifest.json` e `index.html`) a:
+
+   ```
+   %APPDATA%\NorbannerFtTonyMorony\plugins\<id>\
+   ```
+
+   Puedes pegar `%APPDATA%\NorbannerFtTonyMorony\plugins` en la barra de
+   direcciones del Explorador de Windows para llegar directo.
+
+2. Abre **Configuración** de Norbanner ft TonyMorony: el plugin aparece en
+   la lista de widgets, con su nombre, descripción y permisos.
+3. Actívalo y colócalo en el escritorio como cualquier otro widget.
+
+Para actualizar un plugin, sustituye los archivos de su carpeta y
+desactívalo/vuélvelo a activar (o reinicia el shell) para que recargue.
+Para desinstalarlo, desactívalo y borra su carpeta; su config persistente
+se descarta con él.
+
+> Los plugins incluidos en el repositorio (`plugins/agrupacionia/` y
+> `plugins/pagina-web/`) se copian a esa misma carpeta al instalar el
+> fork, y sirven como referencia viva de esta API.
+
+## 9. Limitaciones y buenas prácticas
+
+- **Iframes y `X-Frame-Options`.** Si tu plugin incrusta una página con
+  `<iframe>`, los sitios que envían `X-Frame-Options: DENY/SAMEORIGIN` o
+  CSP `frame-ancestors` restrictivo —bancos, Google, Facebook, muse.ai…—
+  se verán en blanco. Para mostrar una página de verdad usa
+  `"tipo": "web"` (§3.1): el shell la carga como navegación principal,
+  sin marco que bloquear. El iframe solo sirve para páginas propias
+  (GitHub Pages, Firebase Hosting, tableros internos).
+- **RAM por WebView.** Cada plugin activo es un WebView2 con su propio
+  proceso: cuenta con decenas de MB por tarjeta. No abuses de timers
+  rápidos ni de animaciones constantes; refresca cuando haga falta
+  (p. ej. cada 30 s) y pausa lo que no se vea.
+- **Tamaño fijo de diseño.** Diseña para el `ancho`×`alto` del manifest y
+  haz que el contenido se adapte con rejillas flexibles (`auto-fill`,
+  `minmax`) y desplazamiento interno si sobra contenido: la tarjeta no
+  debe desbordar.
+- **Fondo transparente.** El host no pinta fondo: si tu HTML no pinta su
+  tarjeta, se verá el escritorio a través. Pinta siempre tu superficie
+  glass con el tema (§4).
+- **Errores visibles.** Si una promesa rechaza (permiso, archivo ausente,
+  app no encontrada), dilo en la propia tarjeta con un mensaje claro.
+  Un plugin mudo parece roto; uno que explica qué falta se arregla solo.
+- **Sin red por defecto.** Salvo que tu plugin sea «de internet», no
+  cargues recursos externos: funcionará más rápido, sin conexión y sin
+  sorpresas.
+- **Permisos mínimos.** Declara solo los permisos y rutas que uses. Es lo
+  que el usuario revisa antes de activar tu plugin, y lo que limita el
+  daño si algo sale mal.

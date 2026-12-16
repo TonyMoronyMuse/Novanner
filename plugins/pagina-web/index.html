@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Página web</title>
+<!--
+  Plugin web de Norbanner ft TonyMorony: Página web (tipo "web")
+  ----------------------------------------------------------------
+  Este HTML es SOLO la barra de controles (52 px). La página la carga
+  el shell en su propio WebView2 debajo de la barra, como navegación
+  principal y sin iframe: muse.ai, Google y demás sitios que envían
+  X-Frame-Options / CSP frame-ancestors cargan de verdad, con sesión
+  persistente (el login se mantiene entre reinicios).
+
+  La barra se maneja con window.NorbannerFt.vistaWeb():
+    {accion:'navegar', url}        {accion:'recargar'}
+    {accion:'zoom', zoom}          {accion:'barra', visible}
+    {accion:'barraTemporal', expandida}   {accion:'estado'}
+  y el shell avisa la URL real con el evento 'norbannerft-vistaweb'.
+
+  Ocultar la barra: botón del ojo. Queda una franja de 14 px con una
+  pastilla; al pasar el puntero la barra reaparece un momento y se
+  vuelve a ocultar al salir. El estado (url, zoom, barraVisible) lo
+  persiste el shell en config.json.
+-->
+<style>
+  :root{
+    --primario:#00BFFF;
+    --secundario:#E61414;
+    --superficie:rgba(18,22,32,.92);
+    --texto:#F4F7FB;
+    --texto-suave:rgba(244,247,251,.62);
+    --borde:rgba(255,255,255,.14);
+    --fuente:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+    --azul-tony:#00BFFF;
+    --rojo-tony:#E61414;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+  body{font-family:var(--fuente);color:var(--texto);-webkit-font-smoothing:antialiased}
+
+  /* ── Barra de controles ────────────────────────────────────────── */
+  .barra{
+    position:relative;
+    display:flex;align-items:center;gap:6px;
+    width:100%;height:100%;padding:9px 10px;
+    background:
+      radial-gradient(90% 120% at 0% 0%, color-mix(in srgb, var(--azul-tony) 15%, transparent), transparent 60%),
+      radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--rojo-tony) 11%, transparent), transparent 60%),
+      var(--superficie);
+    border-bottom:1px solid var(--borde);
+  }
+  .barra::before{
+    content:"";position:absolute;inset:0 0 auto 0;height:2px;
+    background:linear-gradient(90deg,var(--azul-tony),var(--primario) 45%,var(--rojo-tony));
+    opacity:.9;pointer-events:none;
+  }
+  .marca{
+    flex:0 0 auto;width:26px;height:26px;border-radius:8px;
+    display:grid;place-items:center;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF 45%,var(--rojo-tony) 135%);
+    box-shadow:0 5px 13px color-mix(in srgb, var(--azul-tony) 42%, transparent),
+               inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .marca svg{width:14px;height:14px}
+
+  .direccion{
+    flex:1 1 auto;min-width:0;
+    display:flex;align-items:center;gap:2px;
+    padding:3px 3px 3px 11px;
+    background:color-mix(in srgb, #000 26%, transparent);
+    border:1px solid var(--borde);
+    border-radius:99px;
+    transition:border-color .15s ease, box-shadow .15s ease;
+  }
+  .direccion:focus-within{
+    border-color:color-mix(in srgb, var(--azul-tony) 65%, transparent);
+    box-shadow:0 0 0 3px color-mix(in srgb, var(--azul-tony) 20%, transparent);
+  }
+  .direccion input{
+    flex:1 1 auto;min-width:0;
+    font-family:inherit;font-size:12px;color:var(--texto);
+    background:transparent;border:0;outline:0;
+  }
+  .direccion input::placeholder{color:var(--texto-suave)}
+  .direccion input::selection{background:color-mix(in srgb, var(--azul-tony) 45%, transparent)}
+  .ir{
+    flex:0 0 auto;height:24px;padding:0 12px;border:0;border-radius:99px;
+    font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.3);
+    transition:filter .15s ease, transform .12s ease;
+  }
+  .ir:hover{filter:brightness(1.12)}
+  .ir:active{transform:scale(.95)}
+
+  .boton{
+    flex:0 0 auto;width:29px;height:29px;border-radius:9px;
+    display:grid;place-items:center;cursor:pointer;
+    font-family:inherit;font-size:15px;line-height:1;
+    color:var(--texto-suave);
+    background:color-mix(in srgb, var(--texto) 6%, transparent);
+    border:1px solid var(--borde);
+    transition:color .15s ease, background .15s ease, transform .12s ease;
+  }
+  .boton:hover{color:var(--azul-tony);background:color-mix(in srgb, var(--azul-tony) 14%, transparent)}
+  .boton:active{transform:scale(.93)}
+  .boton:focus-visible,.ir:focus-visible{outline:2px solid var(--azul-tony);outline-offset:2px}
+  .boton svg{width:14px;height:14px}
+  .boton.girando svg{animation:girar .7s linear infinite}
+  @keyframes girar{to{transform:rotate(360deg)}}
+  /* Ojo tachado cuando la barra está en modo auto-ocultar */
+  .boton .ojo-tachado{display:none}
+  body.auto-ocultar .boton .ojo{display:none}
+  body.auto-ocultar .boton .ojo-tachado{display:block}
+  body.auto-ocultar #btn-barra{color:var(--azul-tony)}
+
+  .zoom{
+    flex:0 0 auto;display:flex;align-items:center;gap:1px;
+    padding:2px;border:1px solid var(--borde);border-radius:99px;
+    background:color-mix(in srgb, var(--texto) 5%, transparent);
+  }
+  .zoom .boton{width:23px;height:23px;border:0;border-radius:99px;background:transparent;font-size:14px}
+  .zoom .porcentaje{
+    min-width:40px;padding:0 2px;border:0;background:transparent;cursor:pointer;
+    font-family:inherit;font-size:11px;font-weight:700;color:var(--texto);
+    font-variant-numeric:tabular-nums;
+  }
+  .zoom .porcentaje:hover{color:var(--azul-tony)}
+  .zoom .porcentaje:focus-visible{outline:2px solid var(--azul-tony);outline-offset:1px;border-radius:6px}
+
+  /* ── Franja cuando la barra está oculta (14 px) ────────────────── */
+  .franja{
+    display:none;width:100%;height:100%;
+    align-items:center;justify-content:center;cursor:pointer;
+    background:var(--superficie);
+    border-bottom:1px solid var(--borde);
+  }
+  .franja i{
+    display:block;width:44px;height:4px;border-radius:99px;
+    background:linear-gradient(90deg,var(--azul-tony),var(--rojo-tony));
+    opacity:.75;transition:opacity .15s ease, width .15s ease;
+  }
+  .franja:hover i{opacity:1;width:64px}
+  body.oculta .barra{display:none}
+  body.oculta .franja{display:flex}
+</style>
+</head>
+<body>
+  <header class="barra" id="barra">
+    <div class="marca" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/>
+      </svg>
+    </div>
+
+    <form class="direccion" id="form-direccion">
+      <input id="input-url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="Escribe una dirección…" aria-label="Dirección de la página">
+      <button class="ir" type="submit" title="Ir a esta dirección">Ir</button>
+    </form>
+
+    <button class="boton" id="btn-recargar" type="button" title="Recargar la página" aria-label="Recargar la página">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+      </svg>
+    </button>
+
+    <div class="zoom" role="group" aria-label="Zoom de la página">
+      <button class="boton" id="btn-zoom-menos" type="button" title="Alejar" aria-label="Alejar">−</button>
+      <button class="porcentaje" id="btn-zoom-100" type="button" title="Restablecer zoom al 100 %">100&nbsp;%</button>
+      <button class="boton" id="btn-zoom-mas" type="button" title="Acercar" aria-label="Acercar">+</button>
+    </div>
+
+    <button class="boton" id="btn-navegador" type="button" title="Abrir en el navegador" aria-label="Abrir en el navegador">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/>
+      </svg>
+    </button>
+
+    <button class="boton" id="btn-barra" type="button" title="Ocultar la barra (reaparece al pasar el puntero por arriba)" aria-label="Ocultar o fijar la barra">
+      <svg class="ojo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+      </svg>
+      <svg class="ojo-tachado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="franja" id="franja" title="Mostrar la barra" aria-label="Mostrar la barra"><i></i></div>
+
+<script>
+"use strict";
+
+/* Host: window.NorbannerFt (lo inyecta el shell). Sustituto inofensivo
+   para previsualizar el archivo suelto en un navegador. */
+const host = window.NorbannerFt || {
+  tema: { oscuro:true, primario:"#00BFFF", secundario:"#E61414",
+          superficie:"rgba(18,22,32,.92)", texto:"#F4F7FB",
+          textoSuave:"rgba(244,247,251,.62)", borde:"rgba(255,255,255,.14)",
+          fuente:'"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif' },
+  config: {},
+  abrirUrl: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
+  vistaWeb: () => Promise.resolve({ url:"", zoom:100, barraVisible:true }),
+  alCambiarTema: () => {},
+  alCambiarVistaWeb: () => {}
+};
+
+const ZOOM_MIN = 25, ZOOM_MAX = 300, ZOOM_PASO = 10;
+const estado = { url:"", zoom:100, barraVisible:true };
+
+const elBarra     = document.getElementById("barra");
+const elFranja    = document.getElementById("franja");
+const elInput     = document.getElementById("input-url");
+const btnRecargar = document.getElementById("btn-recargar");
+const btnZoom100  = document.getElementById("btn-zoom-100");
+const btnBarra    = document.getElementById("btn-barra");
+let temporizadorOcultar = null;
+
+/* ── Tema ──────────────────────────────────────────────────────────── */
+function aplicarTema(tema) {
+  if (!tema || typeof tema !== "object") return;
+  const r = document.documentElement.style;
+  const poner = (variable, valor) => { if (valor != null && valor !== "") r.setProperty(variable, String(valor)); };
+  poner("--primario",    tema.primario);
+  poner("--secundario",  tema.secundario);
+  poner("--superficie",  tema.superficie);
+  poner("--texto",       tema.texto);
+  poner("--texto-suave", tema.textoSuave);
+  poner("--borde",       tema.borde);
+  poner("--fuente", tema.fuente);
+}
+aplicarTema(host.tema);
+if (typeof host.alCambiarTema === "function") host.alCambiarTema(aplicarTema);
+window.addEventListener("norbannerft-tema", (e) => aplicarTema(e.detail));
+
+/* ── Estado de la vista web ────────────────────────────────────────── */
+function aplicarEstado(nuevo) {
+  if (!nuevo || typeof nuevo !== "object") return;
+  if (typeof nuevo.url === "string" && nuevo.url) estado.url = nuevo.url;
+  if (typeof nuevo.zoom === "number" && isFinite(nuevo.zoom)) estado.zoom = nuevo.zoom;
+  if (typeof nuevo.barraVisible === "boolean") estado.barraVisible = nuevo.barraVisible;
+  if (document.activeElement !== elInput) elInput.value = estado.url;
+  btnZoom100.innerHTML = Math.round(estado.zoom) + "&nbsp;%";
+  document.body.classList.toggle("auto-ocultar", !estado.barraVisible);
+  if (estado.barraVisible) mostrarBarra(false);
+  btnBarra.title = estado.barraVisible
+    ? "Ocultar la barra (reaparece al pasar el puntero por arriba)"
+    : "Fijar la barra visible";
+}
+function vistaWeb(obj) {
+  return Promise.resolve(host.vistaWeb(obj)).then(aplicarEstado).catch(() => {});
+}
+if (typeof host.alCambiarVistaWeb === "function") host.alCambiarVistaWeb(aplicarEstado);
+window.addEventListener("norbannerft-vistaweb", (e) => aplicarEstado(e.detail));
+
+function normalizarUrl(texto) {
+  let url = String(texto ?? "").trim();
+  if (!url) return "";
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return u.href;
+  } catch { return ""; }
+}
+
+/* ── Ocultar / mostrar la barra ────────────────────────────────────── */
+function mostrarBarra(temporal) {
+  clearTimeout(temporizadorOcultar);
+  if (!document.body.classList.contains("oculta") && !temporal) return;
+  document.body.classList.remove("oculta");
+  if (temporal) vistaWeb({ accion:"barraTemporal", expandida:true });
+}
+function ocultarBarra() {
+  if (estado.barraVisible) return;
+  if (document.activeElement === elInput) return;
+  document.body.classList.add("oculta");
+  vistaWeb({ accion:"barraTemporal", expandida:false });
+}
+elFranja.addEventListener("mouseenter", () => mostrarBarra(true));
+elFranja.addEventListener("click", () => mostrarBarra(true));
+elBarra.addEventListener("mouseenter", () => clearTimeout(temporizadorOcultar));
+elBarra.addEventListener("mouseleave", () => {
+  clearTimeout(temporizadorOcultar);
+  temporizadorOcultar = setTimeout(ocultarBarra, 700);
+});
+btnBarra.addEventListener("click", () => {
+  const visible = !estado.barraVisible;
+  vistaWeb({ accion:"barra", visible }).then(() => {
+    if (!visible) {
+      /* Ocultar ya, sin esperar a que el puntero salga. */
+      document.body.classList.add("oculta");
+      elInput.blur();
+    }
+  });
+});
+
+/* ── Controles ─────────────────────────────────────────────────────── */
+document.getElementById("form-direccion").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const url = normalizarUrl(elInput.value);
+  if (!url) { elInput.focus(); elInput.select(); return; }
+  estado.url = url;
+  vistaWeb({ accion:"navegar", url });
+  elInput.blur();
+});
+elInput.addEventListener("focus", () => { clearTimeout(temporizadorOcultar); elInput.select(); });
+elInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { elInput.value = estado.url; elInput.blur(); }
+});
+
+btnRecargar.addEventListener("click", () => {
+  btnRecargar.classList.add("girando");
+  setTimeout(() => btnRecargar.classList.remove("girando"), 900);
+  vistaWeb({ accion:"recargar" });
+});
+
+function cambiarZoom(nuevo) {
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(nuevo)));
+  if (zoom === estado.zoom) return;
+  estado.zoom = zoom;
+  btnZoom100.innerHTML = zoom + "&nbsp;%";
+  vistaWeb({ accion:"zoom", zoom });
+}
+document.getElementById("btn-zoom-menos").addEventListener("click", () => cambiarZoom(estado.zoom - ZOOM_PASO));
+document.getElementById("btn-zoom-mas").addEventListener("click",   () => cambiarZoom(estado.zoom + ZOOM_PASO));
+btnZoom100.addEventListener("click", () => cambiarZoom(100));
+
+document.getElementById("btn-navegador").addEventListener("click", () => {
+  if (estado.url) Promise.resolve(host.abrirUrl(estado.url)).catch(() => {});
+});
+
+/* ── Arranque: el shell manda el estado real ───────────────────────── */
+aplicarEstado(host.config);
+vistaWeb({ accion:"estado" }).then(() => {
+  if (!estado.barraVisible) document.body.classList.add("oculta");
+});
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity
     type="win32"
-    name="NobodyNot543.Norbanner"
+    name="TonyMorony.NorbannerFtTonyMorony"
     version="1.0.0.0"
     processorArchitecture="*"
   />
@@ -45,10 +45,17 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/brand/norbanner.ico");
     println!("cargo:rerun-if-changed=build.rs");
     let mut resources = winresource::WindowsResource::new();
+    // Fork ft TonyMorony: cross-building from Linux, winresource cannot
+    // find a Windows SDK and leaves the toolkit path empty, which makes
+    // windres fail to spawn. Point it at the root; windres/ar come from
+    // PATH (mingw-w64).
+    if cfg!(not(windows)) {
+        resources.set_toolkit_path("/");
+    }
     resources.set_icon("../../assets/brand/norbanner.ico");
     // Code signing checks that every signed file names the same product.
-    resources.set("ProductName", "Norbanner");
-    resources.set("FileDescription", "Norbanner shell");
+    resources.set("ProductName", "Norbanner ft TonyMorony");
+    resources.set("FileDescription", "Norbanner ft TonyMorony shell (fork de Norbanner)");
     // Ensure Microsoft.Windows.Common-Controls 6.0.0.0 is declared so shell
     // extensions (like utshellext.dll) find modern exports like LoadIconWithScaleDown
     // (ordinal 381) instead of failing on comctl32 v5 (issue #23).

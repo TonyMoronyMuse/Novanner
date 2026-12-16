@@ -1,0 +1,16 @@
+{
+  "alto": 520,
+  "ancho": 420,
+  "autor": "Tony Morony",
+  "descripcion": "Muestra una página web viva en una tarjeta del escritorio, cargada de verdad por el shell (sin iframe: muse.ai y demás sitios que bloquean marcos sí abren), con barra de dirección ocultable, recarga y zoom. Por defecto abre Pendientes DDG.",
+  "entrada": "index.html",
+  "id": "pagina-web",
+  "incluido": true,
+  "nombre": "Página web",
+  "permisos": [],
+  "rutasPermitidas": [],
+  "tipo": "web",
+  "url": "https://tonymoronymuse.github.io/PendientesDDG/",
+  "version": "2.0.1",
+  "zoom": 100
+}

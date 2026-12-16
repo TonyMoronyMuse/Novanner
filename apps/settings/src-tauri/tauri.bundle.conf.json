@@ -5,12 +5,12 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "Norbanner",
+    "publisher": "TonyMorony (fork de Norbanner)",
     "homepage": "https://github.com/NobodyNot543/Norbanner",
     "shortDescription": "Shell de escritorio para Windows",
     "category": "Utility",
     "externalBin": [
-      "binaries/norbanner"
+      "binaries/norbanner-ft"
     ],
     "windows": {
       "nsis": {
@@ -26,6 +26,6 @@
         "installerIcon": "icons/icon.ico"
       }
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": false
   }
 }

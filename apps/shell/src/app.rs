@@ -612,7 +612,7 @@ fn trim_transparent(image: IconImage) -> IconImage {
 fn settings_exe() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("norbanner-settings.exe")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join("norbanner-ft-settings.exe")))
         .filter(|path| path.is_file())
 }
 
@@ -896,6 +896,8 @@ pub struct App {
     desks: Vec<crate::desktop::DesktopLayer>,
     /// The desktop is being edited.
     desk_editing: bool,
+    /// Fork ft TonyMorony: WebView2 overlays for plugin widgets.
+    plugins: crate::plugins::PluginHost,
     /// How far each box is scrolled, by category key (not saved).
     fence_scroll: std::collections::BTreeMap<String, f32>,
     /// The notes widget being written in.
@@ -1111,6 +1113,7 @@ impl App {
             screens: Vec::new(),
             desks: Vec::new(),
             desk_editing: false,
+            plugins: crate::plugins::PluginHost::new(),
             fence_scroll: std::collections::BTreeMap::new(),
             desk_note: None,
             desk_focus: None,
@@ -5988,6 +5991,7 @@ impl App {
         }
         self.drip_tick(now);
         self.draw_desks(now);
+        self.sync_plugins();
         self.keep_desk_animating(now);
         let mut animating = false;
         for screen in &mut self.screens {

@@ -6,6 +6,52 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.93+ft.3] — Norbanner ft TonyMorony
+
+### Español
+
+- **Los plugins incluidos se actualizan solos**: al actualizar el fork,
+  *Página web* y *AgrupacionIA* se sincronizan por versión desde la carpeta
+  de instalación, conservando tu configuración (URL, zoom, barra). Antes el
+  instalador no sobrescribía los plugins en APPDATA y el *Página web* viejo
+  de ft.1 (con iframe, muse.ai bloqueado) sobrevivió a ft.2.
+- Regla nueva: antes de cada cambio se revisa el Norbanner original y se le
+  dice a Tony qué trae; la fusión espera su aprobación. Upstream va en
+  0.1.94 (2026-12-16), aún sin fusionar.
+
+### English
+
+- **Bundled plugins update themselves**: updating the fork now syncs
+  *Página web* and *AgrupacionIA* by version from the install folder,
+  keeping your config (URL, zoom, bar). The installer used to leave APPDATA
+  plugins untouched, so ft.1's iframe-based *Página web* survived ft.2.
+- New rule: check upstream Norbanner before every fork change and tell Tony
+  what it brings; merging waits for his approval. Upstream is at 0.1.94
+  (2026-12-16), not merged yet.
+
+## [0.1.93+ft.2] — Norbanner ft TonyMorony
+
+### Español
+
+- **Página web de verdad, sin iframe**: el plugin *Página web* ahora es
+  de tipo `web`: el shell carga la página en su propio WebView2 como
+  navegación principal, así muse.ai y demás sitios que bloquean marcos
+  (`X-Frame-Options`) abren dentro de la tarjeta, con sesión persistente
+  (el login se mantiene entre reinicios) y zoom real de WebView2.
+- **Barra superior ocultable**: botón del ojo en la barra de *Página
+  web*; oculta, la página ocupa toda la tarjeta y la barra reaparece al
+  pasar el puntero por la franja superior. El estado se recuerda.
+
+### English
+
+- **Real web pages, no iframe**: the *Página web* plugin is now type
+  `web`: the shell loads the page in its own WebView2 as a top-level
+  navigation, so muse.ai and other frame-blocking sites open inside
+  the card, with a persistent session and real WebView2 zoom.
+- **Hideable top bar**: an eye button on the *Página web* bar; hidden,
+  the page takes the whole card and the bar reappears on hover over
+  the top strip. The state is remembered.
+
 ## [0.1.93]
 
 ### English

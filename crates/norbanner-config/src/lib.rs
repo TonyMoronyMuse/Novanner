@@ -155,13 +155,13 @@ pub enum GalleryStyle {
 section!(
     /// Colours.
     ThemeConfig {
-        source: SchemeSource = SchemeSource::Wallpaper,
+        source: SchemeSource = SchemeSource::Custom,
         /// `#rrggbb`, used when `source` is `custom`.
-        source_color: String = "#9ccbfb".into(),
+        source_color: String = "#00BFFF".into(),
         mode: Mode = Mode::Dark,
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
-        variant: String = "tonalSpot".into(),
+        variant: String = "vibrant".into(),
     }
 );
 
@@ -229,7 +229,7 @@ section!(General {
     reserve_space: bool = true,
     /// Look for a newer version while Settings is open, and once a day in
     /// the background (the shell shows a bubble when there is one).
-    check_updates: bool = true,
+    check_updates: bool = false,
     /// Install updates in the background, once a day.
     auto_update: bool = false,
 });
@@ -466,6 +466,9 @@ section!(
         /// How fast a `drip` music widget drips and fills the desktop:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
+        /// Fork ft TonyMorony: which web plugin a `plugin` widget shows
+        /// (the folder name under `plugins\` in the data directory).
+        plugin: String = String::new(),
     }
 );
 
@@ -577,6 +580,8 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "visualizer",
         &["bars", "wave", "circle", "fluid", "minimal", "pulse"],
     ),
+    // Fork ft TonyMorony: web plugins (HTML/JS in a WebView2 card).
+    ("plugin", &["web"]),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -673,6 +678,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("claude", _) => (270.0, 160.0),
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
         ("visualizer", _) => (160.0, 70.0),
+        ("plugin", _) => (200.0, 140.0),
         _ => (120.0, 80.0),
     }
 }
@@ -717,7 +723,21 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "circle" | "pulse") => (240.0, 240.0),
         ("visualizer", "minimal") => (220.0, 100.0),
         ("visualizer", _) => (380.0, 160.0),
+        ("plugin", _) => (360.0, 280.0),
         _ => (240.0, 160.0),
+    }
+}
+
+fn plugin_widget(plugin: &str, x: f32, y: f32, width: f32, height: f32) -> Widget {
+    Widget {
+        kind: "plugin".into(),
+        style: "web".into(),
+        plugin: plugin.into(),
+        x,
+        y,
+        width,
+        height,
+        ..Widget::default()
     }
 }
 
@@ -814,8 +834,9 @@ section!(
         /// The arrangement `widgets` belongs to.
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![
-            widget("clock", 0.05, 0.08, 330.0, 170.0),
-            widget("music", 0.05, 0.3, 360.0, 150.0),
+            widget("clock", 0.68, 0.05, 420.0, 180.0),
+            plugin_widget("agrupacionia", 0.68, 0.27, 380.0, 240.0),
+            plugin_widget("pagina-web", 0.68, 0.53, 420.0, 400.0),
         ],
     }
 );
@@ -974,15 +995,22 @@ impl Config {
 /// trying settings without touching the real file).
 #[must_use]
 pub fn default_path() -> PathBuf {
-    env::var_os("NORBANNER_CONFIG")
+    env::var_os("NORBANNER_FT_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir().join("shell.json"))
 }
 
-/// `%APPDATA%\Norbanner`.
+/// `%APPDATA%\NorbannerFtTonyMorony` (the fork's own folder, beside the
+/// original Norbanner's).
 #[must_use]
 pub fn data_dir() -> PathBuf {
-    PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("Norbanner")
+    PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("NorbannerFtTonyMorony")
+}
+
+/// `%APPDATA%\NorbannerFtTonyMorony\plugins`: one folder per web plugin.
+#[must_use]
+pub fn plugins_dir() -> PathBuf {
+    data_dir().join("plugins")
 }
 
 /// Reads the configuration; `None` when the file does not exist yet.

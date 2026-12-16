@@ -21,7 +21,7 @@ export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
-  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number;
+  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number; plugin?: string;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -215,3 +215,10 @@ export const applyWallpaper = async (id: number, preview: string) => {
   wallpaperRequest = Promise.resolve(preview);
   wallpaperSelectionRequest = undefined;
 };
+
+/** Fork ft TonyMorony: an installed web plugin. */
+export interface PluginInfo {
+  id: string; nombre: string; descripcion: string; version: string; ancho: number; alto: number;
+}
+export const listPlugins = () => invoke<PluginInfo[]>("list_plugins");
+export const openPluginsFolder = () => invoke<void>("open_plugins_folder");

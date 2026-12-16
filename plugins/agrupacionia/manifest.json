@@ -1,0 +1,19 @@
+{
+  "alto": 220,
+  "ancho": 340,
+  "autor": "Tony Morony",
+  "descripcion": "Lanza tus IAs de AgrupacionIA (Gemini, Qwen, DeepSeek…) desde el escritorio. Lee los sitios y la apariencia de sitios.json y abre la app en la pestaña elegida.",
+  "entrada": "index.html",
+  "id": "agrupacionia",
+  "incluido": true,
+  "nombre": "AgrupacionIA",
+  "permisos": [
+    "lanzar-app",
+    "leer-archivo",
+    "escribir-archivo"
+  ],
+  "rutasPermitidas": [
+    "%APPDATA%\\com.tonymorony.agrupacionia.poc"
+  ],
+  "version": "1.0.0"
+}

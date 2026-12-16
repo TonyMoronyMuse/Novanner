@@ -165,6 +165,8 @@ pub enum Desk {
     Edit(bool),
     /// Adds a widget of this kind on this screen (0 = main).
     Add(String, u32),
+    /// Fork ft TonyMorony: adds a web plugin widget (plugin id, screen).
+    AddPlugin(String, u32),
     Remove(usize),
     /// Starts writing in this notes widget.
     WriteNote(usize),

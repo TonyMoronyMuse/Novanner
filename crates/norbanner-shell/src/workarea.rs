@@ -45,7 +45,7 @@ pub struct Reserve {
 
 fn state_file() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
-        .join("Norbanner")
+        .join("NorbannerFtTonyMorony")
         .join("workarea-original")
 }
 

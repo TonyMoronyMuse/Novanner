@@ -1,6 +1,6 @@
 [package]
-name = "norbanner"
-description = "A Caelestia-style desktop shell for Windows"
+name = "norbanner-ft"
+description = "Norbanner ft TonyMorony: shell de escritorio para Windows con plugins web (fork de Norbanner)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,8 @@ norbanner-shell.workspace = true
 norbanner-theme.workspace = true
 serde.workspace = true
 serde_json = "1"
+# Fork ft TonyMorony: WebView2 cards for web plugins.
+wry = "0.58"
 windows-core.workspace = true
 windows-future = "0.3"
 windows-numerics.workspace = true
@@ -56,6 +58,7 @@ windows = { workspace = true, features = [
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",

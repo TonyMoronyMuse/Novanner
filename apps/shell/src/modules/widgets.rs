@@ -128,7 +128,7 @@ pub struct DeskIcon {
 pub const GRID: f32 = 8.0;
 
 /// What the desktop draws besides the widgets.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct DeskView {
     /// The desktop is being edited.
     pub editing: bool,
@@ -140,6 +140,9 @@ pub struct DeskView {
     pub caret: bool,
     /// The widget the editor's inspector shows.
     pub focus: Option<usize>,
+    /// Fork ft TonyMorony: installed web plugins (id, nombre) the
+    /// toolbar can add.
+    pub plugins: Vec<(String, String)>,
 }
 
 /// The key of an arrangement of screens: their logical sizes, main first.
@@ -410,10 +413,11 @@ pub fn draw(
             "music" => music(&mut w_ui, widget, r, inner),
             "lyrics" => lyrics(&mut w_ui, widget, r, inner),
             "calendar" => month(&mut w_ui, widget, inner),
-            "notes" => notes(&mut w_ui, widget, r, inner, i, view),
+            "notes" => notes(&mut w_ui, widget, r, inner, i, view.clone()),
             "system" => system(&mut w_ui, widget, inner),
             "claude" => claude(&mut w_ui, widget, inner),
             "visualizer" => visualizer(&mut w_ui, widget, inner),
+            "plugin" => plugin_card(&mut w_ui, widget, r, &view),
             _ => {}
         }
         w_ui.p.end_tilt(tilt);
@@ -426,7 +430,7 @@ pub fn draw(
         }
     }
     if view.editing {
-        toolbar(ui, bounds, safe, view.screen);
+        toolbar(ui, bounds, safe, view.screen, &view.plugins);
         if let Some(focus) = view.focus
             && let Some(widget) = widgets.get(focus).filter(|w| w.screen == view.screen)
         {
@@ -804,6 +808,41 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
 }
 
 /// The card behind a widget: frosted wallpaper, a solid surface, or none.
+/// Fork ft TonyMorony: the native part of a plugin card — the grip strip
+/// with the plugin's name (dragging it moves the widget). The WebView2
+/// overlay covers the rest; while editing it hides and this placeholder
+/// shows instead.
+fn plugin_card(ui: &mut Ui, widget: &Widget, r: Rect, view: &DeskView) {
+    let p = *ui.pal;
+    let grip = crate::plugins::GRIP;
+    let name = view
+        .plugins
+        .iter()
+        .find(|(id, _)| *id == widget.plugin)
+        .map(|(_, nombre)| nombre.clone())
+        .unwrap_or_else(|| widget.plugin.clone());
+    // Red dot (Tony) + name, left aligned in the strip.
+    ui.p.rect(
+        Rect::new(r.x + 12.0, r.y + grip / 2.0 - 3.5, 7.0, 7.0),
+        3.5,
+        Color::from_u32(0xE61414),
+    );
+    ui.p.text(
+        &name,
+        Rect::new(r.x + 26.0, r.y, (r.w - 38.0).max(1.0), grip),
+        TextStyle::new(12.5).weight(650.0),
+        p.on_surface.with_alpha(0.85),
+    );
+    if view.editing {
+        ui.p.text(
+            "Plugin web",
+            Rect::new(r.x, r.y + grip, r.w, (r.h - grip).max(1.0)),
+            TextStyle::new(14.0).weight(600.0).center(),
+            p.on_surface.with_alpha(0.55),
+        );
+    }
+}
+
 fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let radius = ui.t.rounding.extra_large;
     let p = *ui.pal;
@@ -4275,7 +4314,7 @@ fn inspector(ui: &mut Ui, bounds: Rect, safe: Rect, index: usize, widget: &Widge
 /// each kind with its icon.
 /// The editor's toolbar, at the bottom of the part of the screen the bar
 /// and frame leave free (above a bottom bar, not under it).
-fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
+fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32, plugins: &[(String, String)]) {
     let p = *ui.pal;
     let s = text();
     let kinds: [(&str, char); 8] = [
@@ -4290,10 +4329,15 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;
+    // Fork ft TonyMorony: one chip per installed web plugin.
+    let plugin_chips = plugins;
     let mut widths: Vec<f32> = kinds
         .iter()
         .map(|(name, _)| ui.p.measure(name, style).0 + 46.0)
         .collect();
+    for (_, nombre) in plugin_chips {
+        widths.push(ui.p.measure(nombre, style).0 + 46.0);
+    }
     widths.push(ui.p.measure(s.desk_done, style).0 + 36.0);
     let gap = 8.0;
     let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len() as f32 - 1.0) + 20.0;
@@ -4332,7 +4376,32 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
         );
         x += widths[i] + gap;
     }
-    let done = Rect::new(x, bar.y + 10.0, widths[kinds.len()], chip_h);
+    for (j, (id, nombre)) in plugin_chips.iter().enumerate() {
+        let chip = Rect::new(x, bar.y + 10.0, widths[kinds.len() + j], chip_h);
+        ui.p.rect(chip, chip_h / 2.0, Color::from_u32(0x00BFFF).with_alpha(0.16));
+        ui.button(
+            chip,
+            chip_h / 2.0,
+            p.on_surface,
+            Action::Desk(Desk::AddPlugin(id.clone(), screen)),
+        );
+        ui.p.icon(
+            icons::APPS,
+            chip.x + 20.0,
+            chip.y + chip_h / 2.0,
+            18.0,
+            1.0,
+            Color::from_u32(0x00BFFF),
+        );
+        ui.p.text(
+            nombre,
+            Rect::new(chip.x + 34.0, chip.y, widths[kinds.len() + j] - 40.0, chip_h),
+            style,
+            p.on_surface,
+        );
+        x += widths[kinds.len() + j] + gap;
+    }
+    let done = Rect::new(x, bar.y + 10.0, widths[widths.len() - 1], chip_h);
     ui.p.glow(done, chip_h / 2.0, p.primary.with_alpha(0.4), 8.0);
     ui.p.rect(done, chip_h / 2.0, p.primary);
     ui.button(

@@ -27,7 +27,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The shell is installed next to this app.
 fn shell_exe() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.with_file_name("norbanner.exe"))
+    Ok(env::current_exe()?.with_file_name("norbanner-ft.exe"))
 }
 
 #[tauri::command]
@@ -60,6 +60,69 @@ async fn set_config(patch: serde_json::Value) -> Result<Config, String> {
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+
+/// Fork ft TonyMorony: one installed web plugin, for the Plugins card.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginInfo {
+    id: String,
+    nombre: String,
+    descripcion: String,
+    version: String,
+    ancho: f32,
+    alto: f32,
+}
+
+#[tauri::command]
+fn list_plugins() -> Vec<PluginInfo> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(norbanner_config::plugins_dir()) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Ok(text) = std::fs::read_to_string(dir.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let text_of = |key: &str| manifest[key].as_str().unwrap_or_default().to_string();
+        let id = {
+            let id = text_of("id");
+            if id.is_empty() {
+                entry.file_name().to_string_lossy().into_owned()
+            } else {
+                id
+            }
+        };
+        out.push(PluginInfo {
+            nombre: {
+                let nombre = text_of("nombre");
+                if nombre.is_empty() { id.clone() } else { nombre }
+            },
+            id,
+            descripcion: text_of("descripcion"),
+            version: text_of("version"),
+            ancho: manifest["ancho"].as_f64().unwrap_or(360.0) as f32,
+            alto: manifest["alto"].as_f64().unwrap_or(280.0) as f32,
+        });
+    }
+    out.sort_by(|a, b| a.nombre.cmp(&b.nombre));
+    out
+}
+
+#[tauri::command]
+fn open_plugins_folder() -> Result<(), String> {
+    let dir = norbanner_config::plugins_dir();
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 /// Read-only animation preference for the Settings view. Windows remains
@@ -564,6 +627,8 @@ fn main() {
             open_release_notes,
             open_repository,
             edit_desktop,
+            list_plugins,
+            open_plugins_folder,
             wallpaper_preview,
             pick_logo,
             logo_preview,
@@ -590,7 +655,7 @@ mod tests {
     #[test]
     fn malformed_config_is_reported() {
         let path = env::temp_dir().join(format!(
-            "norbanner-settings-config-{}.json",
+            "norbanner-ft-settings-config-{}.json",
             std::process::id()
         ));
         assert!(fs::write(&path, "{").is_ok());

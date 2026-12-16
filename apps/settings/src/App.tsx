@@ -4,8 +4,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
+  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -202,6 +202,7 @@ export function App() {
   const [installFailed, setInstallFailed] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
@@ -223,6 +224,7 @@ export function App() {
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
+    listPlugins().then(setPlugins).catch(() => setPlugins([]));
   }, []);
 
   // Back in Settings after changing the wallpaper elsewhere: show the new one
@@ -732,6 +734,41 @@ export function App() {
         <Card id="desktop-themes" title={t.desktopThemes}>
           <Row label={t.desktopThemes} hint={t.desktopThemesHint} stacked>
             <DesktopThemes t={t} config={config} change={change} />
+          </Row>
+        </Card>
+      )}
+      {(config.desktop?.enabled ?? true) && (
+        <Card id="plugins" title="Plugins">
+          <Row label="Plugins web" hint="Suelta una carpeta con manifest.json e index.html en la carpeta de plugins y aparecerá aquí y en el editor del escritorio, sin reiniciar." stacked>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {plugins.length === 0 && <span>No hay plugins instalados todavía.</span>}
+              {plugins.map((plugin) => (
+                <div key={plugin.id} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <div style={{ flex: 1 }}>
+                    <strong>{plugin.nombre}</strong>
+                    {plugin.version && <span> · v{plugin.version}</span>}
+                    {plugin.descripcion && <div style={{ opacity: 0.75 }}>{plugin.descripcion}</div>}
+                  </div>
+                  <button type="button" className="tonal-button" onClick={() => {
+                    const widgets = config.desktop?.widgets ?? [];
+                    const n = widgets.length;
+                    change({ desktop: { widgets: [...widgets, {
+                      kind: "plugin", style: "web", color: "primary", background: "glass",
+                      screen: 0, x: 0.35 + (n % 6) * 0.03, y: 0.25 + (n % 6) * 0.03,
+                      width: Math.min(Math.max(plugin.ancho || 360, 200), 1200),
+                      height: Math.min(Math.max(plugin.alto || 280, 140), 1200),
+                      text: "", parts: [], font: "", tilt: 0, plugin: plugin.id,
+                    }] } });
+                  }}>Agregar al escritorio</button>
+                </div>
+              ))}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="tonal-button"
+                  onClick={() => void openPluginsFolder()}>Abrir carpeta de plugins</button>
+                <button type="button" className="tonal-button"
+                  onClick={() => listPlugins().then(setPlugins).catch(() => {})}>Recargar lista</button>
+              </div>
+            </div>
           </Row>
         </Card>
       )}

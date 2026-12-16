@@ -35,11 +35,11 @@ const MISSES_BEFORE_RESTORE: u8 = 4;
 const CLOSE_TIMEOUT_MS: u32 = 8_000;
 
 fn recovery_event(pid: u32) -> HSTRING {
-    HSTRING::from(format!("Local\\Norbanner.Recover.{pid}"))
+    HSTRING::from(format!("Local\\NorbannerFtTonyMorony.Recover.{pid}"))
 }
 
 fn ready_event(pid: u32) -> HSTRING {
-    HSTRING::from(format!("Local\\Norbanner.GuardReady.{pid}"))
+    HSTRING::from(format!("Local\\NorbannerFtTonyMorony.GuardReady.{pid}"))
 }
 
 pub struct Channels {
@@ -131,7 +131,7 @@ pub fn spawn() -> Result<Channels> {
             &ready_event(std::process::id()),
         )?)
     };
-    let exe = env::current_exe().context("no se pudo localizar norbanner.exe")?;
+    let exe = env::current_exe().context("no se pudo localizar norbanner-ft.exe")?;
     Command::new(exe)
         .args([FLAG, &std::process::id().to_string()])
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
@@ -191,7 +191,7 @@ pub fn run(pid: u32) -> Result<()> {
     // Never race the previous instance's mutex or the old guard's restoration.
     // A logoff/shutdown must not start a replacement during session teardown.
     if restart && unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0 {
-        let exe = env::current_exe().context("no se pudo localizar norbanner.exe")?;
+        let exe = env::current_exe().context("no se pudo localizar norbanner-ft.exe")?;
         Command::new(exe)
             .arg(crate::RECOVERED_FLAG)
             // The guard runs at IDLE priority; the replacement UI must not

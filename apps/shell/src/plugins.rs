@@ -1,0 +1,1042 @@
+//! Web plugins (fork ft TonyMorony): HTML/JS widgets in WebView2 cards.
+//!
+//! A plugin is a folder under `%APPDATA%\NorbannerFtTonyMorony\plugins\`
+//! with a `manifest.json` and an HTML entry point. A desktop widget of
+//! kind `plugin` names the folder in its `plugin` field; the shell draws
+//! the native card and its grip strip, and this host keeps a WebView2
+//! overlay window (owned by the desktop layer, so it sits just in front
+//! of the desktop and behind applications) over the rest of the card.
+//! While the desktop is edited or covered, overlays hide and the native
+//! placeholder shows, so dragging and resizing stay native.
+//!
+//! The bridge is `window.NorbannerFt` (see `docs/PLUGINS.md`): theme,
+//! persistent per-plugin config, and permission-gated actions
+//! (`lanzar-app`, `leer-archivo`, `escribir-archivo` with
+//! `rutasPermitidas` prefixes). Dropping a new folder in `plugins\`
+//! makes it appear in the editor toolbar without restarting; editing a
+//! plugin's files reloads its card.
+//!
+//! A manifest with `"tipo": "web"` is a native web view instead: the
+//! plugin's HTML is only the control bar on top of the card, and the
+//! shell renders the page itself in a second WebView2 below it, as a
+//! top-level navigation (no iframe, so sites that send
+//! `X-Frame-Options` / CSP `frame-ancestors` still load). The bar
+//! drives it through `NorbannerFt.vistaWeb(...)`: navigate, reload,
+//! real WebView2 zoom, and hide/show the bar (collapsed to a hover
+//! strip, the page taking the whole card). The page keeps a persistent
+//! profile under `%APPDATA%\NorbannerFtTonyMorony\webview\<plugin>\`,
+//! so logins survive restarts.
+
+use std::{
+    collections::HashMap,
+    fs,
+    num::NonZeroIsize,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc::{Receiver, Sender, channel},
+    time::{Duration, Instant, SystemTime},
+};
+
+use serde::Deserialize;
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW,
+            SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+            WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+        },
+    },
+    core::{PCWSTR, w},
+};
+use wry::{
+    PageLoadEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder,
+    dpi::{PhysicalPosition, PhysicalSize},
+    raw_window_handle::{
+        HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+    },
+};
+
+/// Height of the native grip strip at the top of a plugin card (logical
+/// pixels): the shell draws the plugin's name there and dragging it moves
+/// the widget; the web view covers the rest.
+pub const GRIP: f32 = 24.0;
+
+/// Height of a `tipo: "web"` plugin's control bar (logical pixels), and
+/// of the hover strip it collapses to when the bar is hidden.
+pub const BARRA: f32 = 52.0;
+pub const BARRA_OCULTA: f32 = 14.0;
+
+const CLASS: PCWSTR = w!("NorbannerFtPlugin");
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Manifest {
+    pub id: String,
+    pub nombre: String,
+    pub descripcion: String,
+    pub version: String,
+    pub autor: String,
+    pub ancho: f32,
+    pub alto: f32,
+    pub entrada: String,
+    /// `"html"` (default): the entry HTML is the whole card.
+    /// `"web"`: the entry HTML is only a control bar and the shell
+    /// renders `url` in its own WebView2 under it (see module docs).
+    pub tipo: String,
+    /// Default page for `tipo: "web"` (the saved config wins).
+    pub url: String,
+    /// Default zoom percent for `tipo: "web"` (the saved config wins).
+    pub zoom: f64,
+    /// Bundled with the fork: the shell keeps the installed copy in
+    /// APPDATA in sync with the one beside the exe (see
+    /// `sync_incluidos`), preserving the plugin's `config.json`.
+    pub incluido: bool,
+    pub permisos: Vec<String>,
+    pub rutas_permitidas: Vec<String>,
+    /// The folder it was found in (not part of the JSON).
+    #[serde(skip)]
+    pub dir: PathBuf,
+    /// Newest mtime of manifest + entry, for hot reload.
+    #[serde(skip)]
+    pub stamp: Option<SystemTime>,
+}
+
+impl Default for Manifest {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            nombre: String::new(),
+            descripcion: String::new(),
+            version: "0.1.0".into(),
+            autor: String::new(),
+            ancho: 360.0,
+            alto: 280.0,
+            entrada: "index.html".into(),
+            tipo: "html".into(),
+            url: String::new(),
+            zoom: 100.0,
+            incluido: false,
+            permisos: Vec::new(),
+            rutas_permitidas: Vec::new(),
+            dir: PathBuf::new(),
+            stamp: None,
+        }
+    }
+}
+
+impl Manifest {
+    fn has(&self, permiso: &str) -> bool {
+        self.permisos.iter().any(|p| p == permiso)
+    }
+    fn config_path(&self) -> PathBuf {
+        self.dir.join("config.json")
+    }
+    fn es_web(&self) -> bool {
+        self.tipo == "web"
+    }
+}
+
+/// Every plugin folder with a readable manifest, by id.
+#[must_use]
+pub fn scan() -> Vec<Manifest> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(norbanner_config::plugins_dir()) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(dir.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(mut manifest) = serde_json::from_str::<Manifest>(&text) else {
+            continue;
+        };
+        if manifest.id.is_empty() {
+            manifest.id = entry.file_name().to_string_lossy().into_owned();
+        }
+        if manifest.nombre.is_empty() {
+            manifest.nombre = manifest.id.clone();
+        }
+        manifest.stamp = [
+            dir.join("manifest.json"),
+            dir.join(&manifest.entrada),
+        ]
+        .iter()
+        .filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max();
+        manifest.dir = dir;
+        out.push(manifest);
+    }
+    out.sort_by(|a, b| a.nombre.cmp(&b.nombre));
+    out
+}
+
+/// Plugins that ship with the fork. Their installed copies live in
+/// APPDATA (so the user can see and tweak them), but the installer
+/// only seeds them when absent — which once left ft.1's iframe-based
+/// *Página web* in place after updating to ft.2, because nothing ever
+/// replaced it. So the shell syncs them itself: the installer drops
+/// the bundled copies beside the exe (`<install>\plugins\`), and on
+/// every scan, a bundled plugin marked `"incluido": true` whose
+/// version is newer than the installed one overwrites the installed
+/// files — except `config.json`, which is the user's (url, zoom, bar
+/// state survive). Plugins the user created are never touched: only
+/// folders present beside the exe, marked incluido, and newer, sync.
+/// The mtime stamp then makes placed cards reload with the new type.
+fn sync_incluidos() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(bundled_root) = exe.parent().map(|d| d.join("plugins")) else { return };
+    let Ok(entries) = fs::read_dir(&bundled_root) else { return };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_dir() {
+            continue;
+        }
+        let Some(bundled) = read_manifest(&src) else { continue };
+        if !bundled.incluido || bundled.id.is_empty() {
+            continue;
+        }
+        let dst = norbanner_config::plugins_dir().join(&bundled.id);
+        let installed = read_manifest(&dst);
+        let newer = match &installed {
+            None => true,
+            Some(old) => version_key(&bundled.version) > version_key(&old.version),
+        };
+        if newer {
+            copy_plugin(&src, &dst);
+        }
+    }
+}
+
+/// Parses `dir/manifest.json`, filling id/nombre defaults like `scan`.
+fn read_manifest(dir: &Path) -> Option<Manifest> {
+    let text = fs::read_to_string(dir.join("manifest.json")).ok()?;
+    let mut manifest = serde_json::from_str::<Manifest>(&text).ok()?;
+    if manifest.id.is_empty() {
+        manifest.id = dir.file_name()?.to_string_lossy().into_owned();
+    }
+    Some(manifest)
+}
+
+/// Numeric dotted version as a comparable tuple ("2.0.1" > "1.9").
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+/// Copies a bundled plugin over its installed copy, recursively,
+/// never touching the user's `config.json`.
+fn copy_plugin(src: &Path, dst: &Path) {
+    let _ = fs::create_dir_all(dst);
+    let Ok(entries) = fs::read_dir(src) else { return };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_plugin(&from, &to);
+        } else if entry.file_name() != "config.json" {
+            let _ = fs::copy(&from, &to);
+        }
+    }
+}
+
+/// One plugin card the desktop wants on screen right now.
+pub struct Desired {
+    pub plugin: String,
+    /// Overlay rectangle in physical virtual-screen pixels.
+    pub rect: (i32, i32, i32, i32),
+    /// The desktop layer that owns the overlay.
+    pub owner: HWND,
+    pub visible: bool,
+    /// DPI scale of that desktop, to size the web control bar.
+    pub scale: f32,
+}
+
+struct View {
+    plugin: String,
+    manifest: Manifest,
+    hwnd: HWND,
+    owner: HWND,
+    /// The plugin's HTML: the whole card, or just the control bar of a
+    /// `tipo: "web"` plugin.
+    webview: WebView,
+    /// The page itself (`tipo: "web"` only), top-level navigation in
+    /// its own WebView2 under the control bar.
+    page: Option<WebView>,
+    rect: (i32, i32, i32, i32),
+    visible: bool,
+    scale: f32,
+    // `tipo: "web"` state, persisted in the plugin's config.json.
+    url: String,
+    zoom: f64,
+    /// Bar pinned visible; when false it collapses to a hover strip.
+    barra_visible: bool,
+    /// Bar temporarily expanded by hovering the strip.
+    barra_expandida: bool,
+}
+
+struct HwndHandle(HWND);
+
+impl HasWindowHandle for HwndHandle {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let raw = NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
+        let handle = Win32WindowHandle::new(raw);
+        // SAFETY: the handle outlives the borrow (the window is ours).
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
+    }
+}
+
+unsafe extern "system" fn plugin_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // SAFETY: plain default handling; the web view is a child window.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn register_class() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: registering our own class once.
+        unsafe {
+            let instance = GetModuleHandleW(None).unwrap_or_default();
+            let class = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(plugin_proc),
+                hInstance: instance.into(),
+                lpszClassName: CLASS,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+        }
+    });
+}
+
+pub struct PluginHost {
+    views: Vec<View>,
+    /// Persistent WebView2 profiles for `tipo: "web"` pages, one per
+    /// plugin id, kept alive as long as the host.
+    contexts: HashMap<String, WebContext>,
+    manifests: Vec<Manifest>,
+    scanned: Option<Instant>,
+    tema_json: String,
+    /// Bridge requests from the pages: (plugin id, JSON message).
+    inbox: Receiver<(String, String)>,
+    outbox: Sender<(String, String)>,
+}
+
+impl Default for PluginHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginHost {
+    #[must_use]
+    pub fn new() -> Self {
+        let (outbox, inbox) = channel();
+        Self {
+            views: Vec::new(),
+            contexts: HashMap::new(),
+            manifests: Vec::new(),
+            scanned: None,
+            tema_json: String::new(),
+            inbox,
+            outbox,
+        }
+    }
+
+    /// Installed plugins, rescanned every couple of seconds so dropping a
+    /// folder in makes it appear without restarting.
+    pub fn manifests(&mut self) -> &[Manifest] {
+        if self
+            .scanned
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(2))
+        {
+            sync_incluidos();
+            self.manifests = scan();
+            self.scanned = Some(Instant::now());
+        }
+        &self.manifests
+    }
+
+    /// Keeps the overlay cards matching what the desktop wants: creates,
+    /// moves, shows, hides and destroys them, answers bridge requests,
+    /// and pushes theme changes into the pages.
+    pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
+        self.answer();
+        let manifests = self.manifests().to_vec();
+        // Match existing views to desired cards by plugin, in order.
+        let mut taken = vec![false; self.views.len()];
+        let mut plan: Vec<Option<usize>> = Vec::with_capacity(desired.len());
+        for want in desired {
+            let found = self
+                .views
+                .iter()
+                .enumerate()
+                .find(|(i, v)| {
+                    !taken[*i]
+                        && v.plugin == want.plugin
+                        && v.owner == want.owner
+                        && manifests
+                            .iter()
+                            .find(|m| m.id == want.plugin)
+                            .is_some_and(|m| m.stamp == v.manifest.stamp)
+                })
+                .map(|(i, _)| i);
+            if let Some(i) = found {
+                taken[i] = true;
+            }
+            plan.push(found);
+        }
+        // Destroy the views nobody wants (removed widget, edited files,
+        // plugin uninstalled, screen changed).
+        let mut kept = Vec::new();
+        for (i, view) in self.views.drain(..).enumerate() {
+            if taken[i] {
+                kept.push(view);
+            } else {
+                destroy(view);
+            }
+        }
+        self.views = kept;
+        // The plan indexes the old vec; rebuild it against the kept views
+        // by identity of plugin+owner order is fragile, so instead walk
+        // desired again and claim views afresh.
+        let mut claimed = vec![false; self.views.len()];
+        for want in desired {
+            let Some(manifest) = manifests.iter().find(|m| m.id == want.plugin) else {
+                continue;
+            };
+            let at = self
+                .views
+                .iter()
+                .enumerate()
+                .find(|(i, v)| !claimed[*i] && v.plugin == want.plugin && v.owner == want.owner)
+                .map(|(i, _)| i);
+            let index = match at {
+                Some(i) => {
+                    claimed[i] = true;
+                    i
+                }
+                None => match self.create(manifest, want, tema_json) {
+                    Some(view) => {
+                        self.views.push(view);
+                        claimed.push(true);
+                        self.views.len() - 1
+                    }
+                    None => continue,
+                },
+            };
+            let view = &mut self.views[index];
+            if view.rect != want.rect || view.scale != want.scale {
+                view.rect = want.rect;
+                view.scale = want.scale;
+                place(view);
+            }
+            if view.visible != want.visible {
+                view.visible = want.visible;
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = ShowWindow(
+                        view.hwnd,
+                        if want.visible {
+                            SW_SHOWNOACTIVATE
+                        } else {
+                            SW_HIDE
+                        },
+                    );
+                }
+            }
+        }
+        if tema_json != self.tema_json {
+            self.tema_json = tema_json.to_string();
+            let script = format!(
+                "window.NorbannerFt && (window.NorbannerFt.tema = {tema_json}, \
+                 window.dispatchEvent(new CustomEvent('norbannerft-tema', {{detail: {tema_json}}})));"
+            );
+            for view in &self.views {
+                let _ = view.webview.evaluate_script(&script);
+            }
+        }
+    }
+
+    fn create(&mut self, manifest: &Manifest, want: &Desired, tema_json: &str) -> Option<View> {
+        register_class();
+        let (x, y, w, h) = want.rect;
+        // SAFETY: a popup owned by the desktop layer; destroyed with the
+        // view. Owned windows stay in front of their owner (the desktop)
+        // and behind applications.
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None).ok()?;
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                CLASS,
+                w!("Norbanner ft TonyMorony plugin"),
+                WS_POPUP,
+                x,
+                y,
+                w.max(1),
+                h.max(1),
+                Some(want.owner),
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .ok()?
+        };
+        let html = fs::read_to_string(manifest.dir.join(&manifest.entrada)).unwrap_or_else(|_| {
+            format!(
+                "<body style='font-family:sans-serif;color:#fff;background:rgba(20,24,32,.85);\
+                 padding:16px'>Plugin <b>{}</b>: no se encontró {}</body>",
+                manifest.nombre, manifest.entrada
+            )
+        });
+        let config = fs::read_to_string(manifest.config_path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let bridge = bridge_script(tema_json, &config);
+        let sender = self.outbox.clone();
+        let plugin = manifest.id.clone();
+        let webview = WebViewBuilder::new()
+            .with_transparent(true)
+            .with_html(html)
+            .with_initialization_script(&bridge)
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                let _ = sender.send((plugin.clone(), request.body().clone()));
+            })
+            .build(&HwndHandle(hwnd));
+        let webview = match webview {
+            Ok(webview) => webview,
+            Err(error) => {
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: no se pudo crear el WebView2: {error}",
+                    manifest.id
+                ));
+                // SAFETY: our own window, not yet shown.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return None;
+            }
+        };
+        // `tipo: "web"`: a second WebView2 under the control bar loads
+        // the page as a top-level navigation (no iframe, so muse.ai
+        // and friends load), with a persistent profile so logins stick.
+        let (mut url, mut zoom, mut barra_visible) = (String::new(), 100.0, true);
+        let page = if manifest.es_web() {
+            url = config["url"]
+                .as_str()
+                .filter(|u| es_http(u))
+                .unwrap_or(&manifest.url)
+                .to_string();
+            if !es_http(&url) {
+                url = "about:blank".into();
+            }
+            zoom = config["zoom"].as_f64().unwrap_or(manifest.zoom);
+            zoom = zoom.clamp(25.0, 300.0);
+            barra_visible = config["barraVisible"].as_bool().unwrap_or(true);
+            let profile = norbanner_config::data_dir()
+                .join("webview")
+                .join(&manifest.id);
+            let _ = fs::create_dir_all(&profile);
+            let context = self
+                .contexts
+                .entry(manifest.id.clone())
+                .or_insert_with(|| WebContext::new(Some(profile)));
+            let sender = self.outbox.clone();
+            let plugin = manifest.id.clone();
+            let built = WebViewBuilder::new_with_web_context(context)
+                .with_url(&url)
+                .with_hotkeys_zoom(true)
+                .with_on_page_load_handler(move |event, cargada| {
+                    if matches!(event, PageLoadEvent::Finished) {
+                        let message = serde_json::json!({
+                            "id": 0, "metodo": "_vistaWebUrl",
+                            "args": { "url": cargada },
+                        })
+                        .to_string();
+                        let _ = sender.send((plugin.clone(), message));
+                    }
+                })
+                .build_as_child(&HwndHandle(hwnd));
+            match built {
+                Ok(page) => {
+                    let _ = page.zoom(zoom / 100.0);
+                    Some(page)
+                }
+                Err(error) => {
+                    norbanner_shell::log::line(&format!(
+                        "plugin {}: no se pudo crear la vista web: {error}",
+                        manifest.id
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let view = View {
+            plugin: manifest.id.clone(),
+            manifest: manifest.clone(),
+            hwnd,
+            owner: want.owner,
+            webview,
+            page,
+            rect: want.rect,
+            visible: false,
+            scale: want.scale,
+            url,
+            zoom,
+            barra_visible,
+            barra_expandida: false,
+        };
+        place(&view);
+        Some(view)
+    }
+
+    /// Answers queued bridge requests from the pages.
+    fn answer(&mut self) {
+        while let Ok((plugin, message)) = self.inbox.try_recv() {
+            let Ok(request) = serde_json::from_str::<serde_json::Value>(&message) else {
+                continue;
+            };
+            let id = request["id"].as_u64().unwrap_or(0);
+            let metodo = request["metodo"].as_str().unwrap_or_default().to_string();
+            let args = request["args"].clone();
+            let Some(index) = self.views.iter().position(|v| v.plugin == plugin) else {
+                continue;
+            };
+            // Internal: the page finished loading somewhere; remember
+            // the real URL and tell the control bar.
+            if metodo == "_vistaWebUrl" {
+                let view = &mut self.views[index];
+                if let Some(url) = args["url"].as_str().filter(|u| es_http(u)) {
+                    if view.url != url {
+                        view.url = url.to_string();
+                        guardar_vista_web(view);
+                    }
+                    avisar_vista_web(view);
+                }
+                continue;
+            }
+            let result = if metodo == "vistaWeb" {
+                vista_web(&mut self.views[index], &args)
+            } else {
+                let manifest = self.views[index].manifest.clone();
+                handle(&manifest, &metodo, &args)
+            };
+            let (ok, value) = match result {
+                Ok(value) => (true, value),
+                Err(error) => (false, serde_json::Value::String(error)),
+            };
+            let script = format!(
+                "window.__norbannerFtResponder && window.__norbannerFtResponder({id}, {ok}, {});",
+                serde_json::to_string(&value).unwrap_or_else(|_| "null".into())
+            );
+            let _ = self.views[index].webview.evaluate_script(&script);
+        }
+    }
+}
+
+fn es_http(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Current `tipo: "web"` state, as the control bar sees it.
+fn estado_vista_web(view: &View) -> serde_json::Value {
+    serde_json::json!({
+        "url": view.url,
+        "zoom": view.zoom,
+        "barraVisible": view.barra_visible,
+    })
+}
+
+/// Persists url/zoom/barraVisible into the plugin's config.json,
+/// keeping whatever else the plugin saved there.
+fn guardar_vista_web(view: &View) {
+    let mut config = fs::read_to_string(view.manifest.config_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !config.is_object() {
+        config = serde_json::json!({});
+    }
+    config["url"] = serde_json::json!(view.url);
+    config["zoom"] = serde_json::json!(view.zoom);
+    config["barraVisible"] = serde_json::json!(view.barra_visible);
+    let _ = fs::write(
+        view.manifest.config_path(),
+        serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into()),
+    );
+}
+
+/// Pushes the web-view state into the control bar's HTML.
+fn avisar_vista_web(view: &View) {
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('norbannerft-vistaweb', {{detail: {}}}));",
+        estado_vista_web(view)
+    );
+    let _ = view.webview.evaluate_script(&script);
+}
+
+/// `NorbannerFt.vistaWeb({accion, ...})`: drives the native page view
+/// of a `tipo: "web"` plugin from its control bar.
+fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if view.page.is_none() {
+        return Err("este plugin no es de tipo web".into());
+    }
+    match args["accion"].as_str().unwrap_or_default() {
+        "estado" => {}
+        "navegar" => {
+            let url = args["url"].as_str().unwrap_or_default();
+            if !es_http(url) {
+                return Err("solo se navega a enlaces http(s)".into());
+            }
+            view.url = url.to_string();
+            if let Some(page) = &view.page {
+                let _ = page.load_url(url);
+            }
+            guardar_vista_web(view);
+        }
+        "recargar" => {
+            if let Some(page) = &view.page {
+                let _ = page.reload();
+            }
+        }
+        "zoom" => {
+            let zoom = args["zoom"].as_f64().unwrap_or(100.0).clamp(25.0, 300.0);
+            view.zoom = zoom;
+            if let Some(page) = &view.page {
+                let _ = page.zoom(zoom / 100.0);
+            }
+            guardar_vista_web(view);
+        }
+        // Pin/unpin the bar (persisted); unpinned it collapses to the
+        // hover strip and the page takes the whole card.
+        "barra" => {
+            view.barra_visible = args["visible"].as_bool().unwrap_or(true);
+            view.barra_expandida = false;
+            guardar_vista_web(view);
+            place(view);
+        }
+        // Hovering the strip expands the bar for a moment (not saved).
+        "barraTemporal" => {
+            view.barra_expandida = args["expandida"].as_bool().unwrap_or(false);
+            place(view);
+        }
+        otra => return Err(format!("acción vistaWeb desconocida: {otra}")),
+    }
+    Ok(estado_vista_web(view))
+}
+
+fn place(view: &View) {
+    let (x, y, w, h) = view.rect;
+    // SAFETY: our own window; z-order untouched (owned by the desktop).
+    unsafe {
+        let _ = SetWindowPos(
+            view.hwnd,
+            None,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+    let bounds = |top: i32, alto: i32| WryRect {
+        position: PhysicalPosition::new(0, top).into(),
+        size: PhysicalSize::new(w.max(1) as u32, alto.max(1) as u32).into(),
+    };
+    match &view.page {
+        None => {
+            let _ = view.webview.set_bounds(bounds(0, h));
+        }
+        Some(page) => {
+            let logical = if view.barra_visible || view.barra_expandida {
+                BARRA
+            } else {
+                BARRA_OCULTA
+            };
+            let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
+            let _ = view.webview.set_bounds(bounds(0, barra));
+            let _ = page.set_bounds(bounds(barra, h - barra));
+        }
+    }
+}
+
+fn destroy(view: View) {
+    // SAFETY: our own window; the web views (children) go with it. Drop
+    // them first so WebView2 releases its controllers cleanly.
+    let hwnd = view.hwnd;
+    drop(view.page);
+    drop(view.webview);
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// The `window.NorbannerFt` bridge injected before the plugin's scripts.
+fn bridge_script(tema_json: &str, config: &serde_json::Value) -> String {
+    format!(
+        r#"
+window.NorbannerFt = (() => {{
+  let seq = 0;
+  const pending = new Map();
+  const temaCbs = [];
+  window.__norbannerFtResponder = (id, ok, value) => {{
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    ok ? p.resolve(value) : p.reject(new Error(String(value)));
+  }};
+  const call = (metodo, args) => new Promise((resolve, reject) => {{
+    const id = ++seq;
+    pending.set(id, {{resolve, reject}});
+    window.ipc.postMessage(JSON.stringify({{id, metodo, args}}));
+  }});
+  window.addEventListener('norbannerft-tema', (e) => {{
+    api.tema = e.detail;
+    for (const cb of temaCbs) {{ try {{ cb(e.detail); }} catch (_) {{}} }}
+  }});
+  const api = {{
+    tema: {tema_json},
+    config: {config},
+    guardarConfig: (obj) => {{ api.config = obj; return call('guardarConfig', {{config: obj}}); }},
+    abrirUrl: (url) => call('abrirUrl', {{url}}),
+    lanzarApp: (ruta, args) => call('lanzarApp', {{ruta, args: args || []}}),
+    procesoCorriendo: (nombre) => call('procesoCorriendo', {{nombre}}),
+    leerArchivo: (ruta) => call('leerArchivo', {{ruta}}),
+    escribirArchivo: (ruta, contenido) => call('escribirArchivo', {{ruta, contenido}}),
+    alCambiarTema: (cb) => temaCbs.push(cb),
+    // Solo plugins tipo "web": maneja la vista nativa de la página.
+    // vistaWeb({{accion:'navegar',url}}) / 'recargar' / {{accion:'zoom',zoom}}
+    // / {{accion:'barra',visible}} / {{accion:'barraTemporal',expandida}}
+    // / {{accion:'estado'}} → Promise<{{url, zoom, barraVisible}}>
+    vistaWeb: (obj) => call('vistaWeb', obj || {{}}),
+    alCambiarVistaWeb: (cb) => window.addEventListener(
+      'norbannerft-vistaweb', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
+  }};
+  return api;
+}})();
+"#
+    )
+}
+
+/// Expands `%VAR%` environment references in a path from a plugin.
+fn expand(path: &str) -> PathBuf {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start + 1..];
+        match tail.find('%') {
+            Some(end) => {
+                let name = &tail[..end];
+                out.push_str(&std::env::var(name).unwrap_or_default());
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    PathBuf::from(out)
+}
+
+/// Whether `path` sits under one of the manifest's allowed prefixes
+/// (after expansion). The plugin's own folder is always allowed.
+fn allowed(manifest: &Manifest, path: &Path) -> bool {
+    let canon = |p: &Path| -> PathBuf {
+        // Lexical normalization: enough for prefix checks on Windows
+        // paths without requiring the file to exist.
+        let mut out = PathBuf::new();
+        for part in p.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    };
+    let path = canon(path);
+    let mut prefixes: Vec<PathBuf> = manifest
+        .rutas_permitidas
+        .iter()
+        .map(|r| canon(&expand(r)))
+        .collect();
+    prefixes.push(canon(&manifest.dir));
+    prefixes.iter().any(|prefix| path.starts_with(prefix))
+}
+
+fn handle(
+    manifest: &Manifest,
+    metodo: &str,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let text = |key: &str| args[key].as_str().unwrap_or_default().to_string();
+    match metodo {
+        "guardarConfig" => {
+            let config = &args["config"];
+            fs::write(
+                manifest.config_path(),
+                serde_json::to_string_pretty(config).unwrap_or_else(|_| "{}".into()),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Bool(true))
+        }
+        "abrirUrl" => {
+            let url = text("url");
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("solo se abren enlaces http(s)".into());
+            }
+            Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler", &url])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Bool(true))
+        }
+        "lanzarApp" => {
+            if !manifest.has("lanzar-app") {
+                return Err("el plugin no declara el permiso lanzar-app".into());
+            }
+            let ruta = expand(&text("ruta"));
+            let extra: Vec<String> = args["args"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match Command::new(&ruta).args(&extra).spawn() {
+                Ok(_) => Ok(serde_json::Value::Bool(true)),
+                Err(_) => Ok(serde_json::Value::Bool(false)),
+            }
+        }
+        "procesoCorriendo" => {
+            if !manifest.has("lanzar-app") {
+                return Err("el plugin no declara el permiso lanzar-app".into());
+            }
+            Ok(serde_json::Value::Bool(process_running(&text("nombre"))))
+        }
+        "leerArchivo" => {
+            if !manifest.has("leer-archivo") {
+                return Err("el plugin no declara el permiso leer-archivo".into());
+            }
+            let ruta = expand(&text("ruta"));
+            if !allowed(manifest, &ruta) {
+                return Err("ruta fuera de rutasPermitidas".into());
+            }
+            fs::read_to_string(&ruta)
+                .map(serde_json::Value::String)
+                .map_err(|e| e.to_string())
+        }
+        "escribirArchivo" => {
+            if !manifest.has("escribir-archivo") {
+                return Err("el plugin no declara el permiso escribir-archivo".into());
+            }
+            let ruta = expand(&text("ruta"));
+            if !allowed(manifest, &ruta) {
+                return Err("ruta fuera de rutasPermitidas".into());
+            }
+            if let Some(parent) = ruta.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(&ruta, text("contenido")).map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Bool(true))
+        }
+        _ => Err(format!("método desconocido: {metodo}")),
+    }
+}
+
+/// Whether a process with this exe name is running (ToolHelp snapshot).
+fn process_running(nombre: &str) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: snapshot handle closed below; entries are plain data.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let name = String::from_utf16_lossy(
+                    &entry.szExeFile[..entry
+                        .szExeFile
+                        .iter()
+                        .position(|c| *c == 0)
+                        .unwrap_or(entry.szExeFile.len())],
+                );
+                if name.eq_ignore_ascii_case(nombre) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
+        found
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_env() {
+        // SAFETY: single-threaded test setup.
+        unsafe { std::env::set_var("NORBANNER_FT_TEST", r"C:\Datos") };
+        assert_eq!(
+            expand(r"%NORBANNER_FT_TEST%\sitios.json"),
+            PathBuf::from(r"C:\Datos\sitios.json")
+        );
+        assert_eq!(expand("sin-vars"), PathBuf::from("sin-vars"));
+    }
+
+    #[test]
+    fn allowed_prefixes() {
+        let manifest = Manifest {
+            dir: PathBuf::from(r"C:\Plugins\demo"),
+            rutas_permitidas: vec![r"C:\Datos\AgrupacionIA".into()],
+            ..Manifest::default()
+        };
+        assert!(allowed(
+            &manifest,
+            Path::new(r"C:\Datos\AgrupacionIA\sitios.json")
+        ));
+        assert!(allowed(&manifest, Path::new(r"C:\Plugins\demo\config.json")));
+        assert!(!allowed(
+            &manifest,
+            Path::new(r"C:\Datos\AgrupacionIA\..\secreto.txt")
+        ));
+        assert!(!allowed(&manifest, Path::new(r"C:\Windows\win.ini")));
+    }
+}

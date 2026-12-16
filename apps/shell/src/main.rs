@@ -37,6 +37,7 @@ mod menu;
 mod modules;
 mod notes;
 mod picker;
+mod plugins;
 mod popup;
 mod previews;
 mod render;
@@ -153,7 +154,7 @@ fn run() -> Result<()> {
     }
     // One shell per session.
     // SAFETY: The mutex lives until the process exits.
-    let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\Norbanner.Shell"))?) };
+    let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\NorbannerFtTonyMorony.Shell"))?) };
     // SAFETY: Reads the error of the call just made.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // Already running: a second launch opens the launcher, like a dock

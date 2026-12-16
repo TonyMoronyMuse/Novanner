@@ -37,7 +37,7 @@ pub fn line(text: &str) {
             .name("norbanner-log".into())
             .spawn(move || {
                 let path = env::var_os("LOCALAPPDATA")
-                    .map(|folder| Path::new(&folder).join("Norbanner").join("norbanner.log"));
+                    .map(|folder| Path::new(&folder).join("NorbannerFtTonyMorony").join("norbanner-ft.log"));
                 for message in receiver {
                     match message {
                         Message::Line(now, text) => {

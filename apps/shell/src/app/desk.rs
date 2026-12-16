@@ -701,6 +701,12 @@ impl App {
             screen: 0,
             caret: true,
             focus: self.desk_focus,
+            plugins: self
+                .plugins
+                .manifests()
+                .iter()
+                .map(|m| (m.id.clone(), m.nombre.clone()))
+                .collect(),
         };
         let numbers: Vec<u32> = (0..self.desks.len()).map(|i| self.desk_number(i)).collect();
         let palette = self.theme.palette;
@@ -787,7 +793,7 @@ impl App {
             let state = &self.state;
             let view = DeskView {
                 screen: numbers[i],
-                ..view
+                ..view.clone()
             };
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
                 // The animated wallpaper first, under everything.
@@ -840,6 +846,54 @@ impl App {
             desk.hits = hits;
             desk.placed = placed;
         }
+    }
+
+
+    /// Fork ft TonyMorony: keeps the plugin WebView2 overlays over their
+    /// cards (below the native grip strip), hidden while editing or
+    /// covered so native drag/resize and the placeholder take over.
+    pub(super) fn sync_plugins(&mut self) {
+        let mut desired = Vec::new();
+        if self.config.desktop.enabled {
+            for desk in &self.desks {
+                let visible = !self.desk_editing && !desk.covered;
+                for (index, r) in &desk.placed {
+                    let Some(widget) = self.config.desktop.widgets.get(*index) else {
+                        continue;
+                    };
+                    if widget.kind != "plugin" || widget.plugin.is_empty() {
+                        continue;
+                    }
+                    let grip = crate::plugins::GRIP;
+                    let x = desk.rect.left + ((r.x + 2.0) * desk.scale).round() as i32;
+                    let y = desk.rect.top + ((r.y + grip) * desk.scale).round() as i32;
+                    let w = ((r.w - 4.0).max(1.0) * desk.scale).round() as i32;
+                    let h = ((r.h - grip - 2.0).max(1.0) * desk.scale).round() as i32;
+                    desired.push(crate::plugins::Desired {
+                        plugin: widget.plugin.clone(),
+                        rect: (x, y, w, h),
+                        owner: desk.hwnd,
+                        visible,
+                        scale: desk.scale,
+                    });
+                }
+            }
+        }
+        let pal = &self.theme.palette;
+        let tema = serde_json::json!({
+            "oscuro": self.theme.dark,
+            "primario": format!("#{}", pal.primary.hex()),
+            "secundario": format!("#{}", pal.secondary.hex()),
+            "terciario": format!("#{}", pal.tertiary.hex()),
+            "superficie": format!("#{}", pal.surface_container.hex()),
+            "texto": format!("#{}", pal.on_surface.hex()),
+            "textoSuave": format!("#{}", pal.on_surface_variant.hex()),
+            "borde": format!("#{}", pal.outline_variant.hex()),
+            "redondeo": self.tokens.rounding.extra_large,
+            "fuente": self.config.appearance.font.family.sans,
+        })
+        .to_string();
+        self.plugins.sync(&desired, &tema);
     }
 
     /// Follows the pointer over the layers: whether they take the mouse,
@@ -1774,6 +1828,54 @@ impl App {
                     ..Widget::default()
                 };
                 // Never on top of another widget.
+                if let Some(i) = (0..self.desks.len()).find(|&i| self.desk_number(i) == screen) {
+                    let (bounds, safe) = self.widget_space(&self.desks[i]);
+                    let others: Vec<Rect> = self
+                        .config
+                        .desktop
+                        .widgets
+                        .iter()
+                        .filter(|w| w.screen == screen)
+                        .map(|w| widgets::rect_of(w, bounds, safe))
+                        .collect();
+                    if let Some(spot) =
+                        widgets::free_spot(widgets::rect_of(&widget, bounds, safe), safe, &others)
+                    {
+                        widget.x = spot.x / bounds.w;
+                        widget.y = spot.y / bounds.h;
+                    }
+                }
+                self.config.desktop.widgets.push(widget);
+                self.save_desktop();
+            }
+            Desk::AddPlugin(plugin, screen) => {
+                // Size from the plugin's manifest, cascading like Add.
+                let (width, height) = self
+                    .plugins
+                    .manifests()
+                    .iter()
+                    .find(|m| m.id == plugin)
+                    .map(|m| (m.ancho.clamp(200.0, 1200.0), m.alto.clamp(140.0, 1200.0)))
+                    .unwrap_or((360.0, 280.0));
+                let n = self
+                    .config
+                    .desktop
+                    .widgets
+                    .iter()
+                    .filter(|w| w.screen == screen)
+                    .count() as f32;
+                let offset = (n % 6.0) * 0.03;
+                let mut widget = Widget {
+                    kind: "plugin".into(),
+                    style: "web".into(),
+                    plugin,
+                    screen,
+                    x: 0.35 + offset,
+                    y: 0.25 + offset,
+                    width,
+                    height,
+                    ..Widget::default()
+                };
                 if let Some(i) = (0..self.desks.len()).find(|&i| self.desk_number(i) == screen) {
                     let (bounds, safe) = self.widget_space(&self.desks[i]);
                     let others: Vec<Rect> = self
