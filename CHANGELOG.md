@@ -6,6 +6,45 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.11] — Norbanner ft TonyMorony
+
+### Español
+
+- **Nuevo plugin incluido *Aplicación***: una aplicación instalada
+  como widget del escritorio, con control de zoom y dos modos.
+  Eliges la app en el panel de la tarjeta (lista del menú Inicio con
+  icono y buscador, o un `.exe`/`.lnk` con el selector nativo) y
+  queda **interactiva** dentro de la tarjeta: su ventana real
+  incrustada sin marco, clic y teclado de verdad, zoom − / + de
+  50 % a 200 % en pasos de 10 (la ventana de la app cambia de tamaño
+  dentro de la tarjeta y se reacomoda; por encima del 100 % se ve su
+  centro recortado). Si la app se resiste a incrustarse — Store/UWP,
+  administrador, ventana que se recrea, `SetParent` rechazado — pasa
+  sola a **vista viva** (miniatura DWM en vivo con zoom exacto; clic
+  en la tarjeta trae la app al frente) y la insignia de la barra lo
+  dice. Modo Auto/Interactiva/Vista viva seleccionable, barra
+  ocultable con ojo y franja hover como *Página web*, abrir en
+  ventana normal y volver a la tarjeta, estado "app cerrada" con
+  reabrir, y cierre de la app solo con botón explícito del panel.
+  Cada tarjeta es una instancia independiente (app, modo, zoom y
+  barra guardados por tarjeta). Cerrar la tarjeta o el shell
+  restaura la ventana de la app al escritorio; nunca la mata.
+- **La Papelera de reciclaje actualiza su icono en vivo**: vacía y
+  llena son iconos distintos, pero el del escritorio se quedaba con
+  el de llena tras vaciarla (caché en memoria sin invalidar y caché
+  en disco por día). Ahora el estado se consulta una vez por segundo
+  (`SHQueryRecycleBinW`) y al cambiar se invalida solo ese icono,
+  con variantes vacía/llena cacheadas por separado: borrar un
+  archivo, vaciar o restaurar se refleja al momento, sin reiniciar.
+- **Tipo de plugin nuevo `"app"`** con permiso `incrustar-app`
+  (`NorbannerFt.appWidget(...)`, evento `norbannerft-app`): los
+  plugins de terceros pueden usarlo declarando el permiso; sin él,
+  *Agregar plugin* rechaza el paquete y la API rechaza siempre.
+  Guía en `docs/PLUGINS.md` §3.2. Upstream sigue en 0.2.0, nada
+  fusionado; se conserva todo ft.10 (teclado en widgets web sin
+  monitor negro, centro de control con Hibernar, Plugins ft,
+  mascota, tema Nova, renombrar estilizado, instancias).
+
 ## [0.2.0+ft.10] — Norbanner ft TonyMorony
 
 ### Español

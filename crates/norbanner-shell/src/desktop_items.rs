@@ -153,6 +153,25 @@ pub fn stamp() -> Vec<Option<SystemTime>> {
         .collect()
 }
 
+/// Whether the Recycle Bin (all drives) is empty right now. The
+/// desktop icon depends on it — empty and full are different icons —
+/// and nothing else reports the change, so the shell polls this once
+/// a second and swaps the icon variant when it flips (ft.11: the icon
+/// used to stay "full" after emptying, cached for the whole day).
+#[must_use]
+pub fn recycle_bin_empty() -> Option<bool> {
+    use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain query; info is ours and sized as documented. A
+    // null root path means every drive's bin together.
+    unsafe { SHQueryRecycleBinW(PCWSTR::null(), &raw mut info) }
+        .ok()
+        .map(|()| info.i64NumItems <= 0)
+}
+
 /// Everything the desktop shows, the Recycle Bin first, then by name.
 #[must_use]
 pub fn list() -> Vec<DesktopItem> {

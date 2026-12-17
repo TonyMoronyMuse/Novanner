@@ -7160,6 +7160,10 @@ impl Drop for App {
                 let _ = UnhookWinEvent(hook);
             }
         }
+        // Fork ft.11: restore any app embedded in a plugin card to
+        // the desktop before the overlays die with the process —
+        // closing the shell must never kill Tony's apps.
+        self.plugins.shutdown();
         self.screens.clear();
         // Windows' volume and brightness indicator, visible again.
         crate::flyouts::restore();

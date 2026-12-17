@@ -17,6 +17,7 @@ Plugins incluidos de serie:
 |---|---|---|---|---|
 | **AgrupacionIA** | `plugins/agrupacionia/` | 340×220 | `lanzar-app`, `leer-archivo`, `escribir-archivo` | Botones con favicon para cada IA de AgrupacionIA; lee `sitios.json` y abre la app en la pestaña elegida. |
 | **Página web** | `plugins/pagina-web/` | 420×520 | — | Una página viva en la tarjeta (por defecto Pendientes DDG), cargada por el shell sin iframe, con barra de dirección ocultable, recarga y zoom. |
+| **Aplicación** | `plugins/aplicacion/` | 460×520 | `incrustar-app`, `lanzar-app` | Una app instalada en la tarjeta: interactiva (ventana real incrustada, clic/teclado, zoom 50–200 %) o vista viva si la app se resiste (ver §3.2). |
 
 ---
 
@@ -70,9 +71,9 @@ Cada plugin instalado vive en su propia carpeta:
 | `entrada` | string | Sí | Archivo HTML principal dentro de la carpeta. Normalmente `"index.html"`. |
 | `permisos` | string[] | No | Permisos que pide el plugin (ver §5). Sin permiso, la función correspondiente rechaza la promesa. Pide solo los que uses. |
 | `rutasPermitidas` | string[] | No | Carpetas bajo las que `leerArchivo`/`escribirArchivo` pueden trabajar (ver §5). Admite variables como `%APPDATA%`. |
-| `tipo` | string | No | `"html"` (por defecto): tu HTML es toda la tarjeta. `"web"`: tu HTML es solo la barra de controles (52 px) y el shell carga `url` en su propio WebView2 debajo, sin iframe (ver §3.1). |
+| `tipo` | string | No | `"html"` (por defecto): tu HTML es toda la tarjeta. `"web"`: tu HTML es solo la barra de controles (52 px) y el shell carga `url` en su propio WebView2 debajo, sin iframe (ver §3.1). `"app"`: tu HTML es barra + panel selector y el shell incrusta una aplicación instalada debajo (ver §3.2); exige el permiso `incrustar-app`. |
 | `url` | string | Solo `tipo:"web"` | Página inicial de la vista web. La URL guardada en la config de la instancia manda sobre esta. |
-| `zoom` | número | Solo `tipo:"web"` | Zoom inicial en % (25–300). El guardado en config manda. |
+| `zoom` | número | `tipo:"web"` / `"app"` | Zoom inicial en % (web: 25–300; app: 50–200). El guardado en config manda. |
 
 ## 3. La API `window.NorbannerFt`
 
@@ -215,6 +216,71 @@ pedir `barraTemporal` al pasar el puntero. La franja nativa de agarre
 del shell sigue arriba para mover el widget. El plugin *Página web*
 incluido es la referencia completa de este modo.
 
+### 3.2 Plugins tipo `app`: una aplicación instalada en la tarjeta (ft.11)
+
+Con `"tipo": "app"` y el permiso **`incrustar-app`**, tu HTML es la
+**barra de controles** (52 px; 14 px oculta) más un **panel selector**
+a tarjeta completa, y el shell pone debajo una aplicación instalada,
+en uno de dos modos:
+
+- **Interactiva** (principal): la ventana real de la app se incrusta
+  en la tarjeta sin su marco (reparenting + recorte a la tarjeta).
+  Clic y teclado van a la app. El **zoom** (50–200 %, pasos de 10)
+  cambia el tamaño de la ventana de la app dentro de la tarjeta,
+  centrada: Windows no permite transformar (escalar como imagen) la
+  ventana de otro proceso, así que la app se reacomoda a ese tamaño,
+  como si redimensionaras su ventana. Por encima del 100 % la ventana
+  es más grande que la tarjeta y se ve su centro recortado.
+- **Vista viva** (respaldo): miniatura DWM en vivo de la ventana de
+  la app, escalada exactamente por el zoom; clic en la tarjeta trae
+  la app real al frente. Es el respaldo **automático** cuando la app
+  se resiste a incrustarse — apps de la Store/UWP
+  (`ApplicationFrameWindow`), procesos como administrador, ventanas
+  que se recrean, o un `SetParent` que Windows rechaza — y la barra
+  lo indica. La tarjeta nunca queda muerta ni en negro.
+
+La barra maneja la tarjeta con `appWidget(obj)`, que resuelve el
+estado `{ app, appNombre, modo, modoEfectivo, zoom, barraVisible,
+panel, estado, mensaje }` (persistido por instancia: app, modo,
+zoom y barra; cada tarjeta es independiente):
+
+```js
+const { apps } = await NorbannerFt.appWidget({ accion: "listar" }); // menú Inicio
+const { icono } = await NorbannerFt.appWidget({ accion: "icono", app: apps[0].id }); // PNG data URI
+await NorbannerFt.appWidget({ accion: "elegir", app: apps[0].id, nombre: apps[0].nombre });
+await NorbannerFt.appWidget({ accion: "elegirExe" });        // selector .exe/.lnk nativo
+await NorbannerFt.appWidget({ accion: "modo", modo: "auto" }); // auto | interactiva | vista
+await NorbannerFt.appWidget({ accion: "zoom", zoom: 60 });     // 50–200
+await NorbannerFt.appWidget({ accion: "barra", visible: false });
+await NorbannerFt.appWidget({ accion: "barraTemporal", expandida: true });
+await NorbannerFt.appWidget({ accion: "panel", abierto: true }); // HTML a tarjeta completa
+await NorbannerFt.appWidget({ accion: "abrirNormal" });  // desincrusta y restaura la ventana
+await NorbannerFt.appWidget({ accion: "volver" });       // de ventana normal a la tarjeta
+await NorbannerFt.appWidget({ accion: "reabrir" });      // si la app se cerró
+await NorbannerFt.appWidget({ accion: "cerrarApp" });    // cierre explícito (WM_CLOSE)
+const estado = await NorbannerFt.appWidget({ accion: "estado" });
+NorbannerFt.alCambiarApp((estado) => { /* la app se cerró, cambió de modo… */ });
+```
+
+`estado.estado`: `sin-app` · `abriendo` · `lista` · `normal` ·
+`cerrada` · `error`. Al elegir una app ya abierta se adopta su
+ventana; si no, se lanza y se espera su ventana (hasta 20 s). Dos
+tarjetas nunca se pelean por la misma ventana.
+
+Ciclo de vida: cerrar la tarjeta o el shell **restaura** la ventana
+de la app al escritorio (estilo y posición originales); nunca la
+mata. Solo `cerrarApp` la cierra, y debe ser un botón explícito. Si
+la app se cierra sola, la tarjeta pasa a `cerrada` con opción de
+reabrir. La ventana incrustada no aparece en Alt-Tab (es hija de la
+tarjeta); en vista viva la app sigue siendo una ventana normal y sí
+aparece. El plugin *Aplicación* incluido es la referencia completa.
+
+Límites honestos: algunas apps (juegos con anti-cheat, ventanas con
+protección de captura, ciertos Electron/Chrome con varias ventanas)
+pueden negarse o comportarse raro al incrustarse; para eso está la
+vista viva. El zoom interactivo reacomoda la app en vez de escalarla
+como imagen, y alguna app con tamaño mínimo grande se recortará.
+
 ## 4. El tema
 
 `NorbannerFt.tema` describe el aspecto actual del shell para que tu tarjeta
@@ -266,6 +332,7 @@ activar el plugin. Sin el permiso declarado, la función rechaza siempre.
 | Permiso | Habilita | Notas |
 |---|---|---|
 | `lanzar-app` | `lanzarApp`, `procesoCorriendo` | Lanzar ejecutables arbitrarios es delicado: pide este permiso solo si tu plugin de verdad abre una app. |
+| `incrustar-app` | `appWidget` (solo `tipo:"app"`) | Incrustar la ventana de otra app en la tarjeta y lanzarla. Sin este permiso, un plugin `tipo:"app"` se rechaza al instalar y `appWidget` rechaza siempre. |
 | `leer-archivo` | `leerArchivo` | Solo bajo `rutasPermitidas`. |
 | `escribir-archivo` | `escribirArchivo` | Solo bajo `rutasPermitidas`. |
 

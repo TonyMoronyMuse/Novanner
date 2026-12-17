@@ -691,6 +691,11 @@ impl App {
         if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
             self.request_desk_items();
         }
+        // Fork ft.11: the Recycle Bin icon follows empty vs full live
+        // (checked once a second here; only that icon is invalidated).
+        if self.config.desktop.icons {
+            self.state.icons.refresh_recycle_bin();
+        }
         // Claude Code's tokens: every half minute while a widget shows them.
         let claude_shown = self
             .config

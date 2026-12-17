@@ -39,6 +39,7 @@ mod modules;
 mod notes;
 mod pace;
 mod picker;
+mod plugin_app;
 mod plugins;
 mod popup;
 mod previews;

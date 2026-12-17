@@ -421,9 +421,10 @@ pub struct LyricsView {
     pub offset_changed: Option<Instant>,
 }
 
-/// What the icon worker sends back: the app id and, if found, its icon
-/// and display name.
-type Loaded = (String, Option<(IconImage, String)>);
+/// What the icon worker sends back: the app id, the icon variant it
+/// was asked for ("" normally; Recycle Bin empty/full), and, if
+/// found, its icon and display name.
+type Loaded = (String, String, Option<(IconImage, String)>);
 
 /// App icons, loaded off the UI thread (the shell can take a quarter of a
 /// second per app the first time).
@@ -434,6 +435,12 @@ pub struct Icons {
     requested: RefCell<HashSet<String>>,
     tx: Option<Sender<String>>,
     rx: Option<Receiver<Loaded>>,
+    /// Fork ft.11: which Recycle Bin icon variant ("vacia"/"llena")
+    /// is loaded, and when its state was last checked. The bin's icon
+    /// depends on empty vs full; without this it was cached (memory
+    /// forever, disk for the day) and never updated after emptying.
+    recycle_variant: RefCell<Option<&'static str>>,
+    recycle_checked: RefCell<Option<Instant>>,
 }
 
 /// Message the icon worker posts to the control window when icons arrive.
@@ -449,12 +456,18 @@ impl Icons {
             // SAFETY: Initializes COM for this worker thread only.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             let cache = norbanner_shell::icon_cache::IconCache::new(cache_dir);
-            while let Ok(id) = worker_rx.recv() {
-                let icon = cache.get(&id, 64).ok().map(|mut visual| {
+            while let Ok(request) = worker_rx.recv() {
+                // "id\u{1}variant" asks for a state variant of the
+                // icon (Recycle Bin empty/full); plain ids as before.
+                let (id, variant) = match request.split_once('\u{1}') {
+                    Some((id, variant)) => (id.to_string(), variant.to_string()),
+                    None => (request, String::new()),
+                };
+                let icon = cache.get_variant(&id, &variant, 64).ok().map(|mut visual| {
                     norbanner_shell::icons::tidy(&mut visual.icon);
                     (visual.icon, visual.name)
                 });
-                if worker_tx.send((id, icon)).is_err() {
+                if worker_tx.send((id, variant, icon)).is_err() {
                     break;
                 }
                 // SAFETY: Posting to a window handle is safe even if it
@@ -473,15 +486,67 @@ impl Icons {
 
     /// The icon of `app_id`, asking the worker for it the first time.
     pub fn get(&self, app_id: &str) -> Option<Arc<IconImage>> {
+        if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
+            // At most one state query a second from the draw path;
+            // desk_second also refreshes it once a second.
+            let stale = self
+                .recycle_checked
+                .borrow()
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(1));
+            if stale {
+                self.refresh_recycle_bin();
+            }
+        }
         if let Some(icon) = self.loaded.borrow().get(app_id) {
             return Some(icon.clone());
         }
         if self.requested.borrow_mut().insert(app_id.to_string())
             && let Some(tx) = &self.tx
         {
-            let _ = tx.send(app_id.to_string());
+            let request = if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
+                match *self.recycle_variant.borrow() {
+                    Some(variant) => format!("{app_id}\u{1}{variant}"),
+                    None => app_id.to_string(),
+                }
+            } else {
+                app_id.to_string()
+            };
+            let _ = tx.send(request);
         }
         None
+    }
+
+    /// Fork ft.11: re-checks empty vs full and, when it flipped,
+    /// invalidates only the Recycle Bin icon and re-requests the
+    /// other variant (each variant is disk-cached separately, so the
+    /// swap is instant after the first time). Returns whether the
+    /// state changed. Called once a second from `desk_second`, so
+    /// deleting a file or emptying the bin updates the desktop icon
+    /// live, without restarting the shell.
+    pub fn refresh_recycle_bin(&self) -> bool {
+        *self.recycle_checked.borrow_mut() = Some(Instant::now());
+        let Some(empty) = norbanner_shell::desktop_items::recycle_bin_empty() else {
+            return false;
+        };
+        let variant = if empty { "vacia" } else { "llena" };
+        if *self.recycle_variant.borrow() == Some(variant) {
+            return false;
+        }
+        let first = self.recycle_variant.borrow().is_none();
+        *self.recycle_variant.borrow_mut() = Some(variant);
+        if first {
+            // Nothing loaded yet under a wrong variant; get() will
+            // ask for this one.
+            return false;
+        }
+        let id = norbanner_shell::desktop_items::RECYCLE_BIN;
+        self.loaded.borrow_mut().remove(id);
+        self.requested.borrow_mut().remove(id);
+        norbanner_shell::log::line(&format!(
+            "recycle bin now {variant}; refreshing its desktop icon"
+        ));
+        let _ = self.get(id);
+        true
     }
 
     /// The app's display name ("Google Chrome"), once its icon was loaded.
@@ -494,7 +559,15 @@ impl Icons {
     pub fn receive(&mut self) -> bool {
         let Some(rx) = &self.rx else { return false };
         let mut any = false;
-        while let Ok((id, icon)) = rx.try_recv() {
+        while let Ok((id, variant, icon)) = rx.try_recv() {
+            // A Recycle Bin answer for the previous empty/full state
+            // must not overwrite the current variant's icon.
+            if id == norbanner_shell::desktop_items::RECYCLE_BIN
+                && !variant.is_empty()
+                && *self.recycle_variant.borrow() != Some(variant.as_str())
+            {
+                continue;
+            }
             if let Some((icon, name)) = icon {
                 if !name.is_empty() {
                     self.names.borrow_mut().insert(id.clone(), name);

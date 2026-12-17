@@ -7,15 +7,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Norbanner ft TonyMorony"
-!define VERSION "0.2.0+ft.10"
+!define VERSION "0.2.0+ft.11"
 !define PUBLISHER "TonyMorony (fork de Norbanner)"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.10_x64-setup.exe"
+OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.11_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\NorbannerFtTonyMorony"
 InstallDirRegKey HKCU "Software\NorbannerFtTonyMorony" "InstallDir"
-VIProductVersion "0.2.0.9"
+VIProductVersion "0.2.0.11"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -62,6 +62,9 @@ Section "Instalar"
   SetOutPath "$INSTDIR\plugins\pagina-web"
   File "..\plugins\pagina-web\manifest.json"
   File "..\plugins\pagina-web\index.html"
+  SetOutPath "$INSTDIR\plugins\aplicacion"
+  File "..\plugins\aplicacion\manifest.json"
+  File "..\plugins\aplicacion\index.html"
 
   ; Sembrar en APPDATA solo si no existen (primera instalación); las
   ; actualizaciones de plugins incluidos las hace el shell por versión.
@@ -72,6 +75,9 @@ Section "Instalar"
   SetOutPath "$APPDATA\NorbannerFtTonyMorony\plugins\pagina-web"
   File "..\plugins\pagina-web\manifest.json"
   File "..\plugins\pagina-web\index.html"
+  SetOutPath "$APPDATA\NorbannerFtTonyMorony\plugins\aplicacion"
+  File "..\plugins\aplicacion\manifest.json"
+  File "..\plugins\aplicacion\index.html"
   SetOverwrite on
 
   WriteUninstaller "$INSTDIR\uninstall.exe"

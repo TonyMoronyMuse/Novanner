@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aplicación</title>
+<!--
+  Plugin de Norbanner ft TonyMorony: Aplicación (tipo "app", ft.11)
+  ----------------------------------------------------------------
+  Este HTML es la barra de controles (52 px) y el panel selector a
+  tarjeta completa. La aplicación la incrusta el shell debajo de la
+  barra: interactiva (su ventana real, clic y teclado) o vista viva
+  (miniatura DWM, clic la trae al frente) si la app se resiste.
+  Se maneja con window.NorbannerFt.appWidget() y el shell avisa el
+  estado con el evento 'norbannerft-app'.
+-->
+<style>
+  :root{
+    --primario:#00BFFF; --secundario:#E61414;
+    --superficie:rgba(18,22,32,.94); --texto:#F4F7FB;
+    --texto-suave:rgba(244,247,251,.62); --borde:rgba(255,255,255,.14);
+    --fuente:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+    --azul-tony:#00BFFF; --rojo-tony:#E61414;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+  body{font-family:var(--fuente);color:var(--texto);-webkit-font-smoothing:antialiased}
+  .barra{position:relative;display:flex;align-items:center;gap:6px;width:100%;height:100%;padding:9px 10px;
+    background:radial-gradient(90% 120% at 0% 0%,color-mix(in srgb,var(--azul-tony) 15%,transparent),transparent 60%),
+      radial-gradient(90% 120% at 100% 0%,color-mix(in srgb,var(--rojo-tony) 11%,transparent),transparent 60%),var(--superficie);
+    border-bottom:1px solid var(--borde)}
+  .barra::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;
+    background:linear-gradient(90deg,var(--azul-tony),var(--primario) 45%,var(--rojo-tony));opacity:.9;pointer-events:none}
+  .marca{flex:0 0 auto;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF 45%,var(--rojo-tony) 135%);
+    box-shadow:0 5px 13px color-mix(in srgb,var(--azul-tony) 42%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
+  .marca svg{width:14px;height:14px}
+  .nombre{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 11px;cursor:pointer;text-align:left;
+    font-family:inherit;color:var(--texto);background:color-mix(in srgb,#000 26%,transparent);
+    border:1px solid var(--borde);border-radius:99px;transition:border-color .15s ease}
+  .nombre:hover{border-color:color-mix(in srgb,var(--azul-tony) 65%,transparent)}
+  .nombre b{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .insignia{flex:0 0 auto;font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF)}
+  .insignia.vista{background:linear-gradient(135deg,#7A5CFF,var(--rojo-tony) 140%)}
+  .insignia.gris{background:color-mix(in srgb,var(--texto) 22%,transparent);color:var(--texto-suave)}
+  .boton{flex:0 0 auto;width:29px;height:29px;border-radius:9px;display:grid;place-items:center;cursor:pointer;
+    font-family:inherit;font-size:15px;line-height:1;color:var(--texto-suave);
+    background:color-mix(in srgb,var(--texto) 6%,transparent);border:1px solid var(--borde);
+    transition:color .15s ease,background .15s ease,transform .12s ease}
+  .boton:hover{color:var(--azul-tony);background:color-mix(in srgb,var(--azul-tony) 14%,transparent)}
+  .boton:active{transform:scale(.93)}
+  .boton svg{width:14px;height:14px}
+  .boton .ojo-tachado{display:none}
+  body.auto-ocultar .boton .ojo{display:none}
+  body.auto-ocultar .boton .ojo-tachado{display:block}
+  body.auto-ocultar #btn-barra{color:var(--azul-tony)}
+  .zoom{flex:0 0 auto;display:flex;align-items:center;gap:1px;padding:2px;border:1px solid var(--borde);
+    border-radius:99px;background:color-mix(in srgb,var(--texto) 5%,transparent)}
+  .zoom .boton{width:23px;height:23px;border:0;border-radius:99px;background:transparent;font-size:14px}
+  .zoom .porcentaje{min-width:40px;padding:0 2px;border:0;background:transparent;cursor:pointer;
+    font-family:inherit;font-size:11px;font-weight:700;color:var(--texto);font-variant-numeric:tabular-nums}
+  .zoom .porcentaje:hover{color:var(--azul-tony)}
+  .franja{display:none;width:100%;height:100%;align-items:center;justify-content:center;cursor:pointer;
+    background:var(--superficie);border-bottom:1px solid var(--borde)}
+  .franja i{display:block;width:44px;height:4px;border-radius:99px;
+    background:linear-gradient(90deg,var(--azul-tony),var(--rojo-tony));opacity:.75;transition:opacity .15s ease,width .15s ease}
+  .franja:hover i{opacity:1;width:64px}
+  body.oculta .barra{display:none}
+  body.oculta .franja{display:flex}
+
+  /* ── Panel selector (tarjeta completa) ── */
+  .panel{display:none;flex-direction:column;width:100%;height:100%;padding:14px;gap:10px;
+    background:radial-gradient(90% 60% at 0% 0%,color-mix(in srgb,var(--azul-tony) 13%,transparent),transparent 60%),
+      radial-gradient(90% 60% at 100% 0%,color-mix(in srgb,var(--rojo-tony) 10%,transparent),transparent 60%),var(--superficie)}
+  body.panel .barra,body.panel .franja{display:none}
+  body.panel .panel{display:flex}
+  .panel h1{font-size:16px;font-weight:800}
+  .panel .sub{font-size:12px;color:var(--texto-suave);line-height:1.45}
+  .buscador{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--borde);border-radius:99px;
+    background:color-mix(in srgb,#000 26%,transparent)}
+  .buscador:focus-within{border-color:color-mix(in srgb,var(--azul-tony) 65%,transparent);
+    box-shadow:0 0 0 3px color-mix(in srgb,var(--azul-tony) 20%,transparent)}
+  .buscador input{flex:1;min-width:0;font-family:inherit;font-size:13px;color:var(--texto);background:transparent;border:0;outline:0}
+  .buscador input::placeholder{color:var(--texto-suave)}
+  .lista{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
+  .lista::-webkit-scrollbar{width:8px}
+  .lista::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--texto) 20%,transparent);border-radius:99px}
+  .app{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid transparent;border-radius:12px;
+    cursor:pointer;text-align:left;font-family:inherit;color:var(--texto);background:transparent;width:100%}
+  .app:hover{background:color-mix(in srgb,var(--azul-tony) 12%,transparent);border-color:var(--borde)}
+  .app.elegida{background:color-mix(in srgb,var(--azul-tony) 18%,transparent);border-color:color-mix(in srgb,var(--azul-tony) 55%,transparent)}
+  .app img,.app .inicial{flex:0 0 auto;width:28px;height:28px;border-radius:8px}
+  .app .inicial{display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF 50%,var(--rojo-tony) 140%)}
+  .app span{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fila{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .segmento{display:flex;padding:2px;border:1px solid var(--borde);border-radius:99px;background:color-mix(in srgb,#000 22%,transparent)}
+  .segmento button{border:0;background:transparent;cursor:pointer;font-family:inherit;font-size:11.5px;font-weight:700;
+    color:var(--texto-suave);padding:5px 12px;border-radius:99px}
+  .segmento button.activo{color:#fff;background:linear-gradient(135deg,var(--azul-tony),#0077FF)}
+  .accion{border:1px solid var(--borde);cursor:pointer;font-family:inherit;font-size:12px;font-weight:700;
+    color:var(--texto);padding:7px 14px;border-radius:99px;background:color-mix(in srgb,var(--texto) 7%,transparent)}
+  .accion:hover{color:var(--azul-tony);border-color:color-mix(in srgb,var(--azul-tony) 55%,transparent)}
+  .accion.primaria{color:#fff;border:0;background:linear-gradient(135deg,var(--azul-tony),#0077FF)}
+  .accion.peligro:hover{color:#fff;background:var(--rojo-tony);border-color:var(--rojo-tony)}
+  .estado{font-size:12px;color:var(--texto-suave);line-height:1.45}
+  .estado b{color:var(--texto)}
+  .etiqueta{font-size:11px;font-weight:700;color:var(--texto-suave);text-transform:uppercase;letter-spacing:.06em}
+</style>
+</head>
+<body>
+  <header class="barra" id="barra">
+    <div class="marca" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 9h18M8 21h8"/>
+      </svg>
+    </div>
+    <button class="nombre" id="btn-nombre" type="button" title="Elegir aplicación y opciones">
+      <b id="nombre-app">Elige una aplicación</b>
+      <span class="insignia gris" id="insignia">sin app</span>
+    </button>
+    <div class="zoom" role="group" aria-label="Zoom de la aplicación">
+      <button class="boton" id="btn-zoom-menos" type="button" title="Alejar" aria-label="Alejar">−</button>
+      <button class="porcentaje" id="btn-zoom-100" type="button" title="Restablecer zoom al 100 %">100&nbsp;%</button>
+      <button class="boton" id="btn-zoom-mas" type="button" title="Acercar" aria-label="Acercar">+</button>
+    </div>
+    <button class="boton" id="btn-normal" type="button" title="Abrir en ventana normal" aria-label="Abrir en ventana normal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/>
+      </svg>
+    </button>
+    <button class="boton" id="btn-barra" type="button" title="Ocultar la barra (reaparece al pasar el puntero por arriba)" aria-label="Ocultar o fijar la barra">
+      <svg class="ojo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+      </svg>
+      <svg class="ojo-tachado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="franja" id="franja" title="Mostrar la barra" aria-label="Mostrar la barra"><i></i></div>
+
+  <section class="panel" id="panel">
+    <div>
+      <h1>Aplicación en el escritorio</h1>
+      <p class="sub">Elige una app instalada: vive en esta tarjeta, interactiva con zoom. Si se resiste a incrustarse, pasa sola a vista viva.</p>
+    </div>
+    <p class="estado" id="estado"></p>
+    <div class="fila">
+      <span class="etiqueta">Modo</span>
+      <div class="segmento" id="segmento-modo" role="group" aria-label="Modo">
+        <button type="button" data-modo="auto">Auto</button>
+        <button type="button" data-modo="interactiva">Interactiva</button>
+        <button type="button" data-modo="vista">Vista viva</button>
+      </div>
+    </div>
+    <div class="buscador">
+      <input id="buscar" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar aplicación…" aria-label="Buscar aplicación">
+    </div>
+    <div class="lista" id="lista" role="listbox" aria-label="Aplicaciones instaladas"></div>
+    <div class="fila">
+      <button class="accion" id="btn-exe" type="button">Elegir un ejecutable…</button>
+      <button class="accion primaria" id="btn-volver" type="button" hidden>Volver a la tarjeta</button>
+      <button class="accion primaria" id="btn-reabrir" type="button" hidden>Reabrir la app</button>
+      <button class="accion" id="btn-cerrar-panel" type="button">Cerrar panel</button>
+      <button class="accion peligro" id="btn-cerrar-app" type="button" hidden>Cerrar la app</button>
+    </div>
+  </section>
+
+<script>
+"use strict";
+const host = window.NorbannerFt || {
+  tema:{oscuro:true,primario:"#00BFFF",secundario:"#E61414",superficie:"rgba(18,22,32,.94)",
+        texto:"#F4F7FB",textoSuave:"rgba(244,247,251,.62)",borde:"rgba(255,255,255,.14)",
+        fuente:'"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif'},
+  config:{}, appWidget:() => Promise.resolve({}), alCambiarTema:() => {}, alCambiarApp:() => {}
+};
+const ZOOM_MIN=50, ZOOM_MAX=200, ZOOM_PASO=10;
+const estado={app:"",appNombre:"",modo:"auto",modoEfectivo:"",zoom:100,barraVisible:true,panel:false,estado:"sin-app",mensaje:""};
+let apps=[], appsCargadas=false, temporizadorOcultar=null, panelPedido=false;
+
+const $=(id)=>document.getElementById(id);
+const elBarra=$("barra"), elFranja=$("franja"), elBuscar=$("buscar"), elLista=$("lista");
+
+function aplicarTema(tema){
+  if(!tema||typeof tema!=="object")return;
+  const r=document.documentElement.style;
+  const poner=(v,val)=>{if(val!=null&&val!=="")r.setProperty(v,String(val));};
+  poner("--primario",tema.primario); poner("--secundario",tema.secundario);
+  poner("--superficie",tema.superficie); poner("--texto",tema.texto);
+  poner("--texto-suave",tema.textoSuave); poner("--borde",tema.borde); poner("--fuente",tema.fuente);
+}
+aplicarTema(host.tema);
+if(typeof host.alCambiarTema==="function")host.alCambiarTema(aplicarTema);
+window.addEventListener("norbannerft-tema",(e)=>aplicarTema(e.detail));
+
+function insignia(){
+  const b=$("insignia");
+  const mapa={interactiva:["interactiva",""],vista:["vista viva","vista"],normal:["ventana normal","gris"]};
+  if(estado.estado==="abriendo"){b.textContent="abriendo…";b.className="insignia gris";return;}
+  if(estado.estado==="cerrada"||estado.estado==="error"){b.textContent="cerrada";b.className="insignia gris";return;}
+  const m=mapa[estado.modoEfectivo]||["sin app","gris"];
+  b.textContent=m[0]; b.className="insignia "+m[1];
+}
+function textoEstado(){
+  const nombre=estado.appNombre||"Sin aplicación";
+  const detalle={
+    "sin-app":"Elige una aplicación de la lista para ponerla en esta tarjeta.",
+    "abriendo":"Abriendo <b>"+nombre+"</b> y buscando su ventana…",
+    "lista":estado.modoEfectivo==="vista"
+      ? "<b>"+nombre+"</b> en vista viva: clic en la tarjeta la trae al frente. "+(estado.mensaje||"")
+      : "<b>"+nombre+"</b> interactiva dentro de la tarjeta: clic y teclado reales, zoom con − / +.",
+    "normal":"<b>"+nombre+"</b> está en ventana normal. Vuelve a traerla a la tarjeta cuando quieras.",
+    "cerrada":"<b>"+nombre+"</b> se cerró. Puedes reabrirla o elegir otra.",
+    "error":estado.mensaje||"Algo falló al abrir la app."
+  }[estado.estado]||"";
+  $("estado").innerHTML=detalle;
+  $("btn-volver").hidden=!(estado.estado==="normal");
+  $("btn-reabrir").hidden=!(estado.estado==="cerrada"||estado.estado==="error");
+  $("btn-cerrar-app").hidden=!(estado.estado==="lista"||estado.estado==="normal");
+  $("btn-cerrar-panel").hidden=(estado.estado==="sin-app");
+}
+function aplicarEstado(nuevo){
+  if(!nuevo||typeof nuevo!=="object")return;
+  Object.assign(estado,nuevo);
+  $("nombre-app").textContent=estado.appNombre||"Elige una aplicación";
+  $("btn-zoom-100").innerHTML=Math.round(estado.zoom)+"&nbsp;%";
+  document.body.classList.toggle("auto-ocultar",!estado.barraVisible);
+  document.querySelectorAll("#segmento-modo button").forEach((b)=>
+    b.classList.toggle("activo",b.dataset.modo===estado.modo));
+  insignia(); textoEstado();
+  const quierePanel=estado.panel||estado.estado==="sin-app";
+  if(quierePanel!==document.body.classList.contains("panel")){
+    document.body.classList.toggle("panel",quierePanel);
+    if(quierePanel)cargarApps();
+  }
+  if(estado.barraVisible)mostrarBarra(false);
+  // App cerrada/error: abrir el panel una vez para ofrecer reabrir.
+  if((estado.estado==="cerrada"||estado.estado==="error")&&!estado.panel&&!panelPedido){
+    panelPedido=true; appWidget({accion:"panel",abierto:true});
+  }
+  if(estado.estado==="lista")panelPedido=false;
+  marcarElegida();
+}
+function appWidget(obj){
+  return Promise.resolve(host.appWidget(obj)).then((r)=>{
+    if(r&&r.apps){apps=r.apps;appsCargadas=true;pintarLista();}
+    else aplicarEstado(r);
+    return r;
+  }).catch((e)=>{ estado.mensaje=String(e&&e.message||e); estado.estado="error"; textoEstado(); });
+}
+if(typeof host.alCambiarApp==="function")host.alCambiarApp(aplicarEstado);
+window.addEventListener("norbannerft-app",(e)=>aplicarEstado(e.detail));
+
+/* ── Selector de apps ── */
+function cargarApps(){ if(!appsCargadas)appWidget({accion:"listar"}); }
+function marcarElegida(){
+  elLista.querySelectorAll(".app").forEach((el)=>
+    el.classList.toggle("elegida",el.dataset.id===estado.app));
+}
+const iconosPedidos=new Set();
+function pintarLista(){
+  const q=elBuscar.value.trim().toLowerCase();
+  const visibles=apps.filter((a)=>!q||a.nombre.toLowerCase().includes(q)).slice(0,90);
+  elLista.innerHTML="";
+  for(const app of visibles){
+    const btn=document.createElement("button");
+    btn.type="button"; btn.className="app"; btn.dataset.id=app.id;
+    btn.setAttribute("role","option");
+    const inicial=document.createElement("span");
+    inicial.className="inicial"; inicial.textContent=(app.nombre||"?").trim().charAt(0).toUpperCase();
+    const nombre=document.createElement("span"); nombre.textContent=app.nombre;
+    btn.append(inicial,nombre);
+    btn.addEventListener("click",()=>{
+      panelPedido=false;
+      appWidget({accion:"elegir",app:app.id,nombre:app.nombre});
+    });
+    elLista.appendChild(btn);
+    if(!iconosPedidos.has(app.id)){
+      iconosPedidos.add(app.id);
+      Promise.resolve(host.appWidget({accion:"icono",app:app.id})).then((r)=>{
+        if(r&&r.icono){
+          const img=document.createElement("img"); img.src=r.icono; img.alt="";
+          inicial.replaceWith(img);
+        }
+      }).catch(()=>{});
+    }
+  }
+  if(!visibles.length){
+    const p=document.createElement("p"); p.className="estado";
+    p.textContent=appsCargadas?"Ninguna aplicación coincide.":"Cargando aplicaciones…";
+    elLista.appendChild(p);
+  }
+  marcarElegida();
+}
+elBuscar.addEventListener("input",pintarLista);
+elBuscar.addEventListener("keydown",(e)=>{if(e.key==="Escape")cerrarPanel();});
+
+function abrirPanel(){ appWidget({accion:"panel",abierto:true}); cargarApps(); setTimeout(()=>elBuscar.focus(),60); }
+function cerrarPanel(){ if(estado.estado!=="sin-app")appWidget({accion:"panel",abierto:false}); }
+$("btn-nombre").addEventListener("click",abrirPanel);
+$("btn-cerrar-panel").addEventListener("click",cerrarPanel);
+$("btn-exe").addEventListener("click",()=>appWidget({accion:"elegirExe"}));
+$("btn-volver").addEventListener("click",()=>appWidget({accion:"volver"}));
+$("btn-reabrir").addEventListener("click",()=>{panelPedido=false;appWidget({accion:"reabrir"});});
+$("btn-cerrar-app").addEventListener("click",(e)=>{
+  const btn=e.currentTarget;
+  if(btn.dataset.confirmar==="1"){ btn.dataset.confirmar=""; btn.textContent="Cerrar la app";
+    appWidget({accion:"cerrarApp"}); }
+  else{ btn.dataset.confirmar="1"; btn.textContent="¿Seguro? Cerrar la app";
+    setTimeout(()=>{btn.dataset.confirmar="";btn.textContent="Cerrar la app";},3500); }
+});
+document.querySelectorAll("#segmento-modo button").forEach((b)=>
+  b.addEventListener("click",()=>appWidget({accion:"modo",modo:b.dataset.modo})));
+$("btn-normal").addEventListener("click",()=>appWidget({accion:"abrirNormal"}));
+
+/* ── Zoom ── */
+function cambiarZoom(nuevo){
+  const zoom=Math.min(ZOOM_MAX,Math.max(ZOOM_MIN,Math.round(nuevo)));
+  if(zoom===estado.zoom)return;
+  estado.zoom=zoom; $("btn-zoom-100").innerHTML=zoom+"&nbsp;%";
+  appWidget({accion:"zoom",zoom});
+}
+$("btn-zoom-menos").addEventListener("click",()=>cambiarZoom(estado.zoom-ZOOM_PASO));
+$("btn-zoom-mas").addEventListener("click",()=>cambiarZoom(estado.zoom+ZOOM_PASO));
+$("btn-zoom-100").addEventListener("click",()=>cambiarZoom(100));
+
+/* ── Ocultar / mostrar la barra ── */
+function mostrarBarra(temporal){
+  clearTimeout(temporizadorOcultar);
+  if(!document.body.classList.contains("oculta")&&!temporal)return;
+  document.body.classList.remove("oculta");
+  if(temporal)appWidget({accion:"barraTemporal",expandida:true});
+}
+function ocultarBarra(){
+  if(estado.barraVisible||estado.panel)return;
+  document.body.classList.add("oculta");
+  appWidget({accion:"barraTemporal",expandida:false});
+}
+elFranja.addEventListener("mouseenter",()=>mostrarBarra(true));
+elFranja.addEventListener("click",()=>mostrarBarra(true));
+elBarra.addEventListener("mouseenter",()=>clearTimeout(temporizadorOcultar));
+elBarra.addEventListener("mouseleave",()=>{
+  clearTimeout(temporizadorOcultar);
+  temporizadorOcultar=setTimeout(ocultarBarra,700);
+});
+$("btn-barra").addEventListener("click",()=>{
+  const visible=!estado.barraVisible;
+  appWidget({accion:"barra",visible}).then(()=>{
+    if(!visible)document.body.classList.add("oculta");
+  });
+});
+
+/* ── Arranque ── */
+aplicarEstado(Object.assign({app:host.config.app,appNombre:host.config.appNombre,
+  modo:host.config.modo,zoom:host.config.zoom,barraVisible:host.config.barraVisible},{}));
+appWidget({accion:"estado"}).then(()=>{
+  if(!estado.barraVisible&&!estado.panel)document.body.classList.add("oculta");
+  if(estado.panel||estado.estado==="sin-app")cargarApps();
+});
+</script>
+</body>
+</html>

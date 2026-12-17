@@ -34,9 +34,18 @@
 //! strip, the page taking the whole card). The page keeps a persistent
 //! profile under `%APPDATA%\NorbannerFtTonyMorony\webview\<plugin>\`,
 //! so logins survive restarts.
+//!
+//! A manifest with `"tipo": "app"` (ft.11, needs the `incrustar-app`
+//! permission) is an installed application in the card: the HTML is
+//! the control bar plus selector panel, and the shell embeds the
+//! app's real window under it (interactive, with zoom) or shows a
+//! live DWM thumbnail when the app resists embedding. See
+//! `plugin_app.rs` and `docs/PLUGINS.md`. The bar drives it through
+//! `NorbannerFt.appWidget(...)`.
 
 use std::{
-    collections::HashMap,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     fs,
     num::NonZeroIsize,
     path::{Path, PathBuf},
@@ -54,7 +63,8 @@ use windows::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT,
             GW_HWNDPREV, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
             RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WNDCLASSW, WS_EX_TOOLWINDOW,
+            SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_LBUTTONDOWN, WNDCLASSW,
+            WS_EX_TOOLWINDOW,
             WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -178,6 +188,9 @@ impl Manifest {
     }
     fn es_web(&self) -> bool {
         self.tipo == "web"
+    }
+    fn es_app(&self) -> bool {
+        self.tipo == "app"
     }
 }
 
@@ -345,6 +358,8 @@ struct View {
     barra_visible: bool,
     /// Bar temporarily expanded by hovering the strip.
     barra_expandida: bool,
+    /// `tipo: "app"` state (ft.11): the embedded / thumbnailed app.
+    app: Option<crate::plugin_app::AppWidget>,
 }
 
 struct HwndHandle(HWND);
@@ -358,12 +373,21 @@ impl HasWindowHandle for HwndHandle {
     }
 }
 
+thread_local! {
+    /// Clicks on overlay areas not covered by a child (the vista viva
+    /// thumbnail of a `tipo: "app"` card), drained by the host sync.
+    static CLICS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+}
+
 unsafe extern "system" fn plugin_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_LBUTTONDOWN {
+        CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
+    }
     if msg == WM_ACTIVATE {
         // Fork ft.10: focus/activation trail for the log, so a typing
         // or black-monitor report can be told from Tony's log alone.
@@ -406,6 +430,10 @@ pub struct PluginHost {
     /// Bridge requests from the pages: (plugin id, instance, JSON).
     inbox: Receiver<(String, String, String)>,
     outbox: Sender<(String, String, String)>,
+    /// Installed-apps list for the `tipo: "app"` selector, cached.
+    apps_cache: Option<Vec<serde_json::Value>>,
+    /// Selector icons by app id (PNG data URIs), cached.
+    iconos_cache: HashMap<String, String>,
 }
 
 impl Default for PluginHost {
@@ -426,6 +454,8 @@ impl PluginHost {
             tema_json: String::new(),
             inbox,
             outbox,
+            apps_cache: None,
+            iconos_cache: HashMap::new(),
         }
     }
 
@@ -446,8 +476,49 @@ impl PluginHost {
     /// Keeps the overlay cards matching what the desktop wants: creates,
     /// moves, shows, hides and destroys them, answers bridge requests,
     /// and pushes theme changes into the pages.
+    /// Shell going away: restore every embedded app window to the
+    /// desktop and destroy the overlays. Never kills the apps.
+    pub fn shutdown(&mut self) {
+        for view in self.views.drain(..) {
+            destroy(view);
+        }
+    }
+
+    /// App windows already claimed by a card, so two cards never
+    /// fight over the same window.
+    fn reclamadas(&self) -> HashSet<isize> {
+        self.views
+            .iter()
+            .filter_map(|v| v.app.as_ref().and_then(|a| a.hwnd_isize()))
+            .collect()
+    }
+
     pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
         self.answer();
+        // Fork ft.11: vista viva clicks bring the real app forward;
+        // app cards poll for their window / the app closing.
+        let clics: Vec<isize> = CLICS.with(|c| c.borrow_mut().drain(..).collect());
+        for clic in clics {
+            if let Some(view) = self.views.iter().find(|v| v.hwnd.0 as isize == clic) {
+                if let Some(app) = &view.app {
+                    if app.modo_efectivo == "vista" {
+                        app.traer_frente();
+                    }
+                }
+            }
+        }
+        let reclamadas = self.reclamadas();
+        for view in &mut self.views {
+            let overlay = view.hwnd;
+            let cambio = match &mut view.app {
+                Some(app) => app.sondear(overlay, &reclamadas),
+                None => false,
+            };
+            if cambio {
+                place(view);
+                avisar_app(view);
+            }
+        }
         let manifests = self.manifests().to_vec();
         // Match existing views to desired cards by plugin, in order.
         let mut taken = vec![false; self.views.len()];
@@ -536,6 +607,8 @@ impl PluginHost {
                         },
                     );
                 }
+                // Embedded app / thumbnail follow the card.
+                place(view);
             }
             if view.visible {
                 sink_above_desk(view);
@@ -680,7 +753,18 @@ impl PluginHost {
         } else {
             None
         };
-        let view = View {
+        // `tipo: "app"` (ft.11): the HTML is bar + selector panel; the
+        // app window itself is embedded/thumbnailed by plugin_app.
+        let app = if manifest.es_app() {
+            let mut app = crate::plugin_app::AppWidget::new(&config);
+            if app.app_id.is_empty() {
+                app.panel = true;
+            }
+            Some(app)
+        } else {
+            None
+        };
+        let mut view = View {
             plugin: manifest.id.clone(),
             instancia,
             manifest: manifest.clone(),
@@ -695,8 +779,17 @@ impl PluginHost {
             zoom,
             barra_visible,
             barra_expandida: false,
+            app,
         };
-        place(&view);
+        if view.app.is_some() {
+            let reclamadas = self.reclamadas();
+            if let Some(app) = &mut view.app {
+                if !app.app_id.is_empty() {
+                    app.abrir(hwnd, &reclamadas);
+                }
+            }
+        }
+        place(&mut view);
         Some(view)
     }
 
@@ -731,6 +824,35 @@ impl PluginHost {
             }
             let result = if metodo == "vistaWeb" {
                 vista_web(&mut self.views[index], &args)
+            } else if metodo == "appWidget" {
+                // Selector data is host-cached; the rest drives the card.
+                match args["accion"].as_str().unwrap_or_default() {
+                    "listar" => {
+                        if args["refrescar"].as_bool().unwrap_or(false)
+                            || self.apps_cache.is_none()
+                        {
+                            self.apps_cache = Some(crate::plugin_app::listar_apps());
+                        }
+                        Ok(serde_json::json!({
+                            "apps": self.apps_cache.clone().unwrap_or_default(),
+                        }))
+                    }
+                    "icono" => {
+                        let app_id = args["app"].as_str().unwrap_or_default().to_string();
+                        if !self.iconos_cache.contains_key(&app_id) {
+                            if let Some(uri) = crate::plugin_app::icono_data_uri(&app_id) {
+                                self.iconos_cache.insert(app_id.clone(), uri);
+                            }
+                        }
+                        Ok(serde_json::json!({
+                            "icono": self.iconos_cache.get(&app_id).cloned().unwrap_or_default(),
+                        }))
+                    }
+                    _ => {
+                        let reclamadas = self.reclamadas();
+                        app_widget(&mut self.views[index], &args, &reclamadas)
+                    }
+                }
             } else {
                 let manifest = self.views[index].manifest.clone();
                 handle(&manifest, &instancia, &metodo, &args)
@@ -868,7 +990,7 @@ fn sink_above_desk(view: &View) {
     }
 }
 
-fn place(view: &View) {
+fn place(view: &mut View) {
     let (x, y, w, h) = view.rect;
     // SAFETY: our own window; z-order handled by `sink_above_desk`.
     unsafe {
@@ -886,6 +1008,33 @@ fn place(view: &View) {
         position: PhysicalPosition::new(0, top).into(),
         size: PhysicalSize::new(w.max(1) as u32, alto.max(1) as u32).into(),
     };
+    if view.app.is_some() {
+        // Bar (or full-card selector panel) on top, app below it.
+        let (panel, barra_visible, barra_expandida) = view
+            .app
+            .as_ref()
+            .map(|a| (a.panel, a.barra_visible, a.barra_expandida))
+            .unwrap_or_default();
+        if panel {
+            let _ = view.webview.set_bounds(bounds(0, h));
+            if let Some(app) = &mut view.app {
+                app.colocar((0, 0, w, h), false);
+            }
+        } else {
+            let logical = if barra_visible || barra_expandida {
+                BARRA
+            } else {
+                BARRA_OCULTA
+            };
+            let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
+            let _ = view.webview.set_bounds(bounds(0, barra));
+            let visible = view.visible;
+            if let Some(app) = &mut view.app {
+                app.colocar((0, barra, w, h - barra), visible);
+            }
+        }
+        return;
+    }
     match &view.page {
         None => {
             let _ = view.webview.set_bounds(bounds(0, h));
@@ -903,7 +1052,172 @@ fn place(view: &View) {
     }
 }
 
-fn destroy(view: View) {
+/// Persists the app card's choice/mode/zoom/bar per instance.
+fn guardar_app(view: &View) {
+    let Some(app) = &view.app else { return };
+    let mut config = view.manifest.cargar_config(&view.instancia);
+    if !config.is_object() {
+        config = serde_json::json!({});
+    }
+    config["app"] = serde_json::json!(app.app_id);
+    config["appNombre"] = serde_json::json!(app.nombre);
+    config["modo"] = serde_json::json!(app.modo.as_str());
+    config["zoom"] = serde_json::json!(app.zoom);
+    config["barraVisible"] = serde_json::json!(app.barra_visible);
+    let _ = view.manifest.guardar_config(&view.instancia, &config);
+}
+
+/// Pushes the app-card state into the bar's HTML.
+fn avisar_app(view: &View) {
+    let Some(app) = &view.app else { return };
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('norbannerft-app', {{detail: {}}}));",
+        app.estado_json()
+    );
+    let _ = view.webview.evaluate_script(&script);
+}
+
+/// `NorbannerFt.appWidget({accion, ...})`: drives a `tipo: "app"`
+/// card from its bar/panel HTML.
+fn app_widget(
+    view: &mut View,
+    args: &serde_json::Value,
+    reclamadas: &HashSet<isize>,
+) -> Result<serde_json::Value, String> {
+    if !view.manifest.es_app() {
+        return Err("este plugin no es de tipo app".into());
+    }
+    if !view.manifest.has("incrustar-app") {
+        return Err(
+            "el plugin no declara el permiso incrustar-app (agrégalo a \"permisos\" en su manifest)"
+                .into(),
+        );
+    }
+    let overlay = view.hwnd;
+    let accion = args["accion"].as_str().unwrap_or_default();
+    // Actions that need the whole view (place/guardar) after touching
+    // the app state; keep the borrow of view.app short.
+    match accion {
+        "estado" => {}
+        "elegir" => {
+            let app_id = args["app"].as_str().unwrap_or_default().to_string();
+            let nombre = args["nombre"].as_str().unwrap_or_default().to_string();
+            if app_id.is_empty() {
+                return Err("elige una aplicación".into());
+            }
+            if let Some(app) = &mut view.app {
+                app.elegir(overlay, &app_id, &nombre, reclamadas);
+            }
+            guardar_app(view);
+            place(view);
+        }
+        "elegirExe" => {
+            let Some(ruta) = crate::plugin_app::elegir_ejecutable(overlay) else {
+                // Cancelled picker: state unchanged.
+                return Ok(view
+                    .app
+                    .as_ref()
+                    .map(|a| a.estado_json())
+                    .unwrap_or_default());
+            };
+            let nombre = std::path::Path::new(&ruta)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ruta.clone());
+            if let Some(app) = &mut view.app {
+                app.elegir(overlay, &ruta, &nombre, reclamadas);
+            }
+            guardar_app(view);
+            place(view);
+        }
+        "modo" => {
+            let modo = crate::plugin_app::Modo::parse(args["modo"].as_str().unwrap_or("auto"));
+            if let Some(app) = &mut view.app {
+                app.modo = modo;
+                app.aplicar_modo(overlay);
+            }
+            guardar_app(view);
+            place(view);
+        }
+        "zoom" => {
+            let zoom = args["zoom"].as_f64().unwrap_or(100.0).clamp(50.0, 200.0);
+            if let Some(app) = &mut view.app {
+                app.zoom = zoom;
+                norbanner_shell::log::line(&format!(
+                    "app widget: zoom de {} a {}%",
+                    app.nombre, zoom as i64
+                ));
+            }
+            guardar_app(view);
+            place(view);
+        }
+        "barra" => {
+            if let Some(app) = &mut view.app {
+                app.barra_visible = args["visible"].as_bool().unwrap_or(true);
+                app.barra_expandida = false;
+            }
+            guardar_app(view);
+            place(view);
+        }
+        "barraTemporal" => {
+            if let Some(app) = &mut view.app {
+                app.barra_expandida = args["expandida"].as_bool().unwrap_or(false);
+            }
+            place(view);
+        }
+        "panel" => {
+            if let Some(app) = &mut view.app {
+                app.panel = args["abierto"].as_bool().unwrap_or(false);
+            }
+            place(view);
+        }
+        "abrirNormal" => {
+            if let Some(app) = &mut view.app {
+                app.a_normal();
+                app.panel = true;
+            }
+            place(view);
+        }
+        "volver" => {
+            if let Some(app) = &mut view.app {
+                app.panel = false;
+                app.aplicar_modo(overlay);
+            }
+            place(view);
+        }
+        "reabrir" => {
+            if let Some(app) = &mut view.app {
+                app.panel = false;
+                app.abrir(overlay, reclamadas);
+            }
+            place(view);
+        }
+        "cerrarApp" => {
+            if let Some(app) = &mut view.app {
+                app.cerrar_app();
+            }
+        }
+        "traerFrente" => {
+            if let Some(app) = &view.app {
+                app.traer_frente();
+            }
+        }
+        otra => return Err(format!("acción appWidget desconocida: {otra}")),
+    }
+    Ok(view
+        .app
+        .as_ref()
+        .map(|a| a.estado_json())
+        .unwrap_or_default())
+}
+
+fn destroy(mut view: View) {
+    // Fork ft.11: an embedded app is restored to the desktop first —
+    // destroying the overlay would otherwise destroy its window.
+    // Closing the card never kills the app.
+    if let Some(app) = &mut view.app {
+        app.soltar(view.hwnd);
+    }
     // SAFETY: our own window; the web views (children) go with it. Drop
     // them first so WebView2 releases its controllers cleanly.
     let hwnd = view.hwnd;
@@ -956,6 +1270,16 @@ window.NorbannerFt = (() => {{
     vistaWeb: (obj) => call('vistaWeb', obj || {{}}),
     alCambiarVistaWeb: (cb) => window.addEventListener(
       'norbannerft-vistaweb', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
+    // Solo plugins tipo "app": maneja la aplicación incrustada.
+    // appWidget({{accion:'listar'}}) / {{accion:'icono',app}}
+    // / {{accion:'elegir',app,nombre}} / {{accion:'elegirExe'}}
+    // / {{accion:'modo',modo}} / {{accion:'zoom',zoom}}
+    // / {{accion:'barra',visible}} / {{accion:'panel',abierto}}
+    // / {{accion:'abrirNormal'}} / {{accion:'volver'}}
+    // / {{accion:'reabrir'}} / {{accion:'cerrarApp'}} / {{accion:'estado'}}
+    appWidget: (obj) => call('appWidget', obj || {{}}),
+    alCambiarApp: (cb) => window.addEventListener(
+      'norbannerft-app', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
   }};
   return api;
 }})();

@@ -33,11 +33,13 @@ pub struct PluginPackage {
     pub version_instalada: String,
 }
 
-const KNOWN_PERMISSIONS: [&str; 4] = [
+const KNOWN_PERMISSIONS: [&str; 5] = [
     "lanzar-app",
     "leer-archivo",
     "escribir-archivo",
     "abrir-url",
+    // Fork ft.11: tipo "app" plugins embed an installed app's window.
+    "incrustar-app",
 ];
 
 fn valid_id(id: &str) -> bool {
@@ -186,8 +188,15 @@ fn validate(manifest: &serde_json::Value, files: &[(PathBuf, Vec<u8>)]) -> Resul
     } else {
         text("tipo")
     };
-    if tipo != "html" && tipo != "web" {
+    if tipo != "html" && tipo != "web" && tipo != "app" {
         return Err("tipo-invalido".into());
+    }
+    if tipo == "app"
+        && !manifest["permisos"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|v| v.as_str() == Some("incrustar-app")))
+    {
+        return Err("app-sin-permiso-incrustar".into());
     }
     let entrada = if text("entrada").is_empty() {
         "index.html"

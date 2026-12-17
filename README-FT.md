@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.2.0+ft.10** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
+Versión del fork: **0.2.0+ft.11** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
 
 ## Convivencia con el Norbanner original
 
@@ -37,8 +37,9 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   `escribir-archivo` con rutas acotadas). Guía completa en
   [`docs/PLUGINS.md`](docs/PLUGINS.md).
 - **Plugins incluidos**: *AgrupacionIA* (botones por IA desde el `sitios.json`
-  de AgrupacionIA, clic abre la app en esa pestaña) y *Página web* (enlace
-  configurable con vista viva y zoom; viene con Pendientes DDG).
+  de AgrupacionIA, clic abre la app en esa pestaña), *Página web* (enlace
+  configurable con vista viva y zoom; viene con Pendientes DDG) y
+  *Aplicación* (ft.11, abajo).
 - **Plugins tipo `web`** (ft.2): el HTML del plugin es solo la barra de
   controles y el shell carga la página en su propio WebView2, como
   navegación principal y **sin iframe**, así muse.ai y demás sitios que
@@ -86,6 +87,26 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   tres fondos de barra/marco, apartado de archivos en el panel superior
   y batería cargando limpia, conservando plugins, tema, mascota y
   convivencia.
+- **Plugin Aplicación** (ft.11): una aplicación instalada viviendo en
+  una tarjeta del escritorio. En el panel eliges la app (lista del
+  menú Inicio con icono y buscador, o un `.exe`/`.lnk` a mano) y queda
+  **interactiva** dentro de la tarjeta — su ventana real incrustada,
+  clic y teclado de verdad — con **zoom − / + de 50 % a 200 %** (la
+  ventana de la app cambia de tamaño dentro de la tarjeta y se
+  reacomoda; Windows no deja escalar como imagen la ventana de otro
+  proceso). Si la app se resiste a incrustarse (Store/UWP,
+  administrador, ventana recreada), pasa sola a **vista viva**
+  (miniatura DWM con zoom exacto; clic la trae al frente) y la barra
+  lo indica. Modo Auto/Interactiva/Vista viva a mano, barra ocultable
+  como la de *Página web*, botón para abrirla en ventana normal y
+  volver, y estado "app cerrada" con reabrir. Cada tarjeta guarda su
+  app, modo y zoom. Cerrar la tarjeta o el shell **restaura** la app
+  al escritorio, nunca la mata; solo el botón explícito *Cerrar la
+  app* del panel la cierra. Tipo de plugin nuevo `"app"` con permiso
+  `incrustar-app` (ver `docs/PLUGINS.md` §3.2).
+- **Icono de la Papelera en vivo** (ft.11): refleja vacía vs llena al
+  momento (consulta por segundo, variantes cacheadas por separado),
+  sin reiniciar el shell.
 - **Tema Nova por defecto**: azul eléctrico `#00BFFF` vibrante oscuro,
   widgets a la derecha, mascota Nova en el dashboard.
 - **La mascota del dashboard ahora sí se dibuja** (en el original se cargaba
