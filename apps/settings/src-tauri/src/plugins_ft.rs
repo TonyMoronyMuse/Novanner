@@ -198,14 +198,17 @@ fn validate(manifest: &serde_json::Value, files: &[(PathBuf, Vec<u8>)]) -> Resul
     {
         return Err("app-sin-permiso-incrustar".into());
     }
-    let entrada = if text("entrada").is_empty() {
-        "index.html"
-    } else {
-        text("entrada")
-    };
-    let entrada = safe_relative(Path::new(entrada)).ok_or("ruta-invalida")?;
-    if !files.iter().any(|(p, _)| *p == entrada) {
-        return Err("sin-entrada".into());
+    // ft.15: tipo "app" is native (no HTML entry at all).
+    if tipo != "app" {
+        let entrada = if text("entrada").is_empty() {
+            "index.html"
+        } else {
+            text("entrada")
+        };
+        let entrada = safe_relative(Path::new(entrada)).ok_or("ruta-invalida")?;
+        if !files.iter().any(|(p, _)| *p == entrada) {
+            return Err("sin-entrada".into());
+        }
     }
     if tipo == "web" && text("url").trim().is_empty() {
         return Err("sin-url".into());

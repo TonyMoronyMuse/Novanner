@@ -1013,6 +1013,13 @@ impl App {
         })
         .to_string();
         self.plugins.sync(&desired, &tema);
+        // ft.15: native app-card menu "Quitar tarjeta".
+        for (plugin, instancia) in self.plugins.take_quitar() {
+            self.config.desktop.widgets.retain(|w| {
+                !(w.kind == "plugin" && w.plugin == plugin && w.instancia == instancia)
+            });
+            self.save_desktop();
+        }
     }
 
     /// Draws again only the widgets of a layer that move with the music.

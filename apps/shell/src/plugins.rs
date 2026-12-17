@@ -39,12 +39,13 @@
 //! so logins survive restarts.
 //!
 //! A manifest with `"tipo": "app"` (ft.11, needs the `incrustar-app`
-//! permission) is an installed application in the card: the HTML is
-//! the control bar plus selector panel, and the shell embeds the
-//! app's real window under it (interactive, with zoom) or shows a
-//! live DWM thumbnail when the app resists embedding. See
-//! `plugin_app.rs` and `docs/PLUGINS.md`. The bar drives it through
-//! `NorbannerFt.appWidget(...)`.
+//! permission) is an installed application in the card, and since
+//! ft.15 it is 100% native: NO WebView2, no HTML, no browser menu
+//! (Tony: "no tiene nada que ver con un navegador"). The shell draws
+//! the selector and the control bar with native Win32 controls in
+//! the theme's colours, and embeds the app's real window under the
+//! bar (interactive, with zoom) or shows a live DWM thumbnail when
+//! the app resists embedding. See `plugin_app.rs`.
 
 use std::{
     cell::RefCell,
@@ -60,18 +61,24 @@ use std::{
 use serde::Deserialize;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{
+            CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, FillRect,
+            InvalidateRect, SetBkColor, SetTextColor, SetWindowRgn,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT,
-            GW_HWNDPREV, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
-            IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, WS_VSCROLL,
-            SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_LBUTTONDOWN, WNDCLASSW,
-            WS_EX_TOOLWINDOW,
-            SetWindowLongPtrW, WM_COMMAND, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+            AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
+            DefWindowProcW, DestroyMenu, DestroyWindow, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE,
+            GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+            HWND_TOP, IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MF_CHECKED,
+            MF_SEPARATOR, MF_STRING, RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetWindowTextW, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, TrackPopupMenu, WS_BORDER, WS_TABSTOP, WS_VSCROLL, SWP_NOZORDER,
+            SetForegroundWindow, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+            WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_RBUTTONUP,
+            WM_SETFONT, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE, SetWindowLongPtrW,
         },
     },
     core::{PCWSTR, w},
@@ -240,7 +247,11 @@ pub fn scan() -> Vec<Manifest> {
         }
         manifest.stamp = [
             dir.join("manifest.json"),
-            dir.join(&manifest.entrada),
+            dir.join(if manifest.entrada.is_empty() {
+                "manifest.json"
+            } else {
+                &manifest.entrada
+            }),
         ]
         .iter()
         .filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
@@ -291,6 +302,7 @@ fn sync_incluidos() {
         // every sync is logged with its result.
         let differs = ["manifest.json", bundled.entrada.as_str()]
             .iter()
+            .filter(|name| !name.is_empty())
             .any(|name| {
                 fs::read(src.join(name)).ok() != fs::read(dst.join(name)).ok()
             });
@@ -352,7 +364,7 @@ fn copy_plugin(src: &Path, dst: &Path) -> usize {
 /// again serve an old panel (Tony's invisible Aplicación selector
 /// through ft.11/ft.12). Config/instances still live in APPDATA.
 fn html_incluido(manifest: &Manifest) -> Option<String> {
-    if !manifest.incluido {
+    if !manifest.incluido || manifest.entrada.is_empty() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
@@ -400,8 +412,9 @@ struct View {
     hwnd: HWND,
     owner: HWND,
     /// The plugin's HTML: the whole card, or just the control bar of a
-    /// `tipo: "web"` plugin.
-    webview: WebView,
+    /// `tipo: "web"` plugin. `None` for `tipo: "app"` (ft.15: native,
+    /// no WebView2 at all).
+    webview: Option<WebView>,
     /// The page itself (`tipo: "web"` only), top-level navigation in
     /// its own WebView2 under the control bar.
     page: Option<WebView>,
@@ -419,14 +432,69 @@ struct View {
     barra_expandida: bool,
     /// `tipo: "app"` state (ft.11): the embedded / thumbnailed app.
     app: Option<crate::plugin_app::AppWidget>,
-    /// ft.13 paint confirmation: the page pings `_pintado` after its
-    /// first frames; an app card that never pings gets a reload and
-    /// then a native fallback, never a silent empty card.
-    creado: Instant,
-    pintado: bool,
-    reintentado: bool,
-    fallback: Option<HWND>,
+    /// ft.15 native selector/bar controls (`tipo: "app"` only).
+    nativa: Option<Nativa>,
 }
+
+/// ft.15: native Win32 controls of an app card — selector (search +
+/// list + buttons) and bar (name, zoom, mode, actions). No browser.
+struct Nativa {
+    titulo: HWND,
+    buscar: HWND,
+    lista: HWND,
+    elegir: HWND,
+    ejecutable: HWND,
+    cancelar: HWND,
+    nombre: HWND,
+    menos: HWND,
+    zoom_txt: HWND,
+    mas: HWND,
+    modo: HWND,
+    cambiar: HWND,
+    normal: HWND,
+    cerrar: HWND,
+    estado: HWND,
+    reabrir: HWND,
+    /// Apps currently listed (filtered), (id, nombre).
+    apps: Vec<(String, String)>,
+    filtro: String,
+    /// Two-click confirm for "Cerrar la app".
+    confirmar_cerrar: bool,
+    /// Last rendered state signature, to refresh labels on change.
+    firma: String,
+}
+
+/// Actions queued by native app-card controls / right-click menu.
+#[derive(Clone, Debug)]
+enum AccionApp {
+    Buscar(String),
+    Elegir,
+    Ejecutable,
+    CancelarPanel,
+    Zoom(f64),
+    Modo,
+    Cambiar,
+    Normal,
+    Reabrir,
+    CerrarApp,
+    Menu,
+}
+
+// Native control ids (WM_COMMAND).
+const ID_BUSCAR: usize = 101;
+const ID_LISTA: usize = 102;
+const ID_ELEGIR: usize = 103;
+const ID_EJECUTABLE: usize = 104;
+const ID_CANCELAR: usize = 105;
+const ID_MENOS: usize = 106;
+const ID_MAS: usize = 107;
+const ID_MODO: usize = 108;
+const ID_CAMBIAR: usize = 109;
+const ID_NORMAL: usize = 110;
+const ID_CERRAR: usize = 111;
+const ID_REABRIR: usize = 112;
+const EN_CHANGE: usize = 0x0300;
+const LBN_DBLCLK: usize = 2;
 
 struct HwndHandle(HWND);
 
@@ -443,15 +511,13 @@ thread_local! {
     /// Clicks on overlay areas not covered by a child (the vista viva
     /// thumbnail of a `tipo: "app"` card), drained by the host sync.
     static CLICS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-    /// ft.13: native-fallback "Reintentar selector" button presses
-    /// (fallback window handles), drained by the host sync.
-    static REINTENTOS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-    /// ft.14: native-selector choices (fallback hwnd, app id, name;
-    /// empty id = choose an executable), drained by the host sync.
-    static SELECCIONES: RefCell<Vec<(isize, String, String)>> = const { RefCell::new(Vec::new()) };
-    /// Apps shown in each native selector, by fallback hwnd.
-    static FALLBACK_APPS: RefCell<HashMap<isize, Vec<(String, String)>>> =
-        RefCell::new(HashMap::new());
+    /// ft.15: native app-card actions (overlay hwnd, action).
+    static ACCIONES: RefCell<Vec<(isize, AccionApp)>> = const { RefCell::new(Vec::new()) };
+    /// Overlay hwnds that are native app cards (themed background).
+    static NATIVAS: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// Theme colours for native controls: (surface, text, primary).
+    static COLORES: RefCell<(u32, u32, u32)> =
+        const { RefCell::new((0x1C212B, 0xE6E9F0, 0x00BFFF)) };
 }
 
 unsafe extern "system" fn plugin_proc(
@@ -460,55 +526,110 @@ unsafe extern "system" fn plugin_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_LBUTTONDOWN {
-        CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
-    }
-    if msg == WM_COMMAND {
-        match wparam.0 & 0xffff {
-            1 => REINTENTOS.with(|r| r.borrow_mut().push(hwnd.0 as isize)),
-            // ft.14 native selector: Elegir (3) / Elegir ejecutable (4).
-            3 => {
-                // SAFETY: reading our own listbox selection.
-                let sel = unsafe {
-                    SendMessageW(
-                        windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(hwnd), 2)
-                            .unwrap_or_default(),
-                        LB_GETCURSEL,
-                        None,
-                        None,
-                    )
-                };
-                if sel.0 >= 0 {
-                    let elegida = FALLBACK_APPS.with(|m| {
-                        m.borrow()
-                            .get(&(hwnd.0 as isize))
-                            .and_then(|apps| apps.get(sel.0 as usize).cloned())
-                    });
-                    if let Some((id, nombre)) = elegida {
-                        SELECCIONES.with(|s| {
-                            s.borrow_mut().push((hwnd.0 as isize, id, nombre))
-                        });
-                    }
-                }
-            }
-            4 => SELECCIONES.with(|s| {
-                s.borrow_mut()
-                    .push((hwnd.0 as isize, String::new(), String::new()))
-            }),
-            _ => {}
+    let cola = |accion: AccionApp| {
+        ACCIONES.with(|a| a.borrow_mut().push((hwnd.0 as isize, accion)));
+    };
+    match msg {
+        WM_LBUTTONDOWN => {
+            CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
         }
+        // ft.15: right-click on a native app card queues the shell's
+        // own menu — never a browser menu (there is no browser).
+        WM_RBUTTONUP => {
+            if NATIVAS.with(|n| n.borrow().contains(&(hwnd.0 as isize))) {
+                cola(AccionApp::Menu);
+            }
+        }
+        WM_COMMAND => {
+            let id = wparam.0 & 0xffff;
+            let codigo = (wparam.0 >> 16) & 0xffff;
+            match (id, codigo) {
+                (ID_BUSCAR, EN_CHANGE) => {
+                    // SAFETY: reading our own edit control's text.
+                    let texto = unsafe {
+                        let hijo = HWND(lparam.0 as *mut core::ffi::c_void);
+                        let mut buffer = [0u16; 256];
+                        let len = GetWindowTextW(hijo, &mut buffer);
+                        if len > 0 {
+                            String::from_utf16_lossy(&buffer[..len as usize])
+                        } else {
+                            String::new()
+                        }
+                    };
+                    cola(AccionApp::Buscar(texto));
+                }
+                (ID_LISTA, LBN_DBLCLK) | (ID_ELEGIR, _) => cola(AccionApp::Elegir),
+                (ID_EJECUTABLE, _) => cola(AccionApp::Ejecutable),
+                (ID_CANCELAR, _) => cola(AccionApp::CancelarPanel),
+                (ID_MENOS, _) => cola(AccionApp::Zoom(-10.0)),
+                (ID_MAS, _) => cola(AccionApp::Zoom(10.0)),
+                (ID_MODO, _) => cola(AccionApp::Modo),
+                (ID_CAMBIAR, _) => cola(AccionApp::Cambiar),
+                (ID_NORMAL, _) => cola(AccionApp::Normal),
+                (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
+                (ID_REABRIR, _) => cola(AccionApp::Reabrir),
+                _ => {}
+            }
+        }
+        // ft.15: theme colours for the native controls.
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
+            let (superficie, texto, _) = COLORES.with(|c| *c.borrow());
+            // SAFETY: wparam is the DC to colour; brush is cached per
+            // colour and intentionally leaked (one per theme colour).
+            unsafe {
+                let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
+                SetTextColor(hdc, COLORREF(rgb_a_colorref(texto)));
+                SetBkColor(hdc, COLORREF(rgb_a_colorref(superficie)));
+            }
+            return LRESULT(brush_de(superficie) as isize);
+        }
+        WM_ERASEBKGND => {
+            if NATIVAS.with(|n| n.borrow().contains(&(hwnd.0 as isize))) {
+                let (superficie, _, _) = COLORES.with(|c| *c.borrow());
+                // SAFETY: painting our own background with theme colour.
+                unsafe {
+                    let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
+                    let mut rect = RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(
+                        hwnd,
+                        &raw mut rect,
+                    );
+                    let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(superficie)));
+                    FillRect(hdc, &rect, brush);
+                    let _ = DeleteObject(brush.into());
+                }
+                return LRESULT(1);
+            }
+        }
+        WM_ACTIVATE => {
+            norbanner_shell::log::line(&format!(
+                "plugin overlay {:#x}: {}",
+                hwnd.0 as isize,
+                if wparam.0 == 0 { "deactivated" } else { "activated (keyboard focus)" }
+            ));
+        }
+        _ => {}
     }
-    if msg == WM_ACTIVATE {
-        // Fork ft.10: focus/activation trail for the log, so a typing
-        // or black-monitor report can be told from Tony's log alone.
-        norbanner_shell::log::line(&format!(
-            "plugin overlay {:#x}: {}",
-            hwnd.0 as isize,
-            if wparam.0 == 0 { "deactivated" } else { "activated (keyboard focus)" }
-        ));
-    }
-    // SAFETY: plain default handling; the web view is a child window.
+    // SAFETY: plain default handling; children are ours/the app's.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// 0xRRGGBB (theme hex) -> COLORREF 0x00BBGGRR.
+fn rgb_a_colorref(rgb: u32) -> u32 {
+    ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
+}
+
+fn brush_de(rgb: u32) -> isize {
+    thread_local! {
+        static CACHE: RefCell<HashMap<u32, isize>> = RefCell::new(HashMap::new());
+    }
+    CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        *cache.entry(rgb).or_insert_with(|| {
+            // SAFETY: brush intentionally kept for the process life.
+            unsafe { CreateSolidBrush(COLORREF(rgb_a_colorref(rgb))).0 as isize }
+        })
+    })
 }
 
 fn register_class() {
@@ -540,10 +661,11 @@ pub struct PluginHost {
     /// Bridge requests from the pages: (plugin id, instance, JSON).
     inbox: Receiver<(String, String, String)>,
     outbox: Sender<(String, String, String)>,
-    /// Installed-apps list for the `tipo: "app"` selector, cached.
-    apps_cache: Option<Vec<serde_json::Value>>,
-    /// Selector icons by app id (PNG data URIs), cached.
-    iconos_cache: HashMap<String, String>,
+    /// Installed-apps list for the native `tipo: "app"` selector.
+    apps_cache: Option<Vec<(String, String)>>,
+    /// Cards the user asked to remove from the native menu (ft.15);
+    /// the desktop drains this and drops the widget.
+    quitar: Vec<(String, String)>,
 }
 
 impl Default for PluginHost {
@@ -565,7 +687,7 @@ impl PluginHost {
             inbox,
             outbox,
             apps_cache: None,
-            iconos_cache: HashMap::new(),
+            quitar: Vec::new(),
         }
     }
 
@@ -603,7 +725,28 @@ impl PluginHost {
             .collect()
     }
 
+    /// Cards to remove (native menu "Quitar tarjeta", ft.15).
+    pub fn take_quitar(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.quitar)
+    }
+
     pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
+        // ft.15: native app controls paint with the theme colours.
+        if let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json) {
+            let hex = |k: &str, defecto: u32| {
+                tema[k]
+                    .as_str()
+                    .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
+                    .unwrap_or(defecto)
+            };
+            COLORES.with(|c| {
+                *c.borrow_mut() = (
+                    hex("superficie", 0x1C212B),
+                    hex("texto", 0xE6E9F0),
+                    hex("primario", 0x00BFFF),
+                )
+            });
+        }
         self.answer();
         // Fork ft.11: vista viva clicks bring the real app forward;
         // app cards poll for their window / the app closing.
@@ -626,117 +769,23 @@ impl PluginHost {
             };
             if cambio {
                 place(view);
-                avisar_app(view);
+                if let Some(nativa) = &mut view.nativa {
+                    nativa.firma.clear();
+                }
             }
         }
-        // ft.13: native fallback button -> reload the card page.
-        let reintentos: Vec<isize> = REINTENTOS.with(|r| r.borrow_mut().drain(..).collect());
-        for hwnd in reintentos {
-            if let Some(view) = self
-                .views
-                .iter_mut()
-                .find(|v| v.fallback.is_some_and(|f| f.0 as isize == hwnd))
-            {
-                norbanner_shell::log::line(&format!(
-                    "plugin {}: reintento del selector desde el respaldo nativo",
-                    view.plugin
-                ));
-                if let Some(fallback) = view.fallback.take() {
-                    // SAFETY: our own window.
-                    unsafe {
-                        let _ = DestroyWindow(fallback);
-                    }
-                }
-                view.pintado = false;
-                view.reintentado = false;
-                view.creado = Instant::now();
-                let _ = view.webview.evaluate_script("location.reload()");
-                place(view);
+        // ft.15: native app-card actions (selector/bar/menu).
+        let acciones: Vec<(isize, AccionApp)> =
+            ACCIONES.with(|a| a.borrow_mut().drain(..).collect());
+        for (hwnd, accion) in acciones {
+            if let Some(index) = self.views.iter().position(|v| v.hwnd.0 as isize == hwnd) {
+                self.aplicar_accion(index, accion);
             }
         }
-        // ft.14: native-selector choices.
-        let selecciones: Vec<(isize, String, String)> =
-            SELECCIONES.with(|s| s.borrow_mut().drain(..).collect());
-        for (hwnd, app_id, nombre) in selecciones {
-            let reclamadas = self.reclamadas();
-            let Some(view) = self
-                .views
-                .iter_mut()
-                .find(|v| v.fallback.is_some_and(|f| f.0 as isize == hwnd))
-            else {
-                continue;
-            };
-            if let Some(fallback) = view.fallback.take() {
-                // SAFETY: our own window.
-                unsafe {
-                    let _ = DestroyWindow(fallback);
-                }
-            }
-            let overlay = view.hwnd;
-            let elegida = if app_id.is_empty() {
-                crate::plugin_app::elegir_ejecutable(overlay)
-                    .map(|ruta| (ruta.clone(), ruta))
-            } else {
-                Some((app_id, nombre))
-            };
-            if let Some((id, nombre)) = elegida {
-                norbanner_shell::log::line(&format!(
-                    "app widget: elegida desde selector nativo: {nombre}"
-                ));
-                if let Some(app) = &mut view.app {
-                    app.elegir(overlay, &id, &nombre, &reclamadas);
-                }
-                guardar_app(view);
-            }
-            // The HTML may still be blank; give it a fresh watchdog
-            // window so the native selector returns if it never paints.
-            view.pintado = false;
-            view.reintentado = false;
-            view.creado = Instant::now();
-            place(view);
-            avisar_app(view);
-        }
-        // ft.13/14 paint watchdog for app cards: no `_pintado` ping
-        // (real first frames, NOT mere load-finished) in 2.5 s ->
-        // reload once; still nothing at 5 s -> native selector.
-        // A silent empty card (Tony, ft.11-ft.13) must be impossible.
-        for view in &mut self.views {
-            if view.app.is_none() || !view.visible || view.pintado {
-                continue;
-            }
-            let edad = view.creado.elapsed();
-            if edad > Duration::from_millis(2500) && !view.reintentado {
-                view.reintentado = true;
-                norbanner_shell::log::line(&format!(
-                    "plugin {}: sin confirmacion de pintado en 2.5s; recargando la tarjeta",
-                    view.plugin
-                ));
-                let _ = view.webview.evaluate_script("location.reload()");
-            } else if edad > Duration::from_secs(5) && view.fallback.is_none() {
-                norbanner_shell::log::line(&format!(
-                    "plugin {}: sin confirmacion de pintado en 5s; mostrando selector nativo",
-                    view.plugin
-                ));
-                if self.apps_cache.is_none() {
-                    self.apps_cache = Some(crate::plugin_app::listar_apps());
-                }
-                let apps: Vec<(String, String)> = self
-                    .apps_cache
-                    .as_ref()
-                    .map(|lista| {
-                        lista
-                            .iter()
-                            .filter_map(|a| {
-                                Some((
-                                    a["id"].as_str()?.to_string(),
-                                    a["nombre"].as_str()?.to_string(),
-                                ))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                view.fallback = crear_fallback(view.rect, &apps);
-                place(view);
+        // Refresh native labels/list when app state changed.
+        for index in 0..self.views.len() {
+            if self.views[index].app.is_some() {
+                self.refrescar_nativa(index);
             }
         }
         let manifests = self.manifests().to_vec();
@@ -887,9 +936,256 @@ impl PluginHost {
                  window.dispatchEvent(new CustomEvent('norbannerft-tema', {{detail: {tema_json}}})));"
             );
             for view in &self.views {
-                let _ = view.webview.evaluate_script(&script);
+                if let Some(webview) = &view.webview {
+                    let _ = webview.evaluate_script(&script);
+                }
             }
         }
+    }
+
+    /// ft.15: one native app-card action (selector, bar or menu).
+    fn aplicar_accion(&mut self, index: usize, accion: AccionApp) {
+        let reclamadas = self.reclamadas();
+        let overlay = self.views[index].hwnd;
+        match accion {
+            AccionApp::Buscar(texto) => {
+                if let Some(nativa) = &mut self.views[index].nativa {
+                    nativa.filtro = texto;
+                    nativa.firma.clear();
+                }
+            }
+            AccionApp::Elegir => {
+                let elegida = self.views[index].nativa.as_ref().and_then(|n| {
+                    // SAFETY: reading our own listbox selection.
+                    let sel = unsafe {
+                        SendMessageW(n.lista, LB_GETCURSEL, None, None)
+                    };
+                    if sel.0 >= 0 {
+                        n.apps.get(sel.0 as usize).cloned()
+                    } else {
+                        None
+                    }
+                });
+                if let Some((id, nombre)) = elegida {
+                    norbanner_shell::log::line(&format!(
+                        "app widget: elegida en selector nativo: {nombre}"
+                    ));
+                    let view = &mut self.views[index];
+                    if let Some(app) = &mut view.app {
+                        app.elegir(overlay, &id, &nombre, &reclamadas);
+                    }
+                    guardar_app(view);
+                    place(view);
+                }
+            }
+            AccionApp::Ejecutable => {
+                if let Some(ruta) = crate::plugin_app::elegir_ejecutable(overlay) {
+                    let nombre = Path::new(&ruta)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| ruta.clone());
+                    let view = &mut self.views[index];
+                    if let Some(app) = &mut view.app {
+                        app.elegir(overlay, &ruta, &nombre, &reclamadas);
+                    }
+                    guardar_app(view);
+                    place(view);
+                }
+            }
+            AccionApp::CancelarPanel => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    if !app.app_id.is_empty() {
+                        app.panel = false;
+                    }
+                }
+                place(view);
+            }
+            AccionApp::Zoom(delta) => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.zoom = (app.zoom + delta).clamp(50.0, 200.0);
+                    norbanner_shell::log::line(&format!(
+                        "app widget: zoom de {} a {}%",
+                        app.nombre, app.zoom as i64
+                    ));
+                }
+                guardar_app(view);
+                place(view);
+            }
+            AccionApp::Modo => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.modo = match app.modo {
+                        crate::plugin_app::Modo::Auto => crate::plugin_app::Modo::Interactiva,
+                        crate::plugin_app::Modo::Interactiva => crate::plugin_app::Modo::Vista,
+                        crate::plugin_app::Modo::Vista => crate::plugin_app::Modo::Auto,
+                    };
+                    app.aplicar_modo(overlay);
+                }
+                guardar_app(view);
+                place(view);
+            }
+            AccionApp::Cambiar => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.panel = true;
+                }
+                place(view);
+            }
+            AccionApp::Normal => {
+                let view = &mut self.views[index];
+                let en_normal = view
+                    .app
+                    .as_ref()
+                    .is_some_and(|a| a.estado == "normal");
+                if let Some(app) = &mut view.app {
+                    if en_normal {
+                        app.panel = false;
+                        app.aplicar_modo(overlay);
+                    } else {
+                        app.a_normal();
+                    }
+                }
+                place(view);
+            }
+            AccionApp::Reabrir => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.panel = false;
+                    app.abrir(overlay, &reclamadas);
+                }
+                place(view);
+            }
+            AccionApp::CerrarApp => {
+                let view = &mut self.views[index];
+                let confirmar = view
+                    .nativa
+                    .as_ref()
+                    .is_some_and(|n| n.confirmar_cerrar);
+                if confirmar {
+                    if let Some(app) = &mut view.app {
+                        app.cerrar_app();
+                    }
+                    if let Some(nativa) = &mut view.nativa {
+                        nativa.confirmar_cerrar = false;
+                        nativa.firma.clear();
+                    }
+                } else if let Some(nativa) = &mut view.nativa {
+                    nativa.confirmar_cerrar = true;
+                    nativa.firma.clear();
+                }
+            }
+            AccionApp::Menu => self.menu_nativo(index),
+        }
+        self.refrescar_nativa(index);
+    }
+
+    /// ft.15: right-click menu of a native app card — the shell's
+    /// own menu, never a browser menu.
+    fn menu_nativo(&mut self, index: usize) {
+        let (modo, en_normal) = self.views[index]
+            .app
+            .as_ref()
+            .map(|a| (a.modo, a.estado == "normal"))
+            .unwrap_or((crate::plugin_app::Modo::Auto, false));
+        // SAFETY: a popup menu we create, show modally and destroy.
+        let elegido = unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let item = |id: usize, texto: &str, marcado: bool| {
+                let texto = windows::core::HSTRING::from(texto);
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING | if marcado { MF_CHECKED } else { Default::default() },
+                    id,
+                    PCWSTR(texto.as_ptr()),
+                );
+            };
+            item(201, "Cambiar aplicación…", false);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            item(202, "Modo automático", modo == crate::plugin_app::Modo::Auto);
+            item(203, "Modo interactivo", modo == crate::plugin_app::Modo::Interactiva);
+            item(204, "Vista viva", modo == crate::plugin_app::Modo::Vista);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            item(205, "Zoom −", false);
+            item(206, "Zoom +", false);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            item(
+                207,
+                if en_normal { "Volver a la tarjeta" } else { "Abrir en ventana normal" },
+                false,
+            );
+            item(208, "Cerrar la app", false);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            item(209, "Quitar tarjeta", false);
+            let mut punto = POINT::default();
+            let _ = GetCursorPos(&raw mut punto);
+            let _ = SetForegroundWindow(self.views[index].hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                punto.x,
+                punto.y,
+                Some(0),
+                self.views[index].hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            cmd.0
+        };
+        match elegido {
+            201 => self.aplicar_accion(index, AccionApp::Cambiar),
+            202..=204 => {
+                let modo = match elegido {
+                    202 => crate::plugin_app::Modo::Auto,
+                    203 => crate::plugin_app::Modo::Interactiva,
+                    _ => crate::plugin_app::Modo::Vista,
+                };
+                let overlay = self.views[index].hwnd;
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.modo = modo;
+                    app.aplicar_modo(overlay);
+                }
+                guardar_app(view);
+                place(view);
+                self.refrescar_nativa(index);
+            }
+            205 => self.aplicar_accion(index, AccionApp::Zoom(-10.0)),
+            206 => self.aplicar_accion(index, AccionApp::Zoom(10.0)),
+            207 => self.aplicar_accion(index, AccionApp::Normal),
+            208 => {
+                // Menu close is already a deliberate two-step (menu +
+                // item), so it closes without the bar's confirm state.
+                if let Some(app) = &mut self.views[index].app {
+                    app.cerrar_app();
+                }
+            }
+            209 => {
+                let view = &self.views[index];
+                self.quitar
+                    .push((view.plugin.clone(), view.instancia.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    /// ft.15: keep native labels/list in step with the app state.
+    fn refrescar_nativa(&mut self, index: usize) {
+        if self.views[index].app.is_none() {
+            return;
+        }
+        if self.apps_cache.is_none() {
+            let apps = crate::plugin_app::listar_apps_nativa();
+            norbanner_shell::log::line(&format!(
+                "app widget: selector nativo con {} aplicaciones",
+                apps.len()
+            ));
+            self.apps_cache = Some(apps);
+        }
+        let todas = self.apps_cache.clone().unwrap_or_default();
+        let view = &mut self.views[index];
+        refrescar_nativa(view, &todas);
     }
 
     /// ft.13: move a card's overlay *now*, inside the mouse-move
@@ -952,81 +1248,54 @@ impl PluginHost {
             )
             .ok()?
         };
-        let html = html_incluido(manifest)
-            .or_else(|| fs::read_to_string(manifest.dir.join(&manifest.entrada)).ok())
-            .unwrap_or_else(|| {
-            format!(
-                "<body style='font-family:sans-serif;color:#fff;background:rgba(20,24,32,.85);\
-                 padding:16px'>Plugin <b>{}</b>: no se encontró {}</body>",
-                manifest.nombre, manifest.entrada
-            )
-        });
         let instancia = instancia_segura(&want.instancia);
         let config = manifest.cargar_config(&instancia);
-        let bridge = bridge_script(tema_json, &config, &instancia);
-        let sender = self.outbox.clone();
-        let plugin = manifest.id.clone();
-        let instancia_ipc = instancia.clone();
-        let sender_carga = self.outbox.clone();
-        let plugin_carga = manifest.id.clone();
-        let instancia_carga = instancia.clone();
-        // ft.14: a tipo "app" card's HTML is its whole face (bar +
-        // selector), and on Tony's PC it never painted while the
-        // tipo "web" page did. The real route differences were:
-        // page = own WebContext profile + build_as_child + opaque;
-        // HTML = default context + build + transparent. App cards
-        // now take the page's route; html/web bars keep theirs.
-        let es_app = manifest.es_app();
-        let builder = if es_app {
-            let profile = norbanner_config::data_dir()
-                .join("webview")
-                .join(&manifest.id);
-            let _ = fs::create_dir_all(&profile);
-            let context = self
-                .contexts
-                .entry(manifest.id.clone())
-                .or_insert_with(|| WebContext::new(Some(profile)));
-            WebViewBuilder::new_with_web_context(context)
+        // ft.15: tipo "app" is native — no HTML, no WebView2, no
+        // browser menu. Other types keep their HTML face.
+        let webview = if manifest.es_app() {
+            NATIVAS.with(|n| {
+                n.borrow_mut().insert(hwnd.0 as isize);
+            });
+            None
         } else {
-            WebViewBuilder::new()
-        };
-        let webview = builder
-            .with_transparent(!es_app)
-            .with_html(html)
-            .with_on_page_load_handler(move |event, _url| {
-                if matches!(event, PageLoadEvent::Finished) {
-                    let message = serde_json::json!({
-                        "id": 0, "metodo": "_cargaTerminada", "args": {},
-                    })
-                    .to_string();
-                    let _ = sender_carga.send((
-                        plugin_carga.clone(),
-                        instancia_carga.clone(),
-                        message,
+            let html = html_incluido(manifest)
+                .or_else(|| fs::read_to_string(manifest.dir.join(&manifest.entrada)).ok())
+                .unwrap_or_else(|| {
+                    format!(
+                        "<body style='font-family:sans-serif;color:#fff;background:rgba(20,24,32,.85);\
+                         padding:16px'>Plugin <b>{}</b>: no se encontró {}</body>",
+                        manifest.nombre, manifest.entrada
+                    )
+                });
+            let bridge = bridge_script(tema_json, &config, &instancia);
+            let sender = self.outbox.clone();
+            let plugin = manifest.id.clone();
+            let instancia_ipc = instancia.clone();
+            let built = WebViewBuilder::new()
+                .with_transparent(true)
+                .with_html(html)
+                .with_initialization_script(&bridge)
+                .with_ipc_handler(move |request: wry::http::Request<String>| {
+                    let _ = sender.send((
+                        plugin.clone(),
+                        instancia_ipc.clone(),
+                        request.body().clone(),
                     ));
+                })
+                .build_as_child(&HwndHandle(hwnd));
+            match built {
+                Ok(webview) => Some(webview),
+                Err(error) => {
+                    norbanner_shell::log::line(&format!(
+                        "plugin {}: no se pudo crear el WebView2: {error}",
+                        manifest.id
+                    ));
+                    // SAFETY: our own window, not yet shown.
+                    unsafe {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    return None;
                 }
-            })
-            .with_initialization_script(&bridge)
-            .with_ipc_handler(move |request: wry::http::Request<String>| {
-                let _ = sender.send((
-                    plugin.clone(),
-                    instancia_ipc.clone(),
-                    request.body().clone(),
-                ));
-            })
-            .build_as_child(&HwndHandle(hwnd));
-        let webview = match webview {
-            Ok(webview) => webview,
-            Err(error) => {
-                norbanner_shell::log::line(&format!(
-                    "plugin {}: no se pudo crear el WebView2: {error}",
-                    manifest.id
-                ));
-                // SAFETY: our own window, not yet shown.
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-                return None;
             }
         };
         // `tipo: "web"`: a second WebView2 under the control bar loads
@@ -1086,8 +1355,9 @@ impl PluginHost {
         } else {
             None
         };
-        // `tipo: "app"` (ft.11): the HTML is bar + selector panel; the
-        // app window itself is embedded/thumbnailed by plugin_app.
+        // `tipo: "app"` (ft.11, native since ft.15): selector + bar
+        // are native controls; the app window itself is embedded /
+        // thumbnailed by plugin_app.
         let app = if manifest.es_app() {
             let mut app = crate::plugin_app::AppWidget::new(&config);
             if app.app_id.is_empty() {
@@ -1115,11 +1385,11 @@ impl PluginHost {
             barra_visible,
             barra_expandida: false,
             app,
-            creado: Instant::now(),
-            pintado: false,
-            reintentado: false,
-            fallback: None,
+            nativa: None,
         };
+        if view.app.is_some() {
+            view.nativa = crear_nativa(hwnd, want.scale, tema_json);
+        }
         if view.app.is_some() {
             norbanner_shell::log::line(&format!(
                 "app widget: tarjeta creada (instancia {}, panel {}, app {:?})",
@@ -1154,38 +1424,6 @@ impl PluginHost {
             else {
                 continue;
             };
-            // ft.13 internal: page load finished / first frames
-            // painted. Either confirms the overlay is alive; the
-            // native fallback (if shown) goes away.
-            // ft.14: load-finished is NOT paint confirmation — a page
-            // can finish loading and stay blank (Tony's app card),
-            // which made ft.13's watchdog believe all was well and
-            // never show the native fallback. Only the page's own
-            // first-frames ping counts.
-            if metodo == "_cargaTerminada" {
-                norbanner_shell::log::line(&format!(
-                    "plugin {}: carga terminada (sin confirmar pintado)",
-                    plugin
-                ));
-                continue;
-            }
-            if metodo == "_pintado" {
-                let view = &mut self.views[index];
-                if !view.pintado {
-                    view.pintado = true;
-                    norbanner_shell::log::line(&format!(
-                        "plugin {}: pintado confirmado ({})",
-                        view.plugin, metodo
-                    ));
-                }
-                if let Some(fallback) = view.fallback.take() {
-                    // SAFETY: our own window.
-                    unsafe {
-                        let _ = DestroyWindow(fallback);
-                    }
-                }
-                continue;
-            }
             // Internal: the page finished loading somewhere; remember
             // the real URL and tell the control bar.
             if metodo == "_vistaWebUrl" {
@@ -1201,39 +1439,6 @@ impl PluginHost {
             }
             let result = if metodo == "vistaWeb" {
                 vista_web(&mut self.views[index], &args)
-            } else if metodo == "appWidget" {
-                // Selector data is host-cached; the rest drives the card.
-                match args["accion"].as_str().unwrap_or_default() {
-                    "listar" => {
-                        if args["refrescar"].as_bool().unwrap_or(false)
-                            || self.apps_cache.is_none()
-                        {
-                            self.apps_cache = Some(crate::plugin_app::listar_apps());
-                            norbanner_shell::log::line(&format!(
-                                "app widget: selector con {} aplicaciones",
-                                self.apps_cache.as_ref().map_or(0, Vec::len)
-                            ));
-                        }
-                        Ok(serde_json::json!({
-                            "apps": self.apps_cache.clone().unwrap_or_default(),
-                        }))
-                    }
-                    "icono" => {
-                        let app_id = args["app"].as_str().unwrap_or_default().to_string();
-                        if !self.iconos_cache.contains_key(&app_id) {
-                            if let Some(uri) = crate::plugin_app::icono_data_uri(&app_id) {
-                                self.iconos_cache.insert(app_id.clone(), uri);
-                            }
-                        }
-                        Ok(serde_json::json!({
-                            "icono": self.iconos_cache.get(&app_id).cloned().unwrap_or_default(),
-                        }))
-                    }
-                    _ => {
-                        let reclamadas = self.reclamadas();
-                        app_widget(&mut self.views[index], &args, &reclamadas)
-                    }
-                }
             } else {
                 let manifest = self.views[index].manifest.clone();
                 handle(&manifest, &instancia, &metodo, &args)
@@ -1246,7 +1451,9 @@ impl PluginHost {
                 "window.__norbannerFtResponder && window.__norbannerFtResponder({id}, {ok}, {});",
                 serde_json::to_string(&value).unwrap_or_else(|_| "null".into())
             );
-            let _ = self.views[index].webview.evaluate_script(&script);
+            if let Some(webview) = &self.views[index].webview {
+                let _ = webview.evaluate_script(&script);
+            }
         }
     }
 }
@@ -1283,7 +1490,9 @@ fn avisar_vista_web(view: &View) {
         "window.dispatchEvent(new CustomEvent('norbannerft-vistaweb', {{detail: {}}}));",
         estado_vista_web(view)
     );
-    let _ = view.webview.evaluate_script(&script);
+    if let Some(webview) = &view.webview {
+        let _ = webview.evaluate_script(&script);
+    }
 }
 
 /// `NorbannerFt.vistaWeb({accion, ...})`: drives the native page view
@@ -1373,21 +1582,6 @@ fn sink_above_desk(view: &View) {
 
 fn place(view: &mut View) {
     let (x, y, w, h) = view.rect;
-    if let Some(fallback) = view.fallback {
-        // SAFETY: our own window, above the overlay.
-        unsafe {
-            let _ = SetWindowPos(
-                fallback,
-                Some(HWND_TOP),
-                x,
-                y,
-                w.max(1),
-                h.max(1),
-                SWP_NOACTIVATE,
-            );
-            let _ = ShowWindow(fallback, if view.visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
-    }
     // SAFETY: our own window; z-order handled by `sink_above_desk`.
     unsafe {
         let _ = SetWindowPos(
@@ -1399,15 +1593,8 @@ fn place(view: &mut View) {
             h.max(1),
             SWP_NOACTIVATE | SWP_NOZORDER,
         );
-        // ft.12: clip the overlay to the native card's rounded shape.
-        // The overlay sits inset 2 logical px on the sides/bottom and
-        // below the GRIP strip, so the card's rounded rect, translated
-        // into overlay coordinates, is exactly the visible shape: the
-        // square WebView2 corners (web page, HTML, embedded app) no
-        // longer stick out past the card's corners. The region moves
-        // and resizes with the card because place() runs on every
-        // rect/scale/radius change; clicks and keyboard are unaffected
-        // inside the shape, and the grip strip stays native above.
+        // ft.12: clip the overlay to the native card's rounded shape
+        // so square corners never stick out past the card's corners.
         if view.radio > 0 {
             let inset = (2.0 * view.scale).round() as i32;
             let grip = (GRIP * view.scale).round() as i32;
@@ -1419,10 +1606,7 @@ fn place(view: &mut View) {
                 view.radio * 2,
                 view.radio * 2,
             );
-            if !region.is_invalid()
-                && SetWindowRgn(view.hwnd, Some(region), true) == 0
-            {
-                // The system owns the region only on success.
+            if !region.is_invalid() && SetWindowRgn(view.hwnd, Some(region), true) == 0 {
                 let _ = DeleteObject(region.into());
             }
         } else {
@@ -1434,25 +1618,16 @@ fn place(view: &mut View) {
         size: PhysicalSize::new(w.max(1) as u32, alto.max(1) as u32).into(),
     };
     if view.app.is_some() {
-        // Bar (or full-card selector panel) on top, app below it.
-        let (panel, barra_visible, barra_expandida) = view
-            .app
-            .as_ref()
-            .map(|a| (a.panel, a.barra_visible, a.barra_expandida))
-            .unwrap_or_default();
+        // ft.15 native: selector fills the card, or native bar on
+        // top with the app below it. No WebView anywhere here.
+        let panel = view.app.as_ref().is_some_and(|a| a.panel);
+        layout_nativa(view);
         if panel {
-            let _ = view.webview.set_bounds(bounds(0, h));
             if let Some(app) = &mut view.app {
                 app.colocar((0, 0, w, h), false);
             }
         } else {
-            let logical = if barra_visible || barra_expandida {
-                BARRA
-            } else {
-                BARRA_OCULTA
-            };
-            let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
-            let _ = view.webview.set_bounds(bounds(0, barra));
+            let barra = barra_nativa(view.scale).clamp(1, h.max(1));
             let visible = view.visible && !view.editando;
             if let Some(app) = &mut view.app {
                 app.colocar((0, barra, w, h - barra), visible);
@@ -1462,7 +1637,9 @@ fn place(view: &mut View) {
     }
     match &view.page {
         None => {
-            let _ = view.webview.set_bounds(bounds(0, h));
+            if let Some(webview) = &view.webview {
+                let _ = webview.set_bounds(bounds(0, h));
+            }
         }
         Some(page) => {
             let logical = if view.barra_visible || view.barra_expandida {
@@ -1471,10 +1648,19 @@ fn place(view: &mut View) {
                 BARRA_OCULTA
             };
             let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
-            let _ = view.webview.set_bounds(bounds(0, barra));
+            if let Some(webview) = &view.webview {
+                let _ = webview.set_bounds(bounds(0, barra));
+            }
             let _ = page.set_bounds(bounds(barra, h - barra));
         }
     }
+}
+
+/// Height of the native app bar (logical 46 px, always visible:
+/// a hideable native bar needs hover tracking the card does not
+/// have; a slim always-visible bar is the honest ft.15 choice).
+fn barra_nativa(scale: f32) -> i32 {
+    (46.0 * scale).round() as i32
 }
 
 /// Persists the app card's choice/mode/zoom/bar per instance.
@@ -1492,267 +1678,291 @@ fn guardar_app(view: &View) {
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
-/// Pushes the app-card state into the bar's HTML.
-fn avisar_app(view: &View) {
-    let Some(app) = &view.app else { return };
-    let script = format!(
-        "window.dispatchEvent(new CustomEvent('norbannerft-app', {{detail: {}}}));",
-        app.estado_json()
-    );
-    let _ = view.webview.evaluate_script(&script);
-}
-
-/// `NorbannerFt.appWidget({accion, ...})`: drives a `tipo: "app"`
-/// card from its bar/panel HTML.
-fn app_widget(
-    view: &mut View,
-    args: &serde_json::Value,
-    reclamadas: &HashSet<isize>,
-) -> Result<serde_json::Value, String> {
-    if !view.manifest.es_app() {
-        return Err("este plugin no es de tipo app".into());
-    }
-    if !view.manifest.has("incrustar-app") {
-        return Err(
-            "el plugin no declara el permiso incrustar-app (agrégalo a \"permisos\" en su manifest)"
-                .into(),
-        );
-    }
-    let overlay = view.hwnd;
-    let accion = args["accion"].as_str().unwrap_or_default();
-    // Actions that need the whole view (place/guardar) after touching
-    // the app state; keep the borrow of view.app short.
-    match accion {
-        "estado" => {}
-        "elegir" => {
-            let app_id = args["app"].as_str().unwrap_or_default().to_string();
-            let nombre = args["nombre"].as_str().unwrap_or_default().to_string();
-            if app_id.is_empty() {
-                return Err("elige una aplicación".into());
-            }
-            if let Some(app) = &mut view.app {
-                app.elegir(overlay, &app_id, &nombre, reclamadas);
-            }
-            guardar_app(view);
-            place(view);
-        }
-        "elegirExe" => {
-            let Some(ruta) = crate::plugin_app::elegir_ejecutable(overlay) else {
-                // Cancelled picker: state unchanged.
-                return Ok(view
-                    .app
-                    .as_ref()
-                    .map(|a| a.estado_json())
-                    .unwrap_or_default());
-            };
-            let nombre = std::path::Path::new(&ruta)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| ruta.clone());
-            if let Some(app) = &mut view.app {
-                app.elegir(overlay, &ruta, &nombre, reclamadas);
-            }
-            guardar_app(view);
-            place(view);
-        }
-        "modo" => {
-            let modo = crate::plugin_app::Modo::parse(args["modo"].as_str().unwrap_or("auto"));
-            if let Some(app) = &mut view.app {
-                app.modo = modo;
-                app.aplicar_modo(overlay);
-            }
-            guardar_app(view);
-            place(view);
-        }
-        "zoom" => {
-            let zoom = args["zoom"].as_f64().unwrap_or(100.0).clamp(50.0, 200.0);
-            if let Some(app) = &mut view.app {
-                app.zoom = zoom;
-                norbanner_shell::log::line(&format!(
-                    "app widget: zoom de {} a {}%",
-                    app.nombre, zoom as i64
-                ));
-            }
-            guardar_app(view);
-            place(view);
-        }
-        "barra" => {
-            if let Some(app) = &mut view.app {
-                app.barra_visible = args["visible"].as_bool().unwrap_or(true);
-                app.barra_expandida = false;
-            }
-            guardar_app(view);
-            place(view);
-        }
-        "barraTemporal" => {
-            if let Some(app) = &mut view.app {
-                app.barra_expandida = args["expandida"].as_bool().unwrap_or(false);
-            }
-            place(view);
-        }
-        "panel" => {
-            if let Some(app) = &mut view.app {
-                app.panel = args["abierto"].as_bool().unwrap_or(false);
-            }
-            place(view);
-        }
-        "abrirNormal" => {
-            if let Some(app) = &mut view.app {
-                app.a_normal();
-                app.panel = true;
-            }
-            place(view);
-        }
-        "volver" => {
-            if let Some(app) = &mut view.app {
-                app.panel = false;
-                app.aplicar_modo(overlay);
-            }
-            place(view);
-        }
-        "reabrir" => {
-            if let Some(app) = &mut view.app {
-                app.panel = false;
-                app.abrir(overlay, reclamadas);
-            }
-            place(view);
-        }
-        "cerrarApp" => {
-            if let Some(app) = &mut view.app {
-                app.cerrar_app();
-            }
-        }
-        "traerFrente" => {
-            if let Some(app) = &view.app {
-                app.traer_frente();
-            }
-        }
-        otra => return Err(format!("acción appWidget desconocida: {otra}")),
-    }
-    Ok(view
-        .app
-        .as_ref()
-        .map(|a| a.estado_json())
-        .unwrap_or_default())
-}
-
-/// ft.13/14 native safety net, now a real selector: a plain Win32
-/// window over the card listing installed apps (Elegir / Elegir un
-/// ejecutable / Reintentar selector), shown when an app card's
-/// WebView never confirms it painted. Deliberately dependency-free
-/// so it cannot fail the way the overlay did; choices queue through
-/// `SELECCIONES`, retry through `REINTENTOS`.
-fn crear_fallback(rect: (i32, i32, i32, i32), apps: &[(String, String)]) -> Option<HWND> {
-    register_class();
-    let (x, y, w, h) = rect;
-    // SAFETY: unowned popup like the overlay; destroyed with the view
-    // or when the page finally paints.
+/// ft.15: creates the native controls of an app card (selector +
+/// bar), themed like the rename dialog (ft.8): shell font family,
+/// theme colours via WM_CTLCOLOR*. Visible at once — no paint
+/// confirmation, no browser.
+fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
+    let fuente = serde_json::from_str::<serde_json::Value>(tema_json)
+        .ok()
+        .and_then(|t| t["fuente"].as_str().map(str::to_string))
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| "Segoe UI".into());
+    // SAFETY: creating our own child controls; font kept for the
+    // card's life (small, one per app card).
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
-        let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            CLASS,
-            w!("Norbanner ft TonyMorony plugin"),
-            WS_POPUP,
-            x,
-            y,
-            w.max(1),
-            h.max(1),
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-        let texto = windows::core::HSTRING::from(
-            "Elige una aplicación para esta tarjeta (selector nativo: el panel web no confirmó que pintó).",
+        let familia = windows::core::HSTRING::from(fuente.as_str());
+        let font = CreateFontW(
+            -((14.0 * scale).round() as i32),
+            0,
+            0,
+            0,
+            500,
+            0,
+            0,
+            0,
+            windows::Win32::Graphics::Gdi::FONT_CHARSET(1),
+            windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+            windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+            windows::Win32::Graphics::Gdi::FONT_QUALITY(5),
+            0,
+            PCWSTR(familia.as_ptr()),
         );
-        let _ = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            PCWSTR(texto.as_ptr()),
-            WS_CHILD | WS_VISIBLE,
-            16,
-            12,
-            (w - 32).max(1),
-            36,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
+        let control = |clase: PCWSTR, texto: &str, estilo: u32, id: usize| -> HWND {
+            let texto = windows::core::HSTRING::from(texto);
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                clase,
+                PCWSTR(texto.as_ptr()),
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | estilo,
+                ),
+                0,
+                0,
+                10,
+                10,
+                Some(overlay),
+                Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as _)),
+                Some(instance.into()),
+                None,
+            )
+            .unwrap_or_default();
+            if !hwnd.is_invalid() && !font.is_invalid() {
+                let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            }
+            hwnd
+        };
+        let nativa = Nativa {
+            titulo: control(w!("STATIC"), "Elige una aplicación para esta tarjeta", 0, 0),
+            buscar: control(w!("EDIT"), "", WS_BORDER.0 | WS_TABSTOP.0, ID_BUSCAR),
+            lista: control(
+                w!("LISTBOX"),
+                "",
+                WS_BORDER.0 | WS_VSCROLL.0 | WS_TABSTOP.0 | 0x0100, // LBS_NOTIFY
+                ID_LISTA,
+            ),
+            elegir: control(w!("BUTTON"), "Elegir", WS_TABSTOP.0, ID_ELEGIR),
+            ejecutable: control(w!("BUTTON"), "Elegir un ejecutable…", WS_TABSTOP.0, ID_EJECUTABLE),
+            cancelar: control(w!("BUTTON"), "Cancelar", WS_TABSTOP.0, ID_CANCELAR),
+            nombre: control(w!("STATIC"), "", 0, 0),
+            menos: control(w!("BUTTON"), "−", WS_TABSTOP.0, ID_MENOS),
+            zoom_txt: control(w!("STATIC"), "100%", 0x0001, 0), // SS_CENTER
+            mas: control(w!("BUTTON"), "+", WS_TABSTOP.0, ID_MAS),
+            modo: control(w!("BUTTON"), "Auto", WS_TABSTOP.0, ID_MODO),
+            cambiar: control(w!("BUTTON"), "Cambiar", WS_TABSTOP.0, ID_CAMBIAR),
+            normal: control(w!("BUTTON"), "Normal", WS_TABSTOP.0, ID_NORMAL),
+            cerrar: control(w!("BUTTON"), "Cerrar", WS_TABSTOP.0, ID_CERRAR),
+            estado: control(w!("STATIC"), "", 0, 0),
+            reabrir: control(w!("BUTTON"), "Reabrir", WS_TABSTOP.0, ID_REABRIR),
+            apps: Vec::new(),
+            filtro: String::new(),
+            confirmar_cerrar: false,
+            firma: String::new(),
+        };
+        norbanner_shell::log::line("app widget: tarjeta nativa creada (sin WebView)");
+        Some(nativa)
+    }
+}
+
+/// Positions/shows native controls for selector or bar state.
+fn layout_nativa(view: &View) {
+    let (Some(app), Some(n)) = (&view.app, &view.nativa) else {
+        return;
+    };
+    let (_, _, w, h) = view.rect;
+    let s = view.scale;
+    let px = |v: f32| (v * s).round() as i32;
+    let pad = px(12.0);
+    let mostrar = |hwnd: HWND, visible: bool, x: i32, y: i32, ancho: i32, alto: i32| {
+        // SAFETY: our own child controls.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                ancho.max(1),
+                alto.max(1),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            let _ = ShowWindow(hwnd, if visible && view.visible { SW_SHOW } else { SW_HIDE });
+        }
+    };
+    if app.panel {
+        mostrar(n.titulo, true, pad, px(10.0), w - 2 * pad, px(24.0));
+        mostrar(n.buscar, true, pad, px(38.0), w - 2 * pad, px(32.0));
+        mostrar(
+            n.lista,
+            true,
+            pad,
+            px(78.0),
+            w - 2 * pad,
+            (h - px(78.0) - px(58.0)).max(px(60.0)),
         );
-        let lista = CreateWindowExW(
-            Default::default(),
-            w!("LISTBOX"),
-            w!(""),
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL,
-            16,
-            52,
-            (w - 32).max(1),
-            (h - 160).max(60),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(2 as _)),
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-        for (_, nombre) in apps {
+        let by = h - px(48.0);
+        mostrar(n.elegir, true, pad, by, px(100.0), px(36.0));
+        mostrar(n.ejecutable, true, pad + px(108.0), by, px(190.0), px(36.0));
+        mostrar(
+            n.cancelar,
+            !app.app_id.is_empty(),
+            w - pad - px(100.0),
+            by,
+            px(100.0),
+            px(36.0),
+        );
+        for hwnd in [n.nombre, n.menos, n.zoom_txt, n.mas, n.modo, n.cambiar, n.normal, n.cerrar, n.estado, n.reabrir] {
+            mostrar(hwnd, false, 0, 0, 1, 1);
+        }
+    } else {
+        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar] {
+            mostrar(hwnd, false, 0, 0, 1, 1);
+        }
+        let barra = barra_nativa(s);
+        let by = px(6.0);
+        let bh = barra - px(12.0);
+        // Buttons from the right: Cerrar, Normal, Cambiar, Modo, +, %, −
+        let mut x = w - pad;
+        let boton = |hwnd: HWND, ancho: f32, x: &mut i32| {
+            *x -= px(ancho);
+            mostrar(hwnd, true, *x, by, px(ancho), bh);
+            *x -= px(6.0);
+        };
+        boton(n.cerrar, 64.0, &mut x);
+        boton(n.normal, 70.0, &mut x);
+        boton(n.cambiar, 76.0, &mut x);
+        boton(n.modo, 76.0, &mut x);
+        boton(n.mas, 34.0, &mut x);
+        boton(n.zoom_txt, 48.0, &mut x);
+        boton(n.menos, 34.0, &mut x);
+        mostrar(n.nombre, true, pad, by, (x - pad).max(px(40.0)), bh);
+        // Status line + reopen only when the app is not simply live.
+        let con_estado = app.estado != "lista" || !app.mensaje.is_empty();
+        mostrar(
+            n.estado,
+            con_estado,
+            pad,
+            barra + px(8.0),
+            w - 2 * pad,
+            px(40.0),
+        );
+        let reabrir = matches!(app.estado.as_str(), "cerrada" | "error" | "normal");
+        mostrar(
+            n.reabrir,
+            reabrir,
+            pad,
+            barra + px(52.0),
+            px(120.0),
+            px(36.0),
+        );
+    }
+    // SAFETY: repaint themed background/controls after layout.
+    unsafe {
+        let _ = InvalidateRect(Some(view.hwnd), None, true);
+    }
+}
+
+/// Refreshes native labels and the filtered app list on change.
+fn refrescar_nativa(view: &mut View, todas: &[(String, String)]) {
+    let (Some(app), Some(n)) = (&view.app, &mut view.nativa) else {
+        return;
+    };
+    let firma = format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        app.panel,
+        app.estado,
+        app.mensaje,
+        app.nombre,
+        app.zoom as i64,
+        app.modo.as_str(),
+        app.modo_efectivo,
+        n.filtro,
+        n.confirmar_cerrar
+    );
+    if firma == n.firma {
+        return;
+    }
+    n.firma = firma;
+    let texto = |hwnd: HWND, valor: &str| {
+        let valor = windows::core::HSTRING::from(valor);
+        // SAFETY: our own controls.
+        unsafe {
+            let _ = SetWindowTextW(hwnd, PCWSTR(valor.as_ptr()));
+        }
+    };
+    texto(
+        n.nombre,
+        if app.nombre.is_empty() { "Aplicación" } else { &app.nombre },
+    );
+    texto(n.zoom_txt, &format!("{}%", app.zoom as i64));
+    texto(
+        n.modo,
+        match app.modo {
+            crate::plugin_app::Modo::Auto => "Auto",
+            crate::plugin_app::Modo::Interactiva => "Interactiva",
+            crate::plugin_app::Modo::Vista => "Vista viva",
+        },
+    );
+    texto(
+        n.normal,
+        if app.estado == "normal" { "Volver" } else { "Normal" },
+    );
+    texto(
+        n.cerrar,
+        if n.confirmar_cerrar { "¿Cerrar?" } else { "Cerrar" },
+    );
+    texto(
+        n.reabrir,
+        if app.estado == "normal" { "Volver a la tarjeta" } else { "Reabrir" },
+    );
+    let estado = if !app.mensaje.is_empty() {
+        app.mensaje.clone()
+    } else {
+        match app.estado.as_str() {
+            "abriendo" => format!("Abriendo {}…", app.nombre),
+            "cerrada" => "La app se cerró.".into(),
+            "error" => "No se pudo abrir la app.".into(),
+            "normal" => "Abierta en ventana normal.".into(),
+            _ => String::new(),
+        }
+    };
+    texto(n.estado, &estado);
+    // Filtered list (names only; icons skipped — owner-draw listbox
+    // with HICONs is not worth the risk after ft.11-ft.14).
+    let filtro = n.filtro.to_lowercase();
+    n.apps = todas
+        .iter()
+        .filter(|(_, nombre)| filtro.is_empty() || nombre.to_lowercase().contains(&filtro))
+        .cloned()
+        .collect();
+    // SAFETY: refilling our own listbox.
+    unsafe {
+        let _ = SendMessageW(n.lista, LB_RESETCONTENT, None, None);
+        for (_, nombre) in &n.apps {
             let nombre = windows::core::HSTRING::from(nombre.as_str());
             let _ = SendMessageW(
-                lista,
+                n.lista,
                 LB_ADDSTRING,
                 None,
                 Some(LPARAM(nombre.as_ptr() as isize)),
             );
         }
-        FALLBACK_APPS.with(|m| {
-            m.borrow_mut().insert(hwnd.0 as isize, apps.to_vec());
-        });
-        let by = (h - 96).max(120);
-        for (id, etiqueta, bx, bw) in [
-            (3isize, "Elegir", 16, 110),
-            (4, "Elegir un ejecutable…", 134, 190),
-            (1, "Reintentar selector", 16, 190),
-        ] {
-            let y = if id == 1 { by + 44 } else { by };
-            let _ = CreateWindowExW(
-                Default::default(),
-                w!("BUTTON"),
-                PCWSTR(windows::core::HSTRING::from(etiqueta).as_ptr()),
-                WS_CHILD | WS_VISIBLE,
-                bx,
-                y,
-                bw,
-                36,
-                Some(hwnd),
-                Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as _)),
-                Some(instance.into()),
-                None,
-            );
-        }
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        Some(hwnd)
     }
+    layout_nativa(view);
 }
 
 fn destroy(mut view: View) {
-    // Fork ft.11: an embedded app is restored to the desktop first —
-    // destroying the overlay would otherwise destroy its window.
-    // Closing the card never kills the app.
+    // Fork ft.11: an embedded app is restored to the desktop first.
     if let Some(app) = &mut view.app {
         app.soltar(view.hwnd);
     }
-    // SAFETY: our own window; the web views (children) go with it. Drop
-    // them first so WebView2 releases its controllers cleanly.
+    NATIVAS.with(|n| {
+        n.borrow_mut().remove(&(view.hwnd.0 as isize));
+    });
     let hwnd = view.hwnd;
-    if let Some(fallback) = view.fallback.take() {
-        // SAFETY: our own window.
-        unsafe {
-            let _ = DestroyWindow(fallback);
-        }
-    }
     drop(view.page);
     drop(view.webview);
+    // SAFETY: our own window; native children go with it.
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
@@ -1787,7 +1997,6 @@ window.NorbannerFt = (() => {{
     instancia: {instancia},
     config: {config},
     guardarConfig: (obj) => {{ api.config = obj; return call('guardarConfig', {{config: obj}}); }},
-    avisarPintado: () => call('_pintado', {{}}),
     abrirUrl: (url) => call('abrirUrl', {{url}}),
     lanzarApp: (ruta, args) => call('lanzarApp', {{ruta, args: args || []}}),
     procesoCorriendo: (nombre) => call('procesoCorriendo', {{nombre}}),
@@ -1801,16 +2010,6 @@ window.NorbannerFt = (() => {{
     vistaWeb: (obj) => call('vistaWeb', obj || {{}}),
     alCambiarVistaWeb: (cb) => window.addEventListener(
       'norbannerft-vistaweb', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
-    // Solo plugins tipo "app": maneja la aplicación incrustada.
-    // appWidget({{accion:'listar'}}) / {{accion:'icono',app}}
-    // / {{accion:'elegir',app,nombre}} / {{accion:'elegirExe'}}
-    // / {{accion:'modo',modo}} / {{accion:'zoom',zoom}}
-    // / {{accion:'barra',visible}} / {{accion:'panel',abierto}}
-    // / {{accion:'abrirNormal'}} / {{accion:'volver'}}
-    // / {{accion:'reabrir'}} / {{accion:'cerrarApp'}} / {{accion:'estado'}}
-    appWidget: (obj) => call('appWidget', obj || {{}}),
-    alCambiarApp: (cb) => window.addEventListener(
-      'norbannerft-app', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
   }};
   return api;
 }})();

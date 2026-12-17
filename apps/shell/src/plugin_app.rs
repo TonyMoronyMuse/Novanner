@@ -18,7 +18,7 @@
 //!
 //! Life cycle: closing the card or the shell *restores* the app window
 //! to the desktop (original style and rectangle); it never kills the
-//! app. Only the explicit "Cerrar la app" button in the panel closes
+//! app. Only the explicit "Cerrar" button in the native bar closes
 //! it. If the app closes on its own, the card shows "app cerrada" with
 //! a reopen button.
 
@@ -93,7 +93,6 @@ pub struct AppWidget {
     pub modo_efectivo: String,
     pub zoom: f64,
     pub barra_visible: bool,
-    pub barra_expandida: bool,
     /// Selector panel open: the HTML takes the whole card.
     pub panel: bool,
     /// sin-app | abriendo | lista | cerrada | normal | error
@@ -122,7 +121,6 @@ impl AppWidget {
             modo_efectivo: String::new(),
             zoom: config["zoom"].as_f64().unwrap_or(100.0).clamp(50.0, 200.0),
             barra_visible: config["barraVisible"].as_bool().unwrap_or(true),
-            barra_expandida: false,
             panel: false,
             estado: "sin-app".into(),
             mensaje: String::new(),
@@ -141,20 +139,6 @@ impl AppWidget {
 
     pub fn hwnd_isize(&self) -> Option<isize> {
         self.hwnd.map(|h| h.0 as isize)
-    }
-
-    pub fn estado_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "app": self.app_id,
-            "appNombre": self.nombre,
-            "modo": self.modo.as_str(),
-            "modoEfectivo": self.modo_efectivo,
-            "zoom": self.zoom,
-            "barraVisible": self.barra_visible,
-            "panel": self.panel,
-            "estado": self.estado,
-            "mensaje": self.mensaje,
-        })
     }
 
     /// Chooses (or changes) the app: restores any embedded window of
@@ -759,22 +743,13 @@ fn aumid_de(hwnd: HWND) -> Option<String> {
     }
 }
 
-/// Installed apps for the selector (Start menu / AppsFolder), name +
-/// id; icons are fetched lazily per row (`icono_data_uri`).
-pub fn listar_apps() -> Vec<serde_json::Value> {
+/// Installed apps for the native selector (Start menu / AppsFolder),
+/// (id, nombre). ft.15: no icons/data URIs — the selector is native.
+pub fn listar_apps_nativa() -> Vec<(String, String)> {
     norbanner_shell::apps::list()
         .into_iter()
-        .map(|app| serde_json::json!({ "id": app.id, "nombre": app.name }))
+        .map(|app| (app.id, app.name))
         .collect()
-}
-
-/// 32 px icon of an app as a PNG data URI, for the selector rows.
-pub fn icono_data_uri(app_id: &str) -> Option<String> {
-    let icon = norbanner_shell::icons::load_icon(app_id, 32).ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        base64(&png_bgra(icon.width, icon.height, &icon.bgra))
-    ))
 }
 
 /// Native .exe/.lnk picker for "Elegir un ejecutable…".
@@ -806,114 +781,9 @@ pub fn elegir_ejecutable(owner: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..len]))
 }
 
-/// Minimal PNG encoder (stored zlib blocks) for selector icons.
-fn png_bgra(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((width * height * 4 + height) as usize);
-    for y in 0..height as usize {
-        raw.push(0); // filter: none
-        for x in 0..width as usize {
-            let i = (y * width as usize + x) * 4;
-            let (b, g, r, a) = (bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3]);
-            // Un-premultiply so the PNG carries straight alpha.
-            let un = |c: u8| {
-                if a == 0 {
-                    0
-                } else {
-                    ((c as u32 * 255) / a as u32).min(255) as u8
-                }
-            };
-            raw.extend_from_slice(&[un(r), un(g), un(b), a]);
-        }
-    }
-    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
-    chunk(&mut png, b"IHDR", &ihdr);
-    // zlib: header + stored blocks + adler32.
-    let mut idat = vec![0x78, 0x01];
-    for bloque in raw.chunks(65535) {
-        let ultimo = bloque.as_ptr_range().end == raw.as_ptr_range().end;
-        idat.push(u8::from(ultimo));
-        idat.extend_from_slice(&(bloque.len() as u16).to_le_bytes());
-        idat.extend_from_slice(&(!(bloque.len() as u16)).to_le_bytes());
-        idat.extend_from_slice(bloque);
-    }
-    idat.extend_from_slice(&adler32(&raw).to_be_bytes());
-    chunk(&mut png, b"IDAT", &idat);
-    chunk(&mut png, b"IEND", &[]);
-    png
-}
-
-fn chunk(png: &mut Vec<u8>, tipo: &[u8; 4], datos: &[u8]) {
-    png.extend_from_slice(&(datos.len() as u32).to_be_bytes());
-    png.extend_from_slice(tipo);
-    png.extend_from_slice(datos);
-    let mut crc_data = tipo.to_vec();
-    crc_data.extend_from_slice(datos);
-    png.extend_from_slice(&crc32(&crc_data).to_be_bytes());
-}
-
-fn crc32(datos: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in datos {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-fn adler32(datos: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in datos {
-        a = (a + byte as u32) % 65521;
-        b = (b + a) % 65521;
-    }
-    (b << 16) | a
-}
-
-fn base64(datos: &[u8]) -> String {
-    const TABLA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(datos.len().div_ceil(3) * 4);
-    for trozo in datos.chunks(3) {
-        let n = trozo.len();
-        let valor = (trozo[0] as u32) << 16
-            | (*trozo.get(1).unwrap_or(&0) as u32) << 8
-            | *trozo.get(2).unwrap_or(&0) as u32;
-        out.push(TABLA[(valor >> 18) as usize & 63] as char);
-        out.push(TABLA[(valor >> 12) as usize & 63] as char);
-        out.push(if n > 1 {
-            TABLA[(valor >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if n > 2 {
-            TABLA[valor as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn png_y_base64() {
-        let png = png_bgra(1, 1, &[30, 20, 10, 255]);
-        assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
-        assert_eq!(base64(b"hola"), "aG9sYQ==");
-        assert_eq!(base64(&[]), "");
-    }
 
     #[test]
     fn modo_parse() {

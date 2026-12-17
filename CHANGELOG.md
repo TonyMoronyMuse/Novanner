@@ -6,6 +6,28 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.15] — Norbanner ft TonyMorony
+
+### Español
+
+- **Aplicación 100 % nativa, sin navegador**: en ft.14 la tarjeta
+  *Aplicación* salía negra y el clic derecho mostraba el menú del
+  navegador (Atrás, Actualizar, Guardar como, Imprimir). Tony:
+  «sigue apareciendo como si fuera algo web, no tiene nada que ver
+  con un navegador, solo se debe poder poner una aplicación ahí y
+  ya». Rediseño completo: el tipo `app` ya no tiene HTML ni
+  WebView2. Sin app elegida, la tarjeta muestra al instante el
+  **selector nativo** del shell (buscador, lista de aplicaciones del
+  menú Inicio, *Elegir*, *Elegir un ejecutable…*) con los colores y
+  la fuente del tema; con app, **barra nativa** siempre visible
+  (nombre, zoom − / % / +, modo Auto/Interactiva/Vista viva,
+  *Cambiar*, *Normal*/*Volver*, *Cerrar* con confirmación) sobre la
+  app incrustada interactiva o su vista viva DWM de respaldo, y
+  **menú nativo** con clic derecho (cambiar app, modo, zoom, abrir
+  en ventana normal, cerrar la app, quitar tarjeta). Las tarjetas
+  de ft.11–14 conservan su app, modo y zoom. Plugin *Aplicación*
+  2.0.0, sin `entrada` en el manifest.
+
 ## [0.2.0+ft.14] — Norbanner ft TonyMorony
 
 ### Español
