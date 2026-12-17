@@ -2493,6 +2493,17 @@ impl App {
                     .unwrap_or_default()
             });
         norbanner_shell::log::line(&format!("rename group {key}: dialog opening"));
+        // The dialog wears the active theme (ft.8): the same palette
+        // the menus draw with, glass tint and rounding included.
+        let look = crate::rename_dialog::Look {
+            palette: self.theme.palette,
+            glass_tint: self
+                .menu_ctx()
+                .glass
+                .map(|(tint, _)| tint),
+            radius: 14.0 * self.config.appearance.rounding.scale,
+            font: self.config.appearance.font.family.sans.clone(),
+        };
         let Some(name) = crate::rename_dialog::ask(
             owner,
             at,
@@ -2500,6 +2511,7 @@ impl App {
             &name,
             strings::word("dialog_ok"),
             strings::word("dialog_cancel"),
+            &look,
         ) else {
             norbanner_shell::log::line(&format!("rename group {key}: cancelled"));
             return;

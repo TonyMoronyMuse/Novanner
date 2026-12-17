@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.1.96+ft.7** (base Norbanner 0.1.96).
+Versión del fork: **0.1.96+ft.8** (base Norbanner 0.1.96).
 
 ## Convivencia con el Norbanner original
 
@@ -69,10 +69,11 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   configuración de sus tarjetas, y carga en caliente sin reiniciar.
   Cada plugin también se puede **Exportar** a un `.zip` compartible
   (sin su configuración). Formato del paquete en `docs/PLUGINS.md` §8.
-- **Renombrar grupos de categorías** (ft.5; ft.6 lo pasó a diálogo nativo y ft.7 arregló el crash de ese diálogo y la persistencia): clic
+- **Renombrar grupos de categorías** (ft.5; ft.6 lo pasó a diálogo nativo, ft.7 arregló el crash de ese diálogo y la persistencia, y ft.8 lo vistió con el estilo del shell): clic
   derecho en un grupo del escritorio (su título o su caja) o en una
-  tarjeta de categoría del lanzador → *Renombrar* abre un diálogo
-  nativo con el nombre actual seleccionado; Enter guarda en
+  tarjeta de categoría del lanzador → *Renombrar* abre una tarjeta
+  redondeada como los menús, con los colores del tema activo y el
+  nombre actual seleccionado; Enter guarda en
   `desktop.groupNames` (`shell.json`) y Esc cancela. Vaciar el nombre
   y confirmar restaura la etiqueta original. (El flujo de ft.5 por el
   lanzador no funcionaba en la PC de Tony.)
@@ -134,6 +135,11 @@ la versión nueva; solo con su aprobación se fusionan en el fork, resolviendo
 conflictos con plugins/mascota/branding, y la base de versión sube en
 consecuencia (p. ej. `0.1.94+ft.N`).
 
+- **Pendiente por decisión de Tony** (2026-12-16): upstream **0.1.97**
+  (efecto profundidad como interruptor para cualquier reloj, inspector
+  más pequeño) se le reportó, pero tras un aviso de seguridad al traer
+  el código decidió **no fusionarla por ahora**. La ft.8 va sobre la
+  base 0.1.96 sin código upstream nuevo.
 - Base actual: **0.1.96** (reloj detrás del sujeto del wallpaper, aprobado por Tony y fusionado en ft.7). Antes: 0.1.95 + `e0e0d9b` (rendimiento con música, aprobado por Tony e incluido en ft.6). Antes: 0.1.95, commit `7ce11be` (2026-12-16), fusionada en ft.5 con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota. Conflictos: la página Plugins upstream chocaba con nuestra pestaña Plugins ft (sección y claves i18n renombradas a `pluginsft`/`pluginsFt*`; la upstream queda como **Plugins**) y el `variant` por defecto se quedó en `vibrant` (tema Nova).
 - Revisado de nuevo 2026-12-16 para ft.4: upstream sigue en **0.1.94**
   (`f337342`), sin commits nuevos; nada que fusionar.

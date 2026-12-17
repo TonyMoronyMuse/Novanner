@@ -6,6 +6,34 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.96+ft.8] — Norbanner ft TonyMorony
+
+### Español
+
+- **Diálogo de renombrar con el estilo de Norbanner**: la ventana para
+  renombrar grupos ya no es el diálogo clásico gris de Windows; es una
+  tarjeta redondeada como los menús y paneles del shell, con los
+  colores del tema activo (superficie, contenedores, acento y borde de
+  la paleta Material, tinte de cristal líquido y redondeo incluidos).
+  Cambiar el tema cambia el diálogo. Enter guarda y Esc cancela, como
+  en ft.7.
+- Base sigue en **0.1.96**: upstream 0.1.97 (efecto profundidad como
+  interruptor para cualquier reloj) queda **pendiente por decisión de
+  Tony** (2026-12-16, tras un aviso de seguridad al traer el código);
+  no se fusionó en esta versión.
+
+### English
+
+- **Rename dialog in Norbanner's style**: the group rename window is
+  no longer the classic grey Windows dialog; it is a rounded card like
+  the shell's menus and panels, in the active theme's colours (Material
+  surface, containers, accent and outline, liquid-glass tint and
+  rounding included). Changing the theme recolours the dialog. Enter
+  saves, Esc cancels, as in ft.7.
+- Base stays at **0.1.96**: upstream 0.1.97 (depth as a switch for any
+  clock) is **pending by Tony's decision** (2026-12-16, after a
+  security notice while fetching the code); it was not merged here.
+
 ## [0.1.96+ft.7] — Norbanner ft TonyMorony
 
 ### Español
