@@ -955,14 +955,15 @@ impl App {
     }
 
     /// Fork ft TonyMorony: keeps the plugin WebView2 overlays over their
-    /// cards (below the native grip strip), hidden while editing or
-    /// covered so native drag/resize and the placeholder take over.
+    /// cards (below the native grip strip). ft.14: while editing they
+    /// stay visible but click-through (content shows, native drag/
+    /// resize take the clicks); hidden only while covered.
     pub(super) fn sync_plugins(&mut self) {
         self.asignar_instancias();
         let mut desired = Vec::new();
         if self.config.desktop.enabled {
             for desk in &self.desks {
-                let visible = !self.desk_editing && !desk.covered;
+                let visible = !desk.covered;
                 for (index, r) in &desk.placed {
                     let Some(widget) = self.config.desktop.widgets.get(*index) else {
                         continue;
@@ -984,6 +985,7 @@ impl App {
                         rect: (x, y, w, h),
                         owner: desk.hwnd,
                         visible,
+                        editando: self.desk_editing,
                         scale: desk.scale,
                         // ft.12: the card's physical corner radius, so
                         // the overlay clips to the rounded card shape.
@@ -1335,6 +1337,11 @@ impl App {
         let (lx, ly) = self.desks[i].to_logical(x, y);
         self.desks[i].pointer = Some((lx, ly));
         if right {
+            return;
+        }
+        // ft.14: the category fold arrow wins its own click, in and
+        // out of edit mode, before widgets/inspector/title drags.
+        if self.press_fence_arrow(i, (lx, ly)) {
             return;
         }
         // On the inspector's colours: picked from the press on.

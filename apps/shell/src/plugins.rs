@@ -11,8 +11,11 @@
 //! `WS_EX_NOACTIVATE` fixed the black monitor but killed typing). While
 //! it is not the foreground window it is sunk back to just in front of
 //! its desktop layer, behind applications.
-//! While the desktop is edited or covered, overlays hide and the native
-//! placeholder shows, so dragging and resizing stay native.
+//! While the desktop is edited (ft.14) overlays stay visible but
+//! click-through, so the page/selector shows while dragging and
+//! resizing stay native; while covered they hide. Hiding them in
+//! edit mode left both cards as a native 'Plugin web' placeholder
+//! (Tony, ft.13) and made the app selector look broken.
 //!
 //! The bridge is `window.NorbannerFt` (see `docs/PLUGINS.md`): theme,
 //! persistent per-instance config (each placed widget is an instance
@@ -63,10 +66,12 @@ use windows::{
         UI::WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT,
             GW_HWNDPREV, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
-            IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, WS_VSCROLL,
             SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_LBUTTONDOWN, WNDCLASSW,
             WS_EX_TOOLWINDOW,
-            WM_COMMAND, WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            SetWindowLongPtrW, WM_COMMAND, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
         },
     },
     core::{PCWSTR, w},
@@ -378,6 +383,8 @@ pub struct Desired {
     /// so activating the overlay cannot raise the full-screen layer.
     pub owner: HWND,
     pub visible: bool,
+    /// ft.14: desktop edit mode — overlay visible but click-through.
+    pub editando: bool,
     /// DPI scale of that desktop, to size the web control bar.
     pub scale: f32,
     /// Physical corner radius of the native card (ft.12): the overlay
@@ -400,6 +407,7 @@ struct View {
     page: Option<WebView>,
     rect: (i32, i32, i32, i32),
     visible: bool,
+    editando: bool,
     scale: f32,
     radio: i32,
     // `tipo: "web"` state, persisted in the plugin's config.json.
@@ -438,6 +446,12 @@ thread_local! {
     /// ft.13: native-fallback "Reintentar selector" button presses
     /// (fallback window handles), drained by the host sync.
     static REINTENTOS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// ft.14: native-selector choices (fallback hwnd, app id, name;
+    /// empty id = choose an executable), drained by the host sync.
+    static SELECCIONES: RefCell<Vec<(isize, String, String)>> = const { RefCell::new(Vec::new()) };
+    /// Apps shown in each native selector, by fallback hwnd.
+    static FALLBACK_APPS: RefCell<HashMap<isize, Vec<(String, String)>>> =
+        RefCell::new(HashMap::new());
 }
 
 unsafe extern "system" fn plugin_proc(
@@ -449,8 +463,40 @@ unsafe extern "system" fn plugin_proc(
     if msg == WM_LBUTTONDOWN {
         CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
     }
-    if msg == WM_COMMAND && (wparam.0 & 0xffff) == 1 {
-        REINTENTOS.with(|r| r.borrow_mut().push(hwnd.0 as isize));
+    if msg == WM_COMMAND {
+        match wparam.0 & 0xffff {
+            1 => REINTENTOS.with(|r| r.borrow_mut().push(hwnd.0 as isize)),
+            // ft.14 native selector: Elegir (3) / Elegir ejecutable (4).
+            3 => {
+                // SAFETY: reading our own listbox selection.
+                let sel = unsafe {
+                    SendMessageW(
+                        windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(hwnd), 2)
+                            .unwrap_or_default(),
+                        LB_GETCURSEL,
+                        None,
+                        None,
+                    )
+                };
+                if sel.0 >= 0 {
+                    let elegida = FALLBACK_APPS.with(|m| {
+                        m.borrow()
+                            .get(&(hwnd.0 as isize))
+                            .and_then(|apps| apps.get(sel.0 as usize).cloned())
+                    });
+                    if let Some((id, nombre)) = elegida {
+                        SELECCIONES.with(|s| {
+                            s.borrow_mut().push((hwnd.0 as isize, id, nombre))
+                        });
+                    }
+                }
+            }
+            4 => SELECCIONES.with(|s| {
+                s.borrow_mut()
+                    .push((hwnd.0 as isize, String::new(), String::new()))
+            }),
+            _ => {}
+        }
     }
     if msg == WM_ACTIVATE {
         // Fork ft.10: focus/activation trail for the log, so a typing
@@ -608,28 +654,88 @@ impl PluginHost {
                 place(view);
             }
         }
-        // ft.13 paint watchdog for app cards: no `_pintado` ping in
-        // 4 s -> reload once; still nothing at 9 s -> native fallback
-        // window with the reason and a retry button. A silent empty
-        // card (Tony, ft.11 and ft.12) must be impossible.
+        // ft.14: native-selector choices.
+        let selecciones: Vec<(isize, String, String)> =
+            SELECCIONES.with(|s| s.borrow_mut().drain(..).collect());
+        for (hwnd, app_id, nombre) in selecciones {
+            let reclamadas = self.reclamadas();
+            let Some(view) = self
+                .views
+                .iter_mut()
+                .find(|v| v.fallback.is_some_and(|f| f.0 as isize == hwnd))
+            else {
+                continue;
+            };
+            if let Some(fallback) = view.fallback.take() {
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = DestroyWindow(fallback);
+                }
+            }
+            let overlay = view.hwnd;
+            let elegida = if app_id.is_empty() {
+                crate::plugin_app::elegir_ejecutable(overlay)
+                    .map(|ruta| (ruta.clone(), ruta))
+            } else {
+                Some((app_id, nombre))
+            };
+            if let Some((id, nombre)) = elegida {
+                norbanner_shell::log::line(&format!(
+                    "app widget: elegida desde selector nativo: {nombre}"
+                ));
+                if let Some(app) = &mut view.app {
+                    app.elegir(overlay, &id, &nombre, &reclamadas);
+                }
+                guardar_app(view);
+            }
+            // The HTML may still be blank; give it a fresh watchdog
+            // window so the native selector returns if it never paints.
+            view.pintado = false;
+            view.reintentado = false;
+            view.creado = Instant::now();
+            place(view);
+            avisar_app(view);
+        }
+        // ft.13/14 paint watchdog for app cards: no `_pintado` ping
+        // (real first frames, NOT mere load-finished) in 2.5 s ->
+        // reload once; still nothing at 5 s -> native selector.
+        // A silent empty card (Tony, ft.11-ft.13) must be impossible.
         for view in &mut self.views {
             if view.app.is_none() || !view.visible || view.pintado {
                 continue;
             }
             let edad = view.creado.elapsed();
-            if edad > Duration::from_secs(4) && !view.reintentado {
+            if edad > Duration::from_millis(2500) && !view.reintentado {
                 view.reintentado = true;
                 norbanner_shell::log::line(&format!(
-                    "plugin {}: sin confirmacion de pintado en 4s; recargando la tarjeta",
+                    "plugin {}: sin confirmacion de pintado en 2.5s; recargando la tarjeta",
                     view.plugin
                 ));
                 let _ = view.webview.evaluate_script("location.reload()");
-            } else if edad > Duration::from_secs(9) && view.fallback.is_none() {
+            } else if edad > Duration::from_secs(5) && view.fallback.is_none() {
                 norbanner_shell::log::line(&format!(
-                    "plugin {}: sin confirmacion de pintado en 9s; mostrando respaldo nativo",
+                    "plugin {}: sin confirmacion de pintado en 5s; mostrando selector nativo",
                     view.plugin
                 ));
-                view.fallback = crear_fallback(view.rect);
+                if self.apps_cache.is_none() {
+                    self.apps_cache = Some(crate::plugin_app::listar_apps());
+                }
+                let apps: Vec<(String, String)> = self
+                    .apps_cache
+                    .as_ref()
+                    .map(|lista| {
+                        lista
+                            .iter()
+                            .filter_map(|a| {
+                                Some((
+                                    a["id"].as_str()?.to_string(),
+                                    a["nombre"].as_str()?.to_string(),
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                view.fallback = crear_fallback(view.rect, &apps);
                 place(view);
             }
         }
@@ -726,6 +832,32 @@ impl PluginHost {
                 unsafe {
                     let _ = ShowWindow(view.hwnd, SW_SHOWNOACTIVATE);
                 }
+                place(view);
+            }
+            if view.editando != want.editando {
+                view.editando = want.editando;
+                // ft.14: in edit mode the overlay is click-through
+                // (transparent + noactivate) so native drag/resize/
+                // selection get every click while the content stays
+                // visible; leaving edit mode restores real input.
+                // SAFETY: our own window.
+                unsafe {
+                    let ex = GetWindowLongPtrW(view.hwnd, GWL_EXSTYLE);
+                    let bits = (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as isize;
+                    let nuevo = if want.editando { ex | bits } else { ex & !bits };
+                    if nuevo != ex {
+                        SetWindowLongPtrW(view.hwnd, GWL_EXSTYLE, nuevo);
+                    }
+                }
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: {}",
+                    view.plugin,
+                    if want.editando {
+                        "editando escritorio; overlay visible sin clics"
+                    } else {
+                        "fuera de edicion; overlay interactivo"
+                    }
+                ));
                 place(view);
             }
             if view.visible != want.visible {
@@ -838,8 +970,28 @@ impl PluginHost {
         let sender_carga = self.outbox.clone();
         let plugin_carga = manifest.id.clone();
         let instancia_carga = instancia.clone();
-        let webview = WebViewBuilder::new()
-            .with_transparent(true)
+        // ft.14: a tipo "app" card's HTML is its whole face (bar +
+        // selector), and on Tony's PC it never painted while the
+        // tipo "web" page did. The real route differences were:
+        // page = own WebContext profile + build_as_child + opaque;
+        // HTML = default context + build + transparent. App cards
+        // now take the page's route; html/web bars keep theirs.
+        let es_app = manifest.es_app();
+        let builder = if es_app {
+            let profile = norbanner_config::data_dir()
+                .join("webview")
+                .join(&manifest.id);
+            let _ = fs::create_dir_all(&profile);
+            let context = self
+                .contexts
+                .entry(manifest.id.clone())
+                .or_insert_with(|| WebContext::new(Some(profile)));
+            WebViewBuilder::new_with_web_context(context)
+        } else {
+            WebViewBuilder::new()
+        };
+        let webview = builder
+            .with_transparent(!es_app)
             .with_html(html)
             .with_on_page_load_handler(move |event, _url| {
                 if matches!(event, PageLoadEvent::Finished) {
@@ -862,7 +1014,7 @@ impl PluginHost {
                     request.body().clone(),
                 ));
             })
-            .build(&HwndHandle(hwnd));
+            .build_as_child(&HwndHandle(hwnd));
         let webview = match webview {
             Ok(webview) => webview,
             Err(error) => {
@@ -955,6 +1107,7 @@ impl PluginHost {
             page,
             rect: want.rect,
             visible: false,
+            editando: false,
             scale: want.scale,
             radio: want.radio,
             url,
@@ -1004,7 +1157,19 @@ impl PluginHost {
             // ft.13 internal: page load finished / first frames
             // painted. Either confirms the overlay is alive; the
             // native fallback (if shown) goes away.
-            if metodo == "_pintado" || metodo == "_cargaTerminada" {
+            // ft.14: load-finished is NOT paint confirmation — a page
+            // can finish loading and stay blank (Tony's app card),
+            // which made ft.13's watchdog believe all was well and
+            // never show the native fallback. Only the page's own
+            // first-frames ping counts.
+            if metodo == "_cargaTerminada" {
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: carga terminada (sin confirmar pintado)",
+                    plugin
+                ));
+                continue;
+            }
+            if metodo == "_pintado" {
                 let view = &mut self.views[index];
                 if !view.pintado {
                     view.pintado = true;
@@ -1288,7 +1453,7 @@ fn place(view: &mut View) {
             };
             let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
             let _ = view.webview.set_bounds(bounds(0, barra));
-            let visible = view.visible;
+            let visible = view.visible && !view.editando;
             if let Some(app) = &mut view.app {
                 app.colocar((0, barra, w, h - barra), visible);
             }
@@ -1471,12 +1636,13 @@ fn app_widget(
         .unwrap_or_default())
 }
 
-/// ft.13 native safety net: a plain Win32 window over the card with
-/// the reason and a retry button, shown only when an app card's
+/// ft.13/14 native safety net, now a real selector: a plain Win32
+/// window over the card listing installed apps (Elegir / Elegir un
+/// ejecutable / Reintentar selector), shown when an app card's
 /// WebView never confirms it painted. Deliberately dependency-free
-/// (STATIC + BUTTON children) so it cannot fail the way the overlay
-/// did; the button queues a reload through `REINTENTOS`.
-fn crear_fallback(rect: (i32, i32, i32, i32)) -> Option<HWND> {
+/// so it cannot fail the way the overlay did; choices queue through
+/// `SELECCIONES`, retry through `REINTENTOS`.
+fn crear_fallback(rect: (i32, i32, i32, i32), apps: &[(String, String)]) -> Option<HWND> {
     register_class();
     let (x, y, w, h) = rect;
     // SAFETY: unowned popup like the overlay; destroyed with the view
@@ -1499,7 +1665,7 @@ fn crear_fallback(rect: (i32, i32, i32, i32)) -> Option<HWND> {
         )
         .ok()?;
         let texto = windows::core::HSTRING::from(
-            "El selector de Aplicación no se pudo mostrar.\r\n\r\n             La tarjeta no confirmó que pintó. Pulsa Reintentar; si sigue así,              manda el log buscando «sin confirmacion de pintado».",
+            "Elige una aplicación para esta tarjeta (selector nativo: el panel web no confirmó que pintó).",
         );
         let _ = CreateWindowExW(
             Default::default(),
@@ -1507,28 +1673,63 @@ fn crear_fallback(rect: (i32, i32, i32, i32)) -> Option<HWND> {
             PCWSTR(texto.as_ptr()),
             WS_CHILD | WS_VISIBLE,
             16,
-            16,
+            12,
             (w - 32).max(1),
-            90,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        );
-        let _ = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("Reintentar selector"),
-            WS_CHILD | WS_VISIBLE,
-            16,
-            116,
-            190,
             36,
             Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(1 as _)),
+            None,
             Some(instance.into()),
             None,
         );
+        let lista = CreateWindowExW(
+            Default::default(),
+            w!("LISTBOX"),
+            w!(""),
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+            16,
+            52,
+            (w - 32).max(1),
+            (h - 160).max(60),
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(2 as _)),
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        for (_, nombre) in apps {
+            let nombre = windows::core::HSTRING::from(nombre.as_str());
+            let _ = SendMessageW(
+                lista,
+                LB_ADDSTRING,
+                None,
+                Some(LPARAM(nombre.as_ptr() as isize)),
+            );
+        }
+        FALLBACK_APPS.with(|m| {
+            m.borrow_mut().insert(hwnd.0 as isize, apps.to_vec());
+        });
+        let by = (h - 96).max(120);
+        for (id, etiqueta, bx, bw) in [
+            (3isize, "Elegir", 16, 110),
+            (4, "Elegir un ejecutable…", 134, 190),
+            (1, "Reintentar selector", 16, 190),
+        ] {
+            let y = if id == 1 { by + 44 } else { by };
+            let _ = CreateWindowExW(
+                Default::default(),
+                w!("BUTTON"),
+                PCWSTR(windows::core::HSTRING::from(etiqueta).as_ptr()),
+                WS_CHILD | WS_VISIBLE,
+                bx,
+                y,
+                bw,
+                36,
+                Some(hwnd),
+                Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as _)),
+                Some(instance.into()),
+                None,
+            );
+        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Some(hwnd)
     }

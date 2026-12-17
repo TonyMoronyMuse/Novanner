@@ -63,6 +63,21 @@ pub fn category_hit_scale(size: u32) -> f32 {
     icon_scale(size).max(1.0)
 }
 
+/// ft.14: the fold arrow's click area, shared by drawing (hover) and
+/// press handling so they can never drift apart. Generous around the
+/// drawn chevron (centred 20*scale from the right edge, 18*scale
+/// down): Tony had to click 'somewhere random' because the press
+/// order let other things steal the arrow, not the geometry alone.
+#[must_use]
+pub fn fence_arrow_rect(r: Rect, scale: f32, hit_scale: f32) -> Rect {
+    Rect::new(
+        r.right() - 44.0 * hit_scale,
+        r.y,
+        44.0 * hit_scale,
+        38.0 * scale.max(hit_scale),
+    )
+}
+
 /// Desktop icon cell size at the selected icon size.
 #[must_use]
 pub fn icon_cell(size: u32) -> (f32, f32) {
@@ -721,12 +736,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     // The fold arrow at the end of the title; the title is the handle
     // that moves the box.
     let arrow = (head.right() - 8.0 * scale, head.y + head.h / 2.0);
-    let hovered = ui.hovered(Rect::new(
-        r.right() - 30.0 * hit_scale,
-        r.y,
-        30.0 * hit_scale,
-        34.0 * hit_scale,
-    ));
+    let hovered = ui.hovered(fence_arrow_rect(r, scale, hit_scale));
     let turn = if fence.collapsed { 180.0 } else { 0.0 };
     ui.p.rotated(turn, arrow.0, arrow.1, |painter| {
         painter.icon(
@@ -987,8 +997,9 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32, bounds: Rect) {
 /// The card behind a widget: frosted wallpaper, a solid surface, or none.
 /// Fork ft TonyMorony: the native part of a plugin card — the grip strip
 /// with the plugin's name (dragging it moves the widget). The WebView2
-/// overlay covers the rest; while editing it hides and this placeholder
-/// shows instead.
+/// overlay covers the rest, visible but click-through while editing
+/// (ft.14); this native text only shows if the overlay cannot paint,
+/// and it names the plugin itself, never a generic 'Plugin web'.
 fn plugin_card(ui: &mut Ui, widget: &Widget, r: Rect, plugins: &[(String, String)], editing: bool) {
     let p = *ui.pal;
     let grip = crate::plugins::GRIP;
@@ -1010,11 +1021,18 @@ fn plugin_card(ui: &mut Ui, widget: &Widget, r: Rect, plugins: &[(String, String
         p.on_surface.with_alpha(0.85),
     );
     if editing {
+        let alto = (r.h - grip).max(1.0);
         ui.p.text(
-            "Plugin web",
-            Rect::new(r.x, r.y + grip, r.w, (r.h - grip).max(1.0)),
+            &name,
+            Rect::new(r.x, r.y + grip + alto / 2.0 - 26.0, r.w, 24.0),
             TextStyle::new(14.0).weight(600.0).center(),
             p.on_surface.with_alpha(0.55),
+        );
+        ui.p.text(
+            "Editando el escritorio: sal de edición para usarlo",
+            Rect::new(r.x + 8.0, r.y + grip + alto / 2.0, (r.w - 16.0).max(1.0), 20.0),
+            TextStyle::new(11.5).weight(500.0).center(),
+            p.on_surface.with_alpha(0.45),
         );
     }
 }
@@ -4437,6 +4455,20 @@ mod tests {
     fn category_controls_keep_their_minimum_size() {
         assert_eq!(category_scale(16), 0.75);
         assert_eq!(category_hit_scale(16), 1.0);
+    }
+
+    #[test]
+    fn fence_arrow_hitbox_covers_the_drawn_chevron() {
+        // Chevron centre as drawn in draw_fence, at every icon size.
+        for size in [16, 32, 46, 64, 96] {
+            let scale = category_scale(size);
+            let hit = category_hit_scale(size);
+            let r = Rect::new(100.0, 50.0, 220.0, 180.0);
+            let chevron = (r.right() - 20.0 * scale, r.y + 18.0 * scale);
+            let rect = fence_arrow_rect(r, scale, hit);
+            assert!(rect.contains(chevron.0, chevron.1), "size {size}");
+            assert!(rect.w >= 44.0 && rect.h >= 38.0, "size {size}");
+        }
     }
 
     #[test]

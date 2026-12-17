@@ -6,6 +6,34 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.14] — Norbanner ft TonyMorony
+
+### Español
+
+- **Aplicación por fin visible, y marcador con su nombre**: en
+  ft.13 Tony vio ambas tarjetas con el marcador nativo «Plugin web»
+  en modo edición; fuera de edición la página web sí se miraba,
+  pero *Aplicación* nunca mostraba su selector. Tres causas: el
+  overlay se ocultaba en edición (ahora se ve, sin clics, para que
+  el contenido se vea mientras se arrastra/redimensiona); la
+  confirmación de pintado aceptaba «carga terminada», así que una
+  página en blanco contaba como pintada y el respaldo nativo nunca
+  salía (ahora solo cuenta el aviso de primeros cuadros, recarga a
+  los 2,5 s y selector nativo real a los 5 s, con lista de apps,
+  *Elegir* y *Elegir un ejecutable…*); y la WebView del panel app
+  tomaba otra ruta que la página web que sí funciona (ahora: perfil
+  propio, como hija y opaca, igual que la página). El marcador en
+  edición dice el nombre del plugin («Aplicación», «Página web»),
+  nunca «Plugin web» genérico, y explica que hay que salir de
+  edición para usarlo.
+- **Flecha de categorías en su sitio**: contraer/expandir no
+  respondía en la flecha y había que hacer clic «en un lugar
+  aleatorio». El clic lo robaban los widgets colocados y, en modo
+  edición, la rama de edición nunca llamaba al manejo de la caja.
+  Ahora la flecha gana su clic antes que widgets e inspector, en
+  ambos modos, con un área generosa compartida entre dibujo
+  (hover) y clic para que nunca se desalineen.
+
 ## [0.2.0+ft.13] — Norbanner ft TonyMorony
 
 ### Español

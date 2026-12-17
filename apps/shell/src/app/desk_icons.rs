@@ -311,6 +311,27 @@ impl App {
         (icons, fences)
     }
 
+    /// ft.14: a press on a box's fold arrow, checked before widgets,
+    /// inspector hits and title dragging in both modes — Tony had to
+    /// click 'somewhere random' because a placed widget or the edit
+    /// branch stole the arrow press before `press_fence` ever ran
+    /// (it was only called outside edit mode, after widgets).
+    pub(super) fn press_fence_arrow(&mut self, i: usize, at: (f32, f32)) -> bool {
+        let size = self.config.desktop.icon_size_px();
+        let scale = widgets::category_scale(size);
+        let hit_scale = widgets::category_hit_scale(size);
+        let Some((key, _)) = self.desks[i]
+            .fences
+            .iter()
+            .find(|(_, r)| widgets::fence_arrow_rect(*r, scale, hit_scale).contains(at.0, at.1))
+            .cloned()
+        else {
+            return false;
+        };
+        self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
+        true
+    }
+
     /// A press on a box's title: gets ready to move it (or, on its arrow,
     /// folds it).
     pub(super) fn press_fence(&mut self, i: usize, at: (f32, f32)) -> bool {
@@ -334,7 +355,7 @@ impl App {
         // The corner sizes it; the arrow of the title folds it.
         let resize =
             at.0 > rect.right() - 22.0 * hit_scale && at.1 > rect.bottom() - 22.0 * hit_scale;
-        if !resize && at.1 < rect.y + fence_head && at.0 > rect.right() - 30.0 * hit_scale {
+        if !resize && widgets::fence_arrow_rect(rect, scale, hit_scale).contains(at.0, at.1) {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
         }
@@ -365,7 +386,9 @@ impl App {
 
     /// Moves a box being dragged.
     pub(super) fn drag_fence(&mut self, i: usize, at: (f32, f32)) -> bool {
-        let scale = widgets::icon_scale(self.config.desktop.icon_size_px());
+        // ft.14: same category scale as layout/draw/press, not the raw
+        // icon scale (they differ below the legible minimum).
+        let scale = widgets::category_scale(self.config.desktop.icon_size_px());
         let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
         let fence_head = FENCE_HEAD * scale;
         let fence_pad = FENCE_PAD * scale;

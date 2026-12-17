@@ -7,15 +7,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Norbanner ft TonyMorony"
-!define VERSION "0.2.0+ft.13"
+!define VERSION "0.2.0+ft.14"
 !define PUBLISHER "TonyMorony (fork de Norbanner)"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.13_x64-setup.exe"
+OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.14_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\NorbannerFtTonyMorony"
 InstallDirRegKey HKCU "Software\NorbannerFtTonyMorony" "InstallDir"
-VIProductVersion "0.2.0.13"
+VIProductVersion "0.2.0.14"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
