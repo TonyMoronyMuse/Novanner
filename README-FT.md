@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.1.94+ft.4** (base Norbanner 0.1.94, commit upstream `f337342`).
+Versión del fork: **0.1.95+ft.5** (base Norbanner 0.1.95, commit upstream `7ce11be`).
 
 ## Convivencia con el Norbanner original
 
@@ -58,6 +58,27 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   → Barra eliges miniatura y texto, solo texto o solo miniatura.
 - **Pestaña Plugins ft** (ft.4) en Configuración: activar/desactivar
   plugins, agregar tarjetas y abrir la carpeta, en su propia pestaña.
+  No confundir con la página **Plugins** del original (0.1.95), que
+  instala programas externos para el lanzador: conviven, cada una en su
+  pestaña.
+- **Agregar plugins sin actualizar el programa** (ft.5): en
+  Configuración → Plugins ft, *Agregar plugin…* instala un plugin widget
+  desde un `.zip` (manifest en la raíz o en una carpeta raíz única) o
+  *Desde una carpeta…*, validando el manifest y mostrando sus permisos
+  antes de instalar; si ya existe se actualiza conservando la
+  configuración de sus tarjetas, y carga en caliente sin reiniciar.
+  Cada plugin también se puede **Exportar** a un `.zip` compartible
+  (sin su configuración). Formato del paquete en `docs/PLUGINS.md` §8.
+- **Renombrar grupos de categorías** (ft.5): clic derecho en un grupo
+  del escritorio (su caja) o en una tarjeta de categoría del lanzador →
+  *Renombrar*; se escribe el nombre nuevo en el lanzador y Enter lo
+  guarda (`desktop.groupNames` en `shell.json`). Vaciar el nombre y
+  confirmar restaura la etiqueta original.
+- **Upstream 0.1.95 fusionado** (ft.5, aprobado por Tony): cristal
+  líquido en todo el shell, página Plugins del original (programas),
+  tres fondos de barra/marco, apartado de archivos en el panel superior
+  y batería cargando limpia, conservando plugins, tema, mascota y
+  convivencia.
 - **Tema Nova por defecto**: azul eléctrico `#00BFFF` vibrante oscuro,
   widgets a la derecha, mascota Nova en el dashboard.
 - **La mascota del dashboard ahora sí se dibuja** (en el original se cargaba
@@ -107,7 +128,7 @@ la versión nueva; solo con su aprobación se fusionan en el fork, resolviendo
 conflictos con plugins/mascota/branding, y la base de versión sube en
 consecuencia (p. ej. `0.1.94+ft.N`).
 
-- Base actual: **0.1.94**, commit `f337342` (2026-12-16), fusionada con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota.
+- Base actual: **0.1.95**, commit `7ce11be` (2026-12-16), fusionada en ft.5 con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota. Conflictos: la página Plugins upstream chocaba con nuestra pestaña Plugins ft (sección y claves i18n renombradas a `pluginsft`/`pluginsFt*`; la upstream queda como **Plugins**) y el `variant` por defecto se quedó en `vibrant` (tema Nova).
 - Revisado de nuevo 2026-12-16 para ft.4: upstream sigue en **0.1.94**
   (`f337342`), sin commits nuevos; nada que fusionar.
 - Revisado 2026-12-16: upstream va en **0.1.94** (commit `f337342`,

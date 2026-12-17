@@ -56,7 +56,7 @@ use crate::{
         session::{self, SessionState},
         tray, update, wifi, window_list,
     },
-    render::{BlobScene, Gpu, Surface},
+    render::{BlobScene, Gpu, Liquid, Picture, Surface},
     state::SystemState,
     tokens::Tokens,
     ui::{Ctx, Hit, HitKind, Ui},
@@ -233,6 +233,14 @@ pub struct LaunchDrag {
     pub moving: bool,
 }
 
+/// A file pressed on the dashboard's shelf: moved a little, it is dragged
+/// out of Norbanner.
+#[derive(Clone, Debug)]
+pub struct ShelfDrag {
+    pub path: std::path::PathBuf,
+    pub from: (f32, f32),
+}
+
 /// A pinned app being dragged along the bar to a new place.
 #[derive(Clone, Copy, Debug)]
 pub struct PinDrag {
@@ -252,6 +260,8 @@ pub struct Screen {
     /// Physical pixels per logical pixel.
     pub scale: f32,
     surface: Surface,
+    /// What was behind the window when a panel opened, for liquid glass.
+    behind: Option<Picture>,
     pub dashboard: Drawer,
     pub launcher: Drawer,
     pub session: Drawer,
@@ -315,6 +325,8 @@ pub struct Screen {
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
     pub launch_drag: Option<LaunchDrag>,
+    /// A file pressed on the shelf.
+    pub shelf_drag: Option<ShelfDrag>,
     /// Something is held over the bar or a folder, which lights up.
     pub bar_drop: Option<BarDrop>,
     /// The desktop item held over the bar, and the pointer: it is drawn
@@ -424,6 +436,7 @@ impl Screen {
             hwnd
         };
         let surface = gpu.surface(hwnd, width as u32, height as u32)?;
+        crate::dragdrop::register(hwnd);
         // SAFETY: Shows the window without taking the focus.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -434,6 +447,7 @@ impl Screen {
             rect,
             scale,
             surface,
+            behind: None,
             dashboard: Drawer::default(),
             launcher: Drawer::default(),
             session: Drawer::default(),
@@ -473,6 +487,7 @@ impl Screen {
             drag: None,
             pin_drag: None,
             launch_drag: None,
+            shelf_drag: None,
             bar_drop: None,
             desk_ghost: None,
             dirty: true,
@@ -1094,6 +1109,20 @@ impl Screen {
         };
         self.layout(&ctx, launcher_state, now);
         self.dirty = false;
+        // Files can be let go anywhere on the open dashboard.
+        let zone = self.placements.dashboard.clip.scale(self.scale);
+        let (left, top) = (self.rect.left, self.rect.top);
+        crate::dragdrop::set_zone(
+            self.hwnd,
+            (self.dashboard.wanted && zone.w > 1.0 && zone.h > 1.0).then(|| {
+                [
+                    left + zone.x as i32,
+                    top + zone.y as i32,
+                    left + zone.right() as i32,
+                    top + zone.bottom() as i32,
+                ]
+            }),
+        );
 
         let fs = self.fullscreen.value(now);
         if self.is_fullscreen && fs >= 0.999 && !self.animating(now) {
@@ -1115,13 +1144,23 @@ impl Screen {
             1.0
         };
         let surface = palette.surface.with_alpha(surface_alpha);
-        let layer = if state.backdrop.is_some() {
+        let mut glass = crate::ui::glass(config, palette);
+        self.look_behind(gpu, glass.is_some());
+        if let Some((look, _)) = &mut glass
+            && crate::ui::still_wallpaper(config, state)
+        {
+            look.wallpaper =
+                gpu.wallpaper_picture(&state.wallpaper, self.surface.width, self.surface.height);
+        }
+        let layer = if glass.is_some() {
+            palette.surface_container_high
+        } else if state.backdrop.is_some() {
             // Cards over the glass let it through.
-            palette.surface_container_highest.with_alpha(0.45)
+            palette.surface_container_highest.fade(0.45)
         } else if transparency.enabled {
             palette
                 .surface_container
-                .with_alpha(transparency.layers.max(surface_alpha * 0.6))
+                .fade(transparency.layers.max(surface_alpha * 0.6))
         } else {
             palette.surface_container
         };
@@ -1157,14 +1196,21 @@ impl Screen {
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
             outline: if is_dark(palette) {
-                palette.outline_variant.with_alpha(1.0 - fs)
+                palette.outline_variant.fade(1.0 - fs)
             } else {
-                palette.outline_variant.with_alpha(0.0)
+                palette.outline_variant.fade(0.0)
             },
             outline_width: (1.5 * s).max(1.0),
             neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
             neon_width: 0.0,
             neon_reach: 0.0,
+            liquid: glass.as_ref().map(|(look, _)| Liquid {
+                behind: self.behind.clone(),
+                bezel: look.bezel * s,
+                depth: look.depth * s,
+                blur: look.blur * s,
+                ..look.clone()
+            }),
         };
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
@@ -1201,6 +1247,7 @@ impl Screen {
             .map(|d| (d.app_id.clone(), d.at))
             .or_else(|| self.desk_ghost.clone());
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
+            p.glass = glass;
             let mut ui = Ui {
                 p,
                 pal: palette,
@@ -1335,6 +1382,36 @@ impl Screen {
         Ok(())
     }
 
+    /// Takes a picture of what is behind the window as a panel starts to
+    /// open, before any of it shows, and drops it once all are closed. The
+    /// lyrics and the update bubble stay for long: they are clear glass
+    /// instead of an old picture.
+    fn look_behind(&mut self, gpu: &Gpu, liquid: bool) {
+        let p = &self.placements;
+        let panel = [
+            &p.dashboard,
+            &p.launcher,
+            &p.session,
+            &p.osd,
+            &p.mixer,
+            &p.tray,
+            &p.wifi,
+            &p.bluetooth,
+            &p.battery,
+            &p.windows,
+            &p.folder,
+            &p.keyboard,
+        ]
+        .iter()
+        .any(|p| p.blob.is_some());
+        if !liquid || !panel || self.is_fullscreen {
+            self.behind = None;
+        } else if self.behind.is_none() {
+            self.behind = norbanner_shell::wallpaper::snapshot(self.rect)
+                .and_then(|image| gpu.picture(&image, image.width, image.height));
+        }
+    }
+
     /// The topmost hit region under the pointer.
     pub fn hit_at(&self, x: f32, y: f32, want: impl Fn(&HitKind) -> bool) -> Option<&Hit> {
         self.hits
@@ -1413,6 +1490,7 @@ fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1424,6 +1502,9 @@ impl Drop for Screen {
 pub fn monitor_key(monitor: HMONITOR) -> isize {
     monitor.0 as isize
 }
+
+#[cfg(test)]
+mod preview;
 
 #[cfg(test)]
 mod tests {

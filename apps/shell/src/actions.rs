@@ -34,6 +34,12 @@ pub enum Action {
     LauncherView(crate::modules::launcher::View),
     /// Opens a file (a recent document's shortcut) and closes the launcher.
     OpenPath(std::path::PathBuf),
+    /// Takes a file off the dashboard's shelf (the file itself stays).
+    ShelfRemove(std::path::PathBuf),
+    /// Takes every file off the shelf.
+    ShelfClear,
+    /// Shows the shelf's next files (the wheel gives the direction).
+    ShelfScroll(i32),
     /// Windows' screen snip overlay.
     Screenshot,
     /// Windows' clipboard history, for the window that was in front.
@@ -149,6 +155,9 @@ pub enum Action {
     OpenFolder(usize),
     /// Makes an app folder with this name (or renames the one asked for).
     CreateFolder(String),
+    /// Fork ft TonyMorony: renames the category group being renamed to
+    /// this name (empty restores the built-in label).
+    RenameGroup(String),
     /// Something done to the desktop's widgets.
     Desk(Desk),
     CalendarMonth(i32),
@@ -162,6 +171,8 @@ pub enum Action {
     ReturnToWindows,
     /// Turns the neon frame around the windows on or off.
     ToggleNeon,
+    /// Turns the liquid glass theme on or off.
+    ToggleLiquidGlass,
 }
 
 /// What can be done to the desktop's widgets.

@@ -210,6 +210,8 @@ enum Work {
     WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
+    /// A picture of a file on the dashboard's shelf.
+    ShelfThumb(PathBuf, Option<IconImage>),
     /// A wallpaper's picture for the launcher's slider.
     WallThumb(PathBuf, Option<IconImage>),
     /// A wallpaper was set (or not).
@@ -360,6 +362,7 @@ pub fn is_known_command(command: &str) -> bool {
             ]
             | ["quit"]
             | ["reload"]
+            | ["apps", "reload"]
             | ["wallpaper", "set", ..]
             | ["scheme", "variant" | "mode", _]
             | ["mpris", "playPause" | "next" | "previous"]
@@ -1009,6 +1012,8 @@ pub struct App {
     wallpaper_source: Option<u32>,
     /// Rejects wallpaper results from an older file change.
     wallpaper_generation: u64,
+    /// Files to drag out of the shelf, once this event is handled.
+    pub drag_out: Option<Vec<PathBuf>>,
     state: SystemState,
     launcher: LauncherState,
     session: SessionState,
@@ -1127,10 +1132,14 @@ pub struct App {
     /// The app folder the launcher's `>folder` renames, when asked from
     /// its menu; a new folder otherwise.
     renaming_folder: Option<usize>,
+    /// Fork ft TonyMorony: the category group key being renamed.
+    renaming_group: Option<String>,
     /// The animated wallpaper playing behind the desktop, if any.
     live: Option<crate::live_wallpaper::Live>,
     /// Wallpaper Engine runs (it comes first), and when that was looked at.
     live_blocked: bool,
+    /// Whether liquid glass was on when the colours were last worked out.
+    liquid: bool,
     live_checked: Option<Instant>,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
@@ -1216,7 +1225,11 @@ impl App {
             theme: Theme::default(),
             wallpaper_source: None,
             wallpaper_generation: 0,
-            state: SystemState::default(),
+            drag_out: None,
+            state: SystemState {
+                shelf: crate::shelf::Shelf::load(),
+                ..Default::default()
+            },
             launcher: LauncherState::default(),
             session: SessionState::default(),
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
@@ -1291,8 +1304,10 @@ impl App {
             quit: false,
             return_to_windows: false,
             renaming_folder: None,
+            renaming_group: None,
             live: None,
             live_blocked: false,
+            liquid: false,
             live_checked: None,
             music_tick: Instant::now(),
             config_stamp: std::fs::metadata(&config_path)
@@ -1331,6 +1346,7 @@ impl App {
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
+        app.request_shelf_thumbs();
         app.resume_update();
         // Wallpaper Engine, if it already runs, has the desktop's wallpaper.
         let engine = norbanner_shell::wallpaper::engine_folder();
@@ -1549,7 +1565,8 @@ impl App {
         // The desktop shows the wallpaper itself, at the largest screen's
         // size - and the liquid glass lens needs it sharp even when a
         // wallpaper program draws its own.
-        let full_side = self.config.desktop.enabled.then(|| {
+        let needed = self.config.desktop.enabled || self.config.theme.liquid_glass;
+        let full_side = needed.then(|| {
             self.screens
                 .iter()
                 .map(|s| (s.rect.right - s.rect.left).max(s.rect.bottom - s.rect.top))
@@ -1699,6 +1716,18 @@ impl App {
         .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
         self.theme = Theme::from_source(source, dark, variant);
         self.theme_other = Theme::from_source(source, !dark, variant);
+        if self.config.theme.liquid_glass {
+            self.theme.palette = self.theme.palette.liquid(dark);
+            self.theme_other.palette = self.theme_other.palette.liquid(!dark);
+        }
+        // The glass bends the sharp wallpaper, which is otherwise loaded
+        // only for Norbanner's own desktop.
+        if self.config.theme.liquid_glass != self.liquid {
+            self.liquid = self.config.theme.liquid_glass;
+            if self.liquid && self.state.wallpaper.is_none() {
+                self.load_backdrop(self.wallpaper_generation);
+            }
+        }
         self.mark_all_dirty();
     }
 
@@ -2189,6 +2218,25 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// Lists the apps again (a plugin was installed or removed).
+    fn reload_apps(&self) {
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let own_pins = self.config.bar.pins.clone();
+        let _ = thread::Builder::new().name("apps".into()).spawn(move || {
+            // SAFETY: COM for this worker thread only.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let apps = norbanner_shell::apps::list();
+            let pins = match &own_pins {
+                Some(ids) => norbanner_shell::pins::configured(ids),
+                None => norbanner_shell::pins::taskbar(&apps),
+            };
+            let used = norbanner_shell::userassist::scores(&apps);
+            let _ = tx.send(Work::Apps(apps, pins, used));
+            wake(control);
+        });
+    }
+
     fn save_config(&mut self, edit: impl FnOnce(&mut Config)) {
         let mut config = self.config.clone();
         edit(&mut config);
@@ -2410,6 +2458,53 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// Fork ft TonyMorony: opens the launcher on `>grupo ` to rename the
+    /// category group `key` (its current name already typed; clearing it
+    /// and confirming restores the built-in label).
+    pub(super) fn ask_group_name(&mut self, key: &str) {
+        if !self.screens.iter().any(|s| s.launcher.wanted) {
+            self.perform(Action::ToggleLauncher);
+        }
+        let name = self
+            .config
+            .desktop
+            .group_names
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::modules::categories::DeskGroup::from_key(key)
+                    .map(|g| g.label().to_string())
+                    .unwrap_or_default()
+            });
+        self.renaming_group = Some(key.to_string());
+        self.launcher.query = format!("{}grupo {name}", self.config.launcher.action_prefix);
+        self.launcher.refresh(&self.state.apps, &self.config);
+        self.mark_all_dirty();
+    }
+
+    /// The right-click menu of a category tile in the launcher: rename it.
+    fn category_menu(&mut self, i: usize, index: usize, x: i32, y: i32) {
+        use crate::menu::Entry;
+        const RENAME: u32 = 1;
+        let Some((category, _)) = self.launcher.categories.get(index) else {
+            return;
+        };
+        let key = category.key().to_string();
+        let entries = vec![Entry::Icon(
+            RENAME,
+            strings::word("folder_rename").into(),
+            crate::icons::EDIT,
+        )];
+        let screen = &self.screens[i];
+        let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
+        if crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &entries)
+            == Some(RENAME)
+        {
+            self.ask_group_name(&key);
+        }
+        self.mark_all_dirty();
+    }
+
     /// Puts the app `app_id` in the folder at `k`, or takes it out.
     fn toggle_in_folder(&mut self, k: usize, app_id: &str) {
         let _ = self.state.icons.get(app_id);
@@ -2539,6 +2634,66 @@ impl App {
         }
     }
 
+    /// A file pressed on the shelf and moved a little: the main loop hands
+    /// it to Windows' drag and drop.
+    fn drag_from_shelf(&mut self, i: usize, lx: f32, ly: f32) {
+        let screen = &mut self.screens[i];
+        let moved = screen.shelf_drag.as_ref().is_some_and(|d| {
+            let (dx, dy) = (lx - d.from.0, ly - d.from.1);
+            dx * dx + dy * dy > 36.0
+        });
+        if !moved {
+            return;
+        }
+        // Not a click any more, and the window must let the pointer through
+        // to whatever is under it.
+        screen.pressed = None;
+        let Some(drag) = screen.shelf_drag.take() else {
+            return;
+        };
+        if drag.path.exists() {
+            self.drag_out = Some(vec![drag.path]);
+        } else {
+            // Deleted or moved since: nothing to take out.
+            self.perform(Action::ShelfRemove(drag.path));
+        }
+    }
+
+    /// The files dragged out were let go somewhere (or the drag was given
+    /// up).
+    pub fn drag_ended(&mut self) {
+        self.state.shelf.receiving = false;
+        self.poll_pointer();
+        self.mark_all_dirty();
+    }
+
+    /// Reads the shelf's pictures that are not there yet, on a worker.
+    fn request_shelf_thumbs(&mut self) {
+        let shelf = &self.state.shelf;
+        let wanted: Vec<PathBuf> = shelf
+            .items
+            .iter()
+            .filter(|p| crate::shelf::is_picture(p) && !shelf.thumbs.contains_key(*p))
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("shelf-thumbs".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                for path in wanted {
+                    let image = norbanner_shell::wallpaper::thumbnail(&path, 128);
+                    let _ = tx.send(Work::ShelfThumb(path, image));
+                    wake(control);
+                }
+            });
+    }
+
     /// Lets desktop items go on the bar: pinned, or put in the folder.
     pub(super) fn drop_on_bar(&mut self, drop: BarDrop, ids: &[String]) {
         for id in ids.iter().filter(|id| lands(drop, id)) {
@@ -2602,6 +2757,11 @@ impl App {
                     }
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
+                    }
+                    Some(Action::LauncherView(
+                        crate::modules::launcher::View::Category(index),
+                    )) => {
+                        return self.category_menu(i, index, x, y);
                     }
                     Some(Action::Launch(id)) => (id, Vec::new()),
                     Some(Action::LauncherApp(id)) => {
@@ -2801,6 +2961,8 @@ impl App {
         crate::menu::Ctx {
             gpu: &self.gpu,
             palette: self.theme.palette,
+            glass: crate::ui::glass(&self.config, &self.theme.palette)
+                .map(|(_, c)| (self.config.theme.glass_tint, c)),
         }
     }
 
@@ -3920,6 +4082,22 @@ impl App {
                     .collect();
                 open_uri(&format!("https://www.google.com/search?q={encoded}"));
             }
+            Action::ShelfRemove(path) => {
+                self.state.shelf.remove(&path);
+                self.state.shelf.save();
+                self.mark_all_dirty();
+            }
+            Action::ShelfClear => {
+                self.state.shelf.clear();
+                self.state.shelf.save();
+                self.mark_all_dirty();
+            }
+            Action::ShelfScroll(step) => {
+                let shelf = &mut self.state.shelf;
+                let last = shelf.items.len().saturating_sub(1);
+                shelf.first = shelf.first.saturating_add_signed(step as isize).min(last);
+                self.mark_all_dirty();
+            }
             Action::OpenPath(path) => {
                 self.close_keyboard_drawers();
                 if let Err(error) = shell_launcher::open(&path.display().to_string()) {
@@ -4480,6 +4658,21 @@ impl App {
                 self.close_keyboard_drawers();
                 self.mark_all_dirty();
             }
+            Action::RenameGroup(name) => {
+                if let Some(key) = self.renaming_group.take() {
+                    let name = name.trim().to_string();
+                    self.save_config(|c| {
+                        if name.is_empty() {
+                            c.desktop.group_names.remove(&key);
+                        } else {
+                            c.desktop.group_names.insert(key, name);
+                        }
+                    });
+                }
+                self.close_keyboard_drawers();
+                self.mark_all_dirty();
+                self.mark_desks_dirty();
+            }
             Action::Desk(action) => self.desk_perform(action),
             Action::CalendarMonth(delta) => {
                 for screen in &mut self.screens {
@@ -4553,6 +4746,14 @@ impl App {
                     self.return_to_windows = true;
                     self.quit = true;
                 }
+            }
+            Action::ToggleLiquidGlass => {
+                self.save_config(|c| c.theme.liquid_glass = !c.theme.liquid_glass);
+                self.recompute_theme();
+                self.launcher
+                    .set_status(crate::modules::launcher::Status::Done(
+                        strings::word("cmd_done").into(),
+                    ));
             }
             Action::ToggleNeon => {
                 let on = !self.config.appearance.neon_frame;
@@ -4716,6 +4917,7 @@ impl App {
             }
             ["quit"] => self.quit = true,
             ["reload"] => self.reload_config(),
+            ["apps", "reload"] => self.reload_apps(),
             ["osd", "show"] => self.show_osd(),
             ["osd", "mixer"] => {
                 self.show_osd();
@@ -4797,6 +4999,7 @@ impl App {
                     }
                     self.drag_pin(i, lx, ly);
                     self.drag_to_bar(i, lx, ly);
+                    self.drag_from_shelf(i, lx, ly);
                     self.pointer_moved(i, Some((lx, ly)));
                 }
             }
@@ -4830,6 +5033,18 @@ impl App {
                         from: (lx, ly),
                         moving: false,
                     });
+                // A file on the shelf may be dragged out of Norbanner.
+                screen.shelf_drag = match hit.as_ref().map(|h| &h.kind) {
+                    Some(HitKind::Click(Action::OpenPath(path)))
+                        if screen.dashboard.wanted && self.state.shelf.items.contains(path) =>
+                    {
+                        Some(crate::screen::ShelfDrag {
+                            path: path.clone(),
+                            from: (lx, ly),
+                        })
+                    }
+                    _ => None,
+                };
                 // An app in the launcher may be dragged onto the bar.
                 screen.launch_drag = match hit.as_ref().map(|h| &h.kind) {
                     Some(HitKind::Click(Action::LauncherRun(index))) => self
@@ -4879,6 +5094,7 @@ impl App {
                 let (lx, ly) = self.screens[i].to_logical(x, y);
                 let screen = &mut self.screens[i];
                 screen.drag = None;
+                screen.shelf_drag = None;
                 let pressed = screen.pressed.take();
                 screen.dirty = true;
                 screen.bar_drop = None;
@@ -4962,6 +5178,7 @@ impl App {
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
                     Some(Action::CalendarMonth(_)) => self.perform(Action::CalendarMonth(-step)),
                     Some(Action::LyricsOffset(_)) => self.perform(Action::LyricsOffset(step)),
+                    Some(Action::ShelfScroll(_)) => self.perform(Action::ShelfScroll(-step)),
                     Some(Action::LauncherListScroll(_)) => {
                         self.perform(Action::LauncherListScroll(-step));
                     }
@@ -5039,6 +5256,16 @@ impl App {
                     ));
                 }
                 self.reserve_space();
+                self.mark_all_dirty();
+            }
+            Event::FilesOver(over) => {
+                self.state.shelf.receiving = over;
+                self.mark_all_dirty();
+            }
+            Event::FilesDropped(paths) => {
+                self.state.shelf.add(paths);
+                self.state.shelf.save();
+                self.request_shelf_thumbs();
                 self.mark_all_dirty();
             }
             Event::PointerMoved => {
@@ -5581,6 +5808,9 @@ impl App {
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
+                    if self.config.theme.liquid_glass {
+                        self.mark_all_dirty();
+                    }
                 }
                 Work::WallpaperPreview(path, image) => {
                     if let Some(image) = image {
@@ -5591,6 +5821,14 @@ impl App {
                     self.mark_all_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
+                Work::ShelfThumb(path, image) => {
+                    if let Some(image) = image
+                        && self.state.shelf.items.contains(&path)
+                    {
+                        self.state.shelf.thumbs.insert(path, Arc::new(image));
+                        self.mark_all_dirty();
+                    }
+                }
                 Work::WallThumb(path, image) => {
                     self.launcher.thumbs.insert(path, image.map(Arc::new));
                     self.mark_all_dirty();

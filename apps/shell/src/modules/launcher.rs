@@ -721,6 +721,26 @@ fn commands(
                 )
             }];
         }
+        // Fork ft TonyMorony: `>grupo Juegos`: renames the category group
+        // asked for from its right-click menu (the name typed is the new one).
+        "grupo" | "group" if rest.contains(' ') => {
+            let name = argument.trim();
+            return vec![if name.is_empty() {
+                command(
+                    crate::strings::word("group_type_name"),
+                    crate::strings::word("group_rename_desc"),
+                    icons::APPS,
+                    Kind::Complete("grupo ".into()),
+                )
+            } else {
+                command(
+                    name,
+                    crate::strings::word("group_rename"),
+                    icons::APPS,
+                    Kind::Run(Action::RenameGroup(name.to_string())),
+                )
+            }];
+        }
         "variant" if rest.contains(' ') => {
             return norbanner_theme::Variant::ALL
                 .iter()
@@ -800,6 +820,16 @@ fn commands(
                 }),
                 icons::BRIGHTNESS_HIGH,
                 Kind::Run(Action::ToggleNeon),
+            ),
+        ),
+        (
+            "glass",
+            1,
+            command(
+                crate::strings::word("liquid_glass"),
+                crate::strings::word("liquid_glass_desc"),
+                icons::WATER_DROP,
+                Kind::Run(Action::ToggleLiquidGlass),
             ),
         ),
         (
@@ -1069,7 +1099,7 @@ pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
         ui.p.rect(
             Rect::new(blob.rect.x, strip_y, blob.rect.w, 1.0),
             0.0,
-            pal.outline_variant.with_alpha(0.5),
+            pal.outline_variant.fade(0.5),
         );
     }
 }
@@ -1512,7 +1542,7 @@ fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
             inner,
             (ui.config.border.rounding * k).min(inner.h / 2.0),
             1.0,
-            pal.outline_variant.with_alpha(0.6),
+            pal.outline_variant.fade(0.6),
         );
     } else {
         ui.p.clip(r);
@@ -1701,7 +1731,7 @@ fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState
     ui.p.rect(
         pill,
         t.rounding.small,
-        pal.surface_container_highest.with_alpha(0.6),
+        pal.surface_container_highest.fade(0.6),
     );
     ui.button(
         pill,
@@ -1739,7 +1769,7 @@ fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState
             tile,
             t.rounding.medium,
             pal.surface_container_highest
-                .with_alpha(if hovered { 0.75 } else { 0.5 }),
+                .fade(if hovered { 0.75 } else { 0.5 }),
         );
         ui.click(tile, Action::LauncherView(View::Category(index)));
         // Up to four app icons, two by two; the fourth spot counts the
@@ -1778,7 +1808,7 @@ fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState
             );
         }
         ui.p.text(
-            category.label(),
+            &category.label_with(&ui.config.desktop.group_names),
             Rect::new(
                 tile.x + 6.0,
                 tile.bottom() - label_h - 4.0 * m.d,
@@ -1800,7 +1830,7 @@ fn category_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState,
         return;
     };
     let head = Rect::new(area.x, area.y, area.w, m.title);
-    back_title(ui, head, m, category.label(), Some(category.glyph()));
+    back_title(ui, head, m, &category.label_with(&ui.config.desktop.group_names), Some(category.glyph()));
     let count = s.apps_count.replace("{}", &items.len().to_string());
     ui.p.text(
         &count,
@@ -1886,7 +1916,7 @@ fn search_field(ui: &mut Ui, search: Rect, launcher: &LauncherState) {
     ui.p.rect(
         search,
         search.h / 2.0,
-        pal.surface_container_highest.with_alpha(0.8),
+        pal.surface_container_highest.fade(0.8),
     );
     let icon_x = search.x + t.padding.large + t.icon.small / 2.0;
     let (_, cy) = search.center();
@@ -2038,7 +2068,7 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
             ui.p.rect(
                 Rect::new(r.x + 44.0 * m.d, r.y - 1.0, r.w - 52.0 * m.d, 1.0),
                 0.0,
-                pal.outline_variant.with_alpha(0.6),
+                pal.outline_variant.fade(0.6),
             );
         }
         app_row(
@@ -2116,9 +2146,9 @@ fn wallpaper_results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherSt
             if selected {
                 pal.primary_container.with_alpha(0.62)
             } else if hovered {
-                pal.surface_container_highest.with_alpha(0.72)
+                pal.surface_container_highest.fade(0.72)
             } else {
-                pal.surface_container_high.with_alpha(0.48)
+                pal.surface_container_high.fade(0.48)
             },
         );
         if selected && style == GalleryStyle::Neon {

@@ -741,6 +741,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "shelf_empty",
+        [
+            "Drop files here to keep them at hand, then drag them anywhere",
+            "Suelta archivos aquí para tenerlos a mano y arrástralos a donde quieras",
+            "Déposez des fichiers ici pour les garder, puis glissez-les où vous voulez",
+            "Solte arquivos aqui para tê-los à mão e arraste-os para onde quiser",
+        ],
+    ),
+    (
+        "shelf_drop",
+        [
+            "Let go to keep it here",
+            "Suéltalo para guardarlo aquí",
+            "Relâchez pour le garder ici",
+            "Solte para guardar aqui",
+        ],
+    ),
+    (
         "folder_empty",
         [
             "Drag apps here from the menu, or right-click an app",
@@ -801,6 +819,33 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "folder_rename",
         ["Rename", "Renombrar", "Renommer", "Renomear"],
+    ),
+    (
+        "group_type_name",
+        [
+            "Type the group's name",
+            "Escribe el nombre del grupo",
+            "Tapez le nom du groupe",
+            "Escreva o nome do grupo",
+        ],
+    ),
+    (
+        "group_rename",
+        [
+            "Rename the group",
+            "Renombrar el grupo",
+            "Renommer le groupe",
+            "Renomear o grupo",
+        ],
+    ),
+    (
+        "group_rename_desc",
+        [
+            "The category group keeps this name",
+            "El grupo de categorías se queda con este nombre",
+            "Le groupe de catégories garde ce nom",
+            "O grupo de categorias fica com este nome",
+        ],
     ),
     (
         "folder_delete",
@@ -1557,6 +1602,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("rings", ["Rings", "Anillos", "Anneaux", "Anéis"]),
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
     ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
+    (
+        "liquid_glass",
+        [
+            "Liquid glass",
+            "Cristal líquido",
+            "Verre liquide",
+            "Vidro líquido",
+        ],
+    ),
+    (
+        "liquid_glass_desc",
+        [
+            "The whole shell as clear glass, in the light or dark mode",
+            "Todo Norbanner como un cristal transparente, en modo claro u oscuro",
+            "Tout Norbanner en verre transparent, en mode clair ou sombre",
+            "Todo o Norbanner como vidro transparente, no modo claro ou escuro",
+        ],
+    ),
     (
         "neon_frame",
         ["Neon frame", "Marco neón", "Cadre néon", "Moldura neon"],

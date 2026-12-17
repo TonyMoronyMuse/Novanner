@@ -296,7 +296,7 @@ impl App {
             }
             fences.push(Fence {
                 rect,
-                title: g.group.label().to_string(),
+                title: g.group.label_with(&self.config.desktop.group_names),
                 glyph: g.group.glyph(),
                 key: g.group.key(),
                 count: g.members.len(),
@@ -518,6 +518,13 @@ impl App {
             })
             .collect();
         let entries = vec![
+            // Fork ft TonyMorony: rename the category group.
+            Entry::Icon(
+                914,
+                word("folder_rename").into(),
+                crate::icons::EDIT,
+            ),
+            Entry::Separator,
             Entry::SubIcon(word("columns").into(), crate::icons::APPS, columns),
             Entry::SubIcon(
                 word("background").into(),
@@ -581,6 +588,7 @@ impl App {
             }),
             912 => self.edit_fence(key, |f| f.locked = !f.locked),
             913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
+            914 => self.ask_group_name(key),
             n @ 920..=925 => self.edit_fence(key, |f| {
                 f.background = ["glass", "liquid", "frosted", "dark", "solid", "none"]
                     [(n - 920) as usize]
@@ -875,7 +883,7 @@ impl App {
             let mut groups: Vec<Entry> = DESK_GROUPS
                 .iter()
                 .enumerate()
-                .map(|(n, g)| Entry::Icon(800 + n as u32, g.label().into(), g.glyph()))
+                .map(|(n, g)| Entry::Icon(800 + n as u32, g.label_with(&self.config.desktop.group_names), g.glyph()))
                 .collect();
             groups.push(Entry::Separator);
             groups.push(Entry::Icon(

@@ -45,6 +45,33 @@ impl Category {
         }
     }
 
+    /// The key saved in the configuration (shared with `DeskGroup`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Social => "social",
+            Self::Productivity => "productivity",
+            Self::Creativity => "creativity",
+            Self::Entertainment => "entertainment",
+            Self::Games => "games",
+            Self::Development => "development",
+            Self::Utilities => "utilities",
+            Self::Other => "other",
+        }
+    }
+
+    /// The label, or the name the user gave the group (fork ft TonyMorony:
+    /// right-click a category to rename it).
+    pub fn label_with(
+        self,
+        names: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        names
+            .get(self.key())
+            .filter(|name| !name.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.label().to_string())
+    }
+
     /// A glyph for when the category is shown on its own.
     pub fn glyph(self) -> char {
         match self {
@@ -381,6 +408,18 @@ impl DeskGroup {
             Self::Files => crate::strings::word("group_files"),
             Self::System => crate::strings::word("group_system"),
         }
+    }
+
+    /// The label, or the name the user gave the group (fork ft TonyMorony).
+    pub fn label_with(
+        self,
+        names: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        names
+            .get(self.key())
+            .filter(|name| !name.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.label().to_string())
     }
 
     pub fn glyph(self) -> char {

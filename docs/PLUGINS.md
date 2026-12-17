@@ -410,6 +410,46 @@ de ahí, añade permisos solo cuando los necesites.
 
 ## 8. Instalar un plugin
 
+### Desde Configuración (recomendado, ft.5)
+
+En **Configuración → Plugins ft → Agregar plugin…** elige un paquete
+`.zip` o, con *Desde una carpeta…*, la carpeta del plugin. No hace falta
+actualizar todo el programa para agregar o actualizar un solo plugin.
+
+Formato del paquete `.zip`:
+
+```text
+mi-plugin-1.0.0.zip
+├── manifest.json     ← en la raíz del zip…
+└── index.html
+```
+
+o con una única carpeta raíz:
+
+```text
+mi-plugin-1.0.0.zip
+└── mi-plugin/
+    ├── manifest.json
+    └── index.html
+```
+
+- Antes de instalar, Configuración valida el manifest (`id` en
+  minúsculas con guiones, `nombre`, `entrada` existente, `tipo`
+  `html`/`web`, permisos conocidos) y te muestra el plugin y **los
+  permisos que pide**; tú confirmas.
+- Las rutas que escapan de la carpeta del plugin (zip-slip) se rechazan.
+- Si ya hay un plugin con ese `id`, instalarlo lo **actualiza**
+  conservando su `config.json` y sus `instancias/` (la configuración de
+  cada tarjeta). El plugin instalado queda marcado como no incluido, así
+  la sincronización de plugins incluidos nunca lo sobrescribe.
+- Carga en caliente: aparece en la lista y en el editor del escritorio
+  sin reiniciar el shell.
+- Con **Exportar** (junto a cada plugin en la lista) generas el `.zip`
+  de un plugin instalado, sin su configuración, listo para compartir o
+  respaldar y reinstalar con *Agregar plugin…*.
+
+### A mano
+
 1. Copia la carpeta del plugin (con su `manifest.json` e `index.html`) a:
 
    ```

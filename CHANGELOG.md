@@ -6,6 +6,44 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.95+ft.5] — Norbanner ft TonyMorony
+
+### Español
+
+- **Upstream 0.1.95 fusionado** (aprobado por Tony): cristal líquido en
+  todo el shell, página **Plugins** del original (instalar programas
+  externos desde GitHub o el equipo, aparecen en el lanzador), tres
+  fondos para la barra y el marco, apartado de archivos en el panel
+  superior y batería cargando más limpia. Se conserva todo lo del fork:
+  plugins widget con instancias, pestaña **Plugins ft** (convive con la
+  página Plugins del original sin pisarse), vista previa configurable,
+  tema Nova, mascota y convivencia con el original.
+- **Agregar plugins nuevos sin actualizar todo el programa**: en
+  Configuración → Plugins ft, *Agregar plugin…* instala un plugin desde
+  un `.zip` o una carpeta con `manifest.json`, validándolo y mostrando
+  sus permisos antes de instalar; si ya existe se actualiza conservando
+  la configuración de sus tarjetas (`config.json` e `instancias/`), y
+  carga en caliente. Botón *Exportar* por plugin para compartirlo en
+  `.zip` sin su configuración.
+- **Renombrar grupos de categorías**: clic derecho en un grupo del
+  escritorio o en una tarjeta de categoría del lanzador → *Renombrar*;
+  el nombre se guarda en `desktop.groupNames` y se refleja al momento.
+  Vaciarlo restaura la etiqueta original.
+
+### English
+
+- **Upstream 0.1.95 merged** (approved by Tony): liquid glass across
+  the shell, upstream **Plugins** page (install external programs),
+  three bar/frame backgrounds, a file shelf in the top panel and a
+  cleaner charging battery, keeping everything from the fork.
+- **Add new plugins without updating the whole program**: Settings →
+  Plugins ft installs a widget plugin from a `.zip` or folder,
+  validating it and showing its permissions first; updating keeps its
+  cards' settings, and it hot-loads. Per-plugin *Export* to a shareable
+  `.zip`.
+- **Rename category groups**: right-click a desktop group or a launcher
+  category tile → *Rename*; stored in `desktop.groupNames`.
+
 ## [0.1.94+ft.4] — Norbanner ft TonyMorony
 
 ### Español
@@ -90,6 +128,24 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Hideable top bar**: an eye button on the *Página web* bar; hidden,
   the page takes the whole card and the bar reappears on hover over
   the top strip. The state is remembered.
+## [0.1.95]
+
+### English
+
+- **Liquid glass**: the whole shell as clear glass, over the light or the dark mode. The bar, the frame, every panel, the menus, the desktop's cards and Settings let what is behind show, and their edges bend it and catch the light. Turn it on in Settings → Wallpaper & style → Liquid glass, in the desktop's menu or by typing `>glass` in the launcher; its tint is adjustable, and the glass darkens or lightens on its own where words would not read.
+- **Plugins**: a new page in Settings to keep other programs with Norbanner. Paste the link of a GitHub repository to install the program of its latest release (checked against the fingerprint GitHub publishes) and update it later, or choose a program on your computer. What you install shows up in the launcher. WinRaptor is suggested.
+- **Three backgrounds for the bar and the frame with liquid glass**: like the menus, with the bar, its apps and the music player as panes of the same glass; transparent, with only its edge showing; or soft glass, and a slider from fully transparent to the theme's solid colour. In Settings → Wallpaper and style. A centred bar sits in the frame's glass with no edge around it.
+- **A shelf in the top panel**: drag files onto it to keep them at hand, and drag them from it to a folder or another app whenever you want. The originals never move; the × takes one off the shelf.
+- **Cleaner charging battery**: a small bolt inside the battery, lying down on a top or bottom bar and standing on a side one, instead of a second battery drawn over it.
+
+### Español
+
+- **Cristal líquido**: todo Norbanner como un cristal transparente, en modo claro u oscuro. La barra, el marco, los paneles, los menús, las tarjetas del escritorio y Ajustes dejan ver lo que hay detrás, y sus bordes lo doblan y reflejan la luz. Se activa en Ajustes → Fondo y estilo → Cristal líquido, en el menú del escritorio o escribiendo `>glass` en el lanzador; el tinte se puede ajustar, y el cristal se oscurece o se aclara solo donde las letras no se leerían.
+- **Plugins**: una página nueva en Ajustes para tener otros programas junto a Norbanner. Pega el enlace de un repositorio de GitHub para instalar el programa de su última versión (comprobado con la huella que publica GitHub) y actualizarlo después, o elige un programa de tu equipo. Lo que instales aparece en el lanzador. WinRaptor viene sugerido.
+- **Tres fondos para la barra y el marco con el cristal líquido**: como los menús, con la barra, sus apps y el reproductor de música en paneles del mismo cristal; transparente, con solo el borde a la vista; o cristal suave, y un control que va de totalmente transparente al color sólido del tema. En Ajustes → Fondo y estilo. La barra centrada queda en el cristal del marco, sin borde alrededor.
+- **Un apartado para archivos en el panel de arriba**: arrastra archivos para tenerlos a mano y arrástralos desde ahí a una carpeta u otra app cuando quieras. Los originales no se mueven; la × quita uno del apartado.
+- **Batería cargando más limpia**: un rayo pequeño dentro de la batería, acostado con la barra arriba o abajo y de pie con la barra a un lado, en vez de otra batería dibujada encima.
+
 ## [0.1.94]
 
 ### English

@@ -50,7 +50,15 @@ export interface Config {
     performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
-  theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };
+  theme: {
+    source: SchemeSource; sourceColor: string; mode: Mode; variant: string;
+    /** The whole shell as clear glass, and how much it is tinted (0-1). */
+    liquidGlass?: boolean; glassTint?: number;
+    /** The glass around the windows: blurred, only its edge, or with the bar as a pane like the menus. */
+    glassFrame?: "soft" | "clear" | "pane";
+    /** How much shows through the bar and the frame (0-1). */
+    frameTransparency?: number;
+  };
   general: {
     language: Language;
     replaceTaskbar: boolean;
@@ -224,5 +232,16 @@ export const applyWallpaper = async (id: number, preview: string) => {
 export interface PluginInfo {
   id: string; nombre: string; descripcion: string; version: string; ancho: number; alto: number; autor?: string; tipo?: string; incluido?: boolean;
 }
-export const listPlugins = () => invoke<PluginInfo[]>("list_plugins");
+export const listPlugins = () => invoke<PluginInfo[]>("list_plugins_ft");
 export const openPluginsFolder = () => invoke<void>("open_plugins_folder");
+
+/** Fork ft TonyMorony: a plugin package read before installing it. */
+export interface PluginPackage {
+  path: string; id: string; nombre: string; descripcion: string; version: string;
+  autor: string; tipo: string; permisos: string[]; existe: boolean; versionInstalada: string;
+}
+export const pickPluginPackage = (filter: string) => invoke<string | null>("pick_plugin_package", { filter });
+export const pickPluginFolder = () => invoke<string | null>("pick_plugin_folder");
+export const inspectPluginFt = (path: string) => invoke<PluginPackage>("inspect_plugin_ft", { path });
+export const installPluginFt = (path: string) => invoke<string>("install_plugin_ft", { path });
+export const exportPluginFt = (id: string, folder: string) => invoke<string>("export_plugin_ft", { id, folder });

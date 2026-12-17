@@ -9,6 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod plugins;
+mod plugins_ft;
 mod wallpapers;
 
 use std::{
@@ -79,7 +81,7 @@ struct PluginInfo {
 }
 
 #[tauri::command]
-fn list_plugins() -> Vec<PluginInfo> {
+fn list_plugins_ft() -> Vec<PluginInfo> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(norbanner_config::plugins_dir()) else {
         return out;
@@ -376,7 +378,75 @@ async fn pick_logo(window: tauri::WebviewWindow, filter: String) -> Option<Strin
         .flatten()
 }
 
+/// Fork ft TonyMorony: asks for a plugin package (.zip) to install.
+#[tauri::command]
+async fn pick_plugin_package(window: tauri::WebviewWindow, filter: String) -> Option<String> {
+    let owner = window.hwnd().ok()?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || pick_file(owner, &filter, "*.zip"))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Fork ft TonyMorony: asks for a folder (a plugin folder to install, or
+/// where to export one).
+#[tauri::command]
+async fn pick_plugin_folder(window: tauri::WebviewWindow) -> Option<String> {
+    let owner = window.hwnd().ok()?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || pick_folder(owner))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Windows' open dialog choosing a folder instead of a file.
+fn pick_folder(owner: isize) -> Option<String> {
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
+            UI::Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+                SIGDN_FILESYSPATH,
+            },
+        },
+    };
+    // SAFETY: as in `pick_file`: COM on this worker thread only.
+    unsafe {
+        let initialized =
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let picked = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog
+                .SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                .ok()?;
+            dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+            let path = dialog
+                .GetResult()
+                .ok()?
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0 as *const _));
+            text
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        picked
+    }
+}
+
 fn pick_image(owner: isize, filter: &str) -> Option<String> {
+    pick_file(owner, filter, "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp")
+}
+
+/// Windows' open dialog for files matching `patterns`, named `filter`.
+fn pick_file(owner: isize, filter: &str, patterns: &str) -> Option<String> {
     use windows::{
         Win32::{
             Foundation::HWND,
@@ -388,9 +458,10 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
             },
         },
-        core::{HSTRING, PCWSTR, w},
+        core::{HSTRING, PCWSTR},
     };
     let name = HSTRING::from(filter);
+    let patterns = HSTRING::from(patterns);
     // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
     // strings outlive the dialog, and the returned path is freed once read.
     unsafe {
@@ -401,7 +472,7 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let types = [COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()),
-                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"),
+                pszSpec: PCWSTR(patterns.as_ptr()),
             }];
             dialog.SetFileTypes(&types).ok()?;
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;
@@ -636,7 +707,7 @@ fn main() {
             open_release_notes,
             open_repository,
             edit_desktop,
-            list_plugins,
+            list_plugins_ft,
             open_plugins_folder,
             wallpaper_preview,
             pick_logo,
@@ -648,7 +719,20 @@ fn main() {
             wallpapers::clear_wallpaper,
             fonts::list_fonts,
             fonts::search_google_fonts,
-            fonts::install_google_font
+            fonts::install_google_font,
+            plugins::list_plugins,
+            plugins::refresh_plugins,
+            plugins::add_plugin_repository,
+            plugins::add_plugin_program,
+            plugins::install_plugin,
+            plugins::remove_plugin,
+            plugins::open_plugin,
+            plugins::open_plugin_page,
+            pick_plugin_package,
+            pick_plugin_folder,
+            plugins_ft::inspect_plugin_ft,
+            plugins_ft::install_plugin_ft,
+            plugins_ft::export_plugin_ft
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

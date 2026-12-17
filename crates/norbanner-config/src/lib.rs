@@ -162,6 +162,18 @@ section!(
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
         variant: String = "vibrant".into(),
+        /// Liquid glass: the whole shell as clear glass that bends what is
+        /// behind it, over the light or the dark mode.
+        liquid_glass: bool = false,
+        /// How much the glass is coloured, so words on it read: 0 is clear.
+        glass_tint: f32 = 0.22,
+        /// The glass around the windows: "soft" (it blurs and bends what is
+        /// behind), "clear" (only its edge shows) or "pane" (clear, with the
+        /// bar and its groups as panes of the menus' glass).
+        glass_frame: String = "soft".into(),
+        /// How much shows through the glass of the bar and the frame: 1 is
+        /// all of it, 0 the theme's solid colour.
+        frame_transparency: f32 = 1.0,
     }
 );
 
@@ -836,6 +848,12 @@ section!(
         icon_categories: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// Each category box's place, columns and state, by category key.
         fences: std::collections::BTreeMap<String, FenceSetting> = std::collections::BTreeMap::new(),
+        /// Fork ft TonyMorony: names the user gave the category groups
+        /// (category key → name), over the built-in labels. Renaming a
+        /// group in the launcher or on the desktop writes here; an empty
+        /// name removes the entry and the built-in label returns.
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        group_names: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// An animated wallpaper behind the icons and widgets: a GIF or a
         /// video file. Empty: Windows' wallpaper shows. Wallpaper Engine,
         /// while it runs, always comes first.
