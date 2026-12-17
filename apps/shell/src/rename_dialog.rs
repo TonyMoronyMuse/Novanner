@@ -18,13 +18,14 @@ use windows::{
             Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow,
-                DispatchMessageW, GWLP_USERDATA, GetMessageW,
-                GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW,
-                IsDialogMessageW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW,
-                SendMessageW, SetForegroundWindow, SetWindowLongPtrW, TranslateMessage,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WNDCLASSW,
-                WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU,
-                WS_TABSTOP, WS_VISIBLE,
+                DispatchMessageW, GWLP_USERDATA, GetWindowLongPtrW, GetWindowTextLengthW,
+                GetWindowTextW, IDC_ARROW, IsDialogMessageW, LoadCursorW, MSG, PM_REMOVE,
+                PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+                SetForegroundWindow, SetWindowLongPtrW, TranslateMessage, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_QUIT, WNDCLASSW, WS_CAPTION,
+                WaitMessage,
+                WS_CHILD, WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+                WS_VISIBLE,
             },
         },
     },
@@ -80,11 +81,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
         }
-        WM_DESTROY => {
-            // SAFETY: Ends this dialog's own message loop in `ask`.
-            unsafe { PostQuitMessage(0) };
-            LRESULT(0)
-        }
+        // No PostQuitMessage here (ft.7): the dialog runs on the shell's
+        // own thread, and a WM_QUIT left in the queue made the shell's
+        // main loop quit right after renaming — the "crash" Tony saw.
+        // The loop in `ask` ends on `state.done` instead.
+        WM_DESTROY => LRESULT(0),
         // SAFETY: Default handling for everything else.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -263,21 +264,47 @@ pub fn ask(
         SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
     }
 
-    // The dialog's own loop: IsDialogMessageW turns Enter into IDOK and
-    // Esc into IDCANCEL, and Tab moves between the controls.
+    // The dialog's own loop, shaped like the menu popup's (popup.rs):
+    // peek, never block inside GetMessageW, and a WM_QUIT belongs to the
+    // shell's main loop — re-post it and bail out. IsDialogMessageW
+    // turns Enter into IDOK and Esc into IDCANCEL, and Tab moves
+    // between the controls. The loop ends when the dialog is done
+    // (OK/Cancel/close), never on a quit we posted ourselves.
+    norbanner_shell::log::line("rename dialog: shown");
     let mut msg = MSG::default();
-    // SAFETY: Standard message loop for our dialog; it ends on WM_QUIT,
-    // posted when the dialog is destroyed.
+    // SAFETY: Standard message pump on this thread; every message is
+    // either the dialog's, dispatched as usual, or the shell's quit.
     unsafe {
-        while !state.done && GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if !IsDialogMessageW(hwnd, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+        while !state.done {
+            let mut pumped = false;
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                pumped = true;
+                if msg.message == WM_QUIT {
+                    // Leave the quit for the shell's own loop.
+                    PostQuitMessage(msg.wParam.0 as i32);
+                    state.done = true;
+                    break;
+                }
+                if !IsDialogMessageW(hwnd, &msg).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if state.done {
+                    break;
+                }
+            }
+            if !state.done && !pumped {
+                // Blocks until a message arrives.
+                let _ = WaitMessage();
             }
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = EnableWindow(owner, true);
         let _ = SetForegroundWindow(owner);
     }
+    norbanner_shell::log::line(&format!(
+        "rename dialog: closed, result {:?}",
+        state.result
+    ));
     state.result.take()
 }

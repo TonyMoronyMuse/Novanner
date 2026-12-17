@@ -1428,6 +1428,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
     ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
     (
+        "depth",
+        ["Depth", "Profundidad", "Profondeur", "Profundidade"],
+    ),
+    (
         "plug_charging",
         ["Charging", "Cargando", "En charge", "Carregando"],
     ),

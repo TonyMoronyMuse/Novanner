@@ -6,6 +6,29 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.96+ft.7] — Norbanner ft TonyMorony
+
+### Español
+
+- **Arreglado el crash al renombrar grupos**: el diálogo de ft.6
+  dejaba un `WM_QUIT` en la cola del hilo y el shell se cerraba tras
+  renombrar; además `save_config` no copiaba `desktop.groupNames` al
+  archivo, así que el nombre nunca se guardaba. Ahora el diálogo usa
+  el mismo bucle seguro del menú, el nombre persiste y el flujo deja
+  log (`rename group …`).
+- **Upstream 0.1.96 fusionado** (aprobado por Tony): reloj detrás del
+  sujeto del wallpaper, conservando plugins, tema Nova y mascota.
+
+### English
+
+- **Fixed the crash when renaming groups**: the ft.6 dialog left a
+  `WM_QUIT` in the thread queue and the shell exited after renaming;
+  `save_config` also never copied `desktop.groupNames` to disk, so the
+  name was never saved. The dialog now uses the menu's safe pump, the
+  name persists, and the flow is logged.
+- **Upstream 0.1.96 merged** (approved by Tony): depth clock behind
+  the wallpaper's subject, keeping plugins, Nova theme and mascot.
+
 ## [0.1.95+ft.6] — Norbanner ft TonyMorony
 
 ### Español
@@ -32,14 +55,16 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Upstream commit `e0e0d9b` included** (approved by Tony): music
   redraw performance.
 
-## [Unreleased]
+## [0.1.96] — upstream
 
 ### English
 
+- **Depth clock**: a new style for the desktop's clock, with the time behind whoever is in your wallpaper. The cut-out is made on your computer, once for each wallpaper. It needs a still wallpaper.
 - **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
 
 ### Español
 
+- **Reloj con profundidad**: un estilo nuevo para el reloj del escritorio, con la hora detrás de quien aparezca en tu fondo. El recorte se hace en tu equipo, una vez por cada fondo. Necesita un fondo que no sea animado.
 - **Mucho más ligero mientras suena música**: la letra «Beautiful» del escritorio gastaba unas diez veces más procesador que ahora. Solo se vuelve a dibujar lo que se mueve (la letra, la barra, el marco neón), no la pantalla entera, y se ve igual.
 
 ## [0.1.95+ft.5] — Norbanner ft TonyMorony
