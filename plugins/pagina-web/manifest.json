@@ -2,7 +2,7 @@
   "alto": 520,
   "ancho": 420,
   "autor": "Tony Morony",
-  "descripcion": "Muestra una página web viva en una tarjeta del escritorio, cargada de verdad por el shell (sin iframe: muse.ai y demás sitios que bloquean marcos sí abren), con barra de dirección ocultable, recarga y zoom. Por defecto abre Google.",
+  "descripcion": "Muestra una página web viva en una tarjeta del escritorio, cargada de verdad por el shell (sin iframe: muse.ai y demás sitios que bloquean marcos sí abren), con barra de dirección ocultable, recarga, zoom, enlaces en ventana nueva al navegador y descargas a la carpeta Descargas con aviso. Por defecto abre Google.",
   "entrada": "index.html",
   "id": "pagina-web",
   "incluido": true,
@@ -11,6 +11,6 @@
   "rutasPermitidas": [],
   "tipo": "web",
   "url": "https://www.google.com/",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "zoom": 100
 }

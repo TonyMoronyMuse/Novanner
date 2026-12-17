@@ -125,6 +125,10 @@ const TIMER_WAVE: usize = 7;
 pub(crate) const TIMER_DESK_ANIM: usize = 8;
 /// Makes the user's picture in the bar beat like a heart.
 const TIMER_AVATAR: usize = 9;
+/// Milliseconds between its frames while it beats.
+const AVATAR_EVERY: u32 = 40;
+/// How long nothing must have been open before memory is given back.
+const REST_AFTER: Duration = Duration::from_secs(12);
 /// A look at the pointer, a moment after a burst of mouse movement.
 const TIMER_POINTER: usize = 10;
 /// The pointer may have rested long enough on an edge shared with another
@@ -136,6 +140,8 @@ const TIMER_KEYBOARD: usize = 41;
 const TIMER_LANGUAGE: usize = 42;
 /// Is the panel of Windows that came to the front its Start menu?
 const TIMER_START: usize = 43;
+/// The Windows key held for a moment: the bar's apps show their numbers.
+const TIMER_NUMBERS: usize = 44;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -208,7 +214,7 @@ enum Work {
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// The subject of the wallpaper with that number, if it has one.
-    Subject(u32, Option<norbanner_shell::icons::IconImage>),
+    Subject(u32, Option<norbanner_shell::subject::Subject>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// A picture of a file on the dashboard's shelf.
@@ -380,6 +386,11 @@ pub fn is_known_command(command: &str) -> bool {
     )
 }
 
+/// Ids of the lyrics source menu: automatic, each service after it, and
+/// looking the song up again. Above those of the desktop widgets' menus.
+const LYRICS_MENU: u32 = 900;
+const LYRICS_AGAIN: u32 = 950;
+
 /// What identifies a song for its lyrics; `None` until the player has
 /// reported its length.
 fn song_of(track: &media::Track) -> Option<crate::lyrics::Song> {
@@ -444,7 +455,17 @@ pub(crate) fn take_focus(hwnd: HWND) {
             && front_thread != me
             && AttachThreadInput(me, front_thread, true).as_bool();
         let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(hwnd));
+        if GetForegroundWindow() != hwnd {
+            // Refused (the bare desktop in front does it): asked again as the
+            // program behind the last input.
+            shell_launcher::claim_input();
+            let _ = SetForegroundWindow(hwnd);
+        }
+        // Refused again, the focus would be lost at once, and what was just
+        // opened would close with it.
+        if GetForegroundWindow() == hwnd {
+            let _ = SetFocus(Some(hwnd));
+        }
         if attached {
             let _ = AttachThreadInput(me, front_thread, false);
         }
@@ -1053,6 +1074,11 @@ pub struct App {
     /// Whether the pointer poll and the avatar's beat run now.
     poll_running: bool,
     avatar_running: bool,
+    /// Its timer waits for the next heartbeat.
+    avatar_rests: bool,
+    /// When to give back the memory that opening things took: a while after
+    /// the last of them closed.
+    rest_at: Option<Instant>,
     /// The next wallpaper read must not be skipped as unchanged.
     wallpaper_forced: bool,
     /// The wallpaper the colours and the glass were last made from: its
@@ -1275,6 +1301,8 @@ impl App {
             pointer_timer: false,
             poll_running: false,
             avatar_running: false,
+            avatar_rests: false,
+            rest_at: Some(Instant::now() + REST_AFTER),
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
             window_desktops: WindowDesktops::new(),
@@ -2823,6 +2851,14 @@ impl App {
             .iter()
             .find(|(rect, _)| rect.contains(lx, ly))
             .map(|(_, app)| (app.app_id.clone(), app.windows.clone()));
+        let on_lyrics = screen
+            .hit_at(lx, ly, |k| {
+                matches!(k, HitKind::Scroll(Action::LyricsOffset(_)))
+            })
+            .is_some();
+        if tile.is_none() && on_lyrics {
+            return self.lyrics_menu(i, x, y);
+        }
         let mut from_launcher = false;
         let (app_id, windows) = match tile {
             Some(found) => found,
@@ -3082,6 +3118,90 @@ impl App {
     /// or a desktop widget that needs them.
     fn lyrics_wanted(&self) -> bool {
         self.config.dashboard.lyrics || self.desk_wants_lyrics()
+    }
+
+    /// The menu of where `song`'s lyrics come from: the services that have
+    /// them, and how finely each is timed. `None` until it is looked up.
+    fn lyrics_entries(&self, song: &crate::lyrics::Song) -> Option<Vec<crate::menu::Entry>> {
+        use crate::menu::Entry;
+        let word = crate::strings::word;
+        let fetcher = self.lyrics.as_ref()?;
+        let (versions, auto) = fetcher.versions(song)?;
+        // A chosen service that has nothing now leaves the automatic one.
+        let chosen = fetcher
+            .chosen(song)
+            .filter(|&chosen| versions.iter().any(|v| v.source == chosen));
+        let name = |source: usize| crate::lyrics::SOURCES[source].0;
+        let mut entries = Vec::new();
+        if let Some(auto) = versions.get(auto) {
+            entries.push(Entry::Check(
+                LYRICS_MENU,
+                word("lyrics_auto").replace("{}", name(auto.source)),
+                chosen.is_none(),
+            ));
+            entries.push(Entry::Separator);
+        }
+        entries.extend(versions.iter().map(|version| {
+            let timing = word(if norbanner_core::lyrics::word_timed(&version.lines) {
+                "lyrics_by_word"
+            } else {
+                "lyrics_by_line"
+            });
+            Entry::Check(
+                LYRICS_MENU + 1 + version.source as u32,
+                timing.replace("{}", name(version.source)),
+                chosen == Some(version.source),
+            )
+        }));
+        if !versions.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        entries.push(Entry::Icon(
+            LYRICS_AGAIN,
+            word("lyrics_again").into(),
+            crate::icons::RESTART_ALT,
+        ));
+        Some(entries)
+    }
+
+    /// Does what was picked in the menu of [`Self::lyrics_entries`].
+    fn lyrics_chosen(&mut self, song: &crate::lyrics::Song, id: u32) {
+        let Some(fetcher) = &mut self.lyrics else {
+            return;
+        };
+        if id == LYRICS_AGAIN {
+            fetcher.again(song, Some(Duration::from_secs(song.seconds)));
+        } else {
+            let source = id.checked_sub(LYRICS_MENU + 1).map(|n| n as usize);
+            if fetcher.chosen(song) != source {
+                fetcher.choose(song, source);
+                // It corrected the other version's timing.
+                self.lyrics_offsets.remove(song);
+            }
+        }
+        self.sync_lyrics();
+        self.mark_desks_dirty();
+    }
+
+    /// The right-click menu of the lyrics island.
+    fn lyrics_menu(&mut self, i: usize, x: i32, y: i32) {
+        let Some(song) = self.state.media.as_ref().and_then(song_of) else {
+            return;
+        };
+        let Some(entries) = self.lyrics_entries(&song) else {
+            return;
+        };
+        let screen = &self.screens[i];
+        let chosen = crate::menu::show_entries(
+            self.menu_ctx(),
+            screen.hwnd,
+            screen.rect.left + x,
+            screen.rect.top + y,
+            &entries,
+        );
+        if let Some(id) = chosen {
+            self.lyrics_chosen(&song, id);
+        }
     }
 
     /// Brings the lyrics island up to date with the playing song: looks the
@@ -3583,10 +3703,13 @@ impl App {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        self.close_keyboard_drawers();
+        // It opens where the control centre was: never both, not even while
+        // one closes.
+        let before = self.leave_control_centre(i);
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.battery.set(true, scale, now);
+        screen.battery.open_from(before, scale, now);
         screen.set_activatable(true);
         screen.dirty = true;
         let (hwnd, id) = (screen.hwnd, screen.id());
@@ -4466,11 +4589,16 @@ impl App {
                 // opens it too, on the screen under the pointer, closing a
                 // panel it would cover.
                 if self.screens.iter().any(|s| {
-                    s.wifi.wanted || s.bluetooth.wanted || s.battery.wanted || s.launcher.wanted
+                    s.wifi.wanted
+                        || s.bluetooth.wanted
+                        || s.battery.wanted
+                        || s.launcher.wanted
+                        || s.session.wanted
                 }) {
                     self.close_keyboard_drawers();
                 }
                 if let Some(i) = self.pointer_screen() {
+                    self.screens[i].session.close_now();
                     let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
                     if !screen.tray.wanted {
@@ -5002,6 +5130,40 @@ impl App {
         }
     }
 
+    /// Win+1 … Win+9: that app of the bar, counting the current desktop's as
+    /// they show. Opened if it is not; in front already, its next window, or
+    /// put away when it has only one. `new`: another window of it.
+    fn app_key(&mut self, index: usize, new: bool) {
+        let desktop = self.state.desktops.current;
+        let Some(app) = self
+            .state
+            .desktop_apps
+            .get(desktop)
+            .and_then(|apps| apps.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        self.close_keyboard_drawers();
+        // Windows lets only who had the last input bring a window forward,
+        // and the hook kept this key from everybody.
+        shell_launcher::claim_input();
+        if new || app.windows.is_empty() {
+            self.perform(Action::Launch(app.app_id));
+        } else {
+            self.activate_app(desktop, &app.windows);
+        }
+    }
+
+    /// Shows on the bar's apps the number that opens each, or hides them.
+    fn show_app_numbers(&mut self, show: bool) {
+        if self.state.app_numbers != show {
+            self.state.app_numbers = show;
+            hotkeys::set_numbers_shown(show);
+            self.mark_all_dirty();
+        }
+    }
+
     fn activate_app(&mut self, desktop: usize, windows: &[isize]) {
         if windows.is_empty() {
             return;
@@ -5013,8 +5175,14 @@ impl App {
             desktops::go_to(desktop);
             return;
         }
-        let front = tracker::foreground_window();
-        match windows.iter().position(|&w| w == front) {
+        // Just minimized, with nothing else to go to, Windows still calls it
+        // the one in front: it has to come back then, not go away again.
+        let front = Some(tracker::foreground_window()).filter(|&hwnd| {
+            // SAFETY: A read-only query; a window that is gone reads as false.
+            !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(hwnd as *mut _)) }
+                .as_bool()
+        });
+        match windows.iter().position(|&w| Some(w) == front) {
             // In front with one window: minimize, as the taskbar does.
             Some(_) if windows.len() == 1 => shell_launcher::minimize(windows),
             // In front with several: the next one.
@@ -5684,11 +5852,32 @@ impl App {
             Event::Timer(TIMER_LYRICS) => self.sync_lyrics(),
             Event::Timer(TIMER_DESK_ANIM) => self.desk_anim_tick(),
             Event::Timer(TIMER_AVATAR) => {
-                // Only while it beats: between beats the picture is still.
-                let phase = crate::modules::bar::avatar_time() % crate::modules::bar::HEARTBEAT;
-                if self.state.avatar.is_some() && phase < crate::modules::bar::HEARTBEAT_STILL {
+                use crate::modules::bar::{HEARTBEAT, HEARTBEAT_STILL, avatar_time};
+                // Only while it beats: between beats the picture is still,
+                // and nothing wakes the shell.
+                let phase = avatar_time() % HEARTBEAT;
+                let rests = phase >= HEARTBEAT_STILL;
+                if rests != self.avatar_rests {
+                    self.avatar_rests = rests;
+                    let next = if rests {
+                        ((HEARTBEAT - phase) * 1000.0) as u32 + 1
+                    } else {
+                        AVATAR_EVERY
+                    };
+                    // SAFETY: Retimes our own window's timer.
+                    unsafe { SetTimer(Some(self.control), TIMER_AVATAR, next, None) };
+                }
+                // The music draws the bar again anyway.
+                let follows =
+                    self.spectrum.is_some() && (self.config.appearance.neon() || self.bar_music());
+                if !rests && !follows {
                     for screen in &mut self.screens {
-                        screen.dirty |= screen.bar_state.power.is_some();
+                        if screen.is_fullscreen || screen.bar_state.power.is_none() {
+                            continue;
+                        }
+                        // The control centre shows it too.
+                        screen.dirty |= screen.session.wanted;
+                        screen.beat = true;
                     }
                 }
             }
@@ -5719,6 +5908,13 @@ impl App {
                 }
                 self.hover(now);
             }
+            Event::Timer(TIMER_NUMBERS) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
+                }
+                self.show_app_numbers(hotkeys::win_held());
+            }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
@@ -5726,6 +5922,20 @@ impl App {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
             Event::Workspace(index) => desktops::go_to(index),
+            Event::AppKey { index, new } => self.app_key(index, new),
+            Event::WinKey(down) => {
+                // SAFETY: One-shot timer on our own window.
+                unsafe {
+                    if down {
+                        SetTimer(Some(self.control), TIMER_NUMBERS, 350, None);
+                    } else {
+                        let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
+                    }
+                }
+                if !down {
+                    self.show_app_numbers(false);
+                }
+            }
             Event::VolumeKey(0) => {
                 self.perform(Action::ToggleMute);
                 self.show_osd();
@@ -6067,6 +6277,7 @@ impl App {
                         self.drop_old_wallpaper();
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
+                    self.rest_at = Some(now + REST_AFTER);
                     // The animated one it replaces can go now.
                     self.wall_reading = None;
                     self.sync_live();
@@ -6080,6 +6291,8 @@ impl App {
                     if self.state.wallpaper.as_ref().map(|(n, _)| *n) == Some(number) {
                         self.forget_subject();
                         self.state.subject = Some((number, image.map(Arc::new)));
+                        // Looking for it took a lot of memory.
+                        self.rest_at = Some(now + REST_AFTER);
                         self.mark_desks_dirty();
                     }
                 }
@@ -6354,6 +6567,27 @@ impl App {
         }
     }
 
+    /// A while after the last panel closed, the memory they took goes back
+    /// to Windows: the pictures Direct2D and the graphics driver keep in
+    /// case they are drawn again, and the holes in the heap.
+    fn rest(&mut self) {
+        let now = Instant::now();
+        let open = self.state.overlay.is_some()
+            || self.screens.iter().any(|s| {
+                s.launcher.wanted || s.dashboard.wanted || s.session.wanted || s.animating(now)
+            });
+        if open {
+            self.rest_at = Some(now + REST_AFTER);
+        } else if self.rest_at.is_some_and(|at| now >= at) {
+            self.rest_at = None;
+            // A video needs what it has.
+            if self.live.is_none() {
+                self.gpu.rest();
+            }
+            norbanner_shell::power::release_heap();
+        }
+    }
+
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
         self.timer_tick(Instant::now());
@@ -6394,6 +6628,7 @@ impl App {
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
         }
+        self.rest();
         self.keep_spectrum();
         // The volume mixer's list, kept fresh (it paces itself).
         self.mixer_tick();
@@ -6475,6 +6710,10 @@ impl App {
                     }
                 }
             }
+        }
+        // A release of the Windows key the hook missed (the lock screen).
+        if self.state.app_numbers && !hotkeys::win_held() {
+            self.show_app_numbers(false);
         }
         self.refresh_keyboard();
         // Hand edits to shell.json apply live.
@@ -6705,6 +6944,10 @@ impl App {
                 }
             });
             let free_for = |own: BarSpot| spot.is_none_or(|s| s == own);
+            // The control centre that a click keeps open, or with one of its
+            // sliders held, stays: nothing opens over it.
+            let centre_stays =
+                screen.session.wanted && (screen.session_pinned || screen.drag.is_some());
             // The keyboard languages stay while the pointer is over them (or
             // their indicator), and a moment longer.
             if screen.keyboard.wanted {
@@ -6740,7 +6983,8 @@ impl App {
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
                     || screen.keyboard.wanted
-                    || screen.launcher.wanted;
+                    || screen.launcher.wanted
+                    || centre_stays;
                 let want = (over_button || over_bubble) && !panel_open && !carrying;
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
@@ -6781,7 +7025,8 @@ impl App {
             let panel_open = screen.wifi.wanted
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
-                || screen.keyboard.wanted;
+                || screen.keyboard.wanted
+                || centre_stays;
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {
@@ -6976,7 +7221,7 @@ impl App {
         let mut animating = false;
         for screen in &mut self.screens {
             let moving = screen.animating(now);
-            if !(screen.dirty || screen.tick || moving) {
+            if !(screen.dirty || screen.tick || screen.beat || moving) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
@@ -7122,12 +7367,15 @@ impl App {
             self.state.avatar.is_some() && self.screens.iter().any(|s| s.bar_state.power.is_some());
         for (timer, want, running, every) in [
             (TIMER_POLL, poll, &mut self.poll_running, 33),
-            (TIMER_AVATAR, avatar, &mut self.avatar_running, 40),
+            (TIMER_AVATAR, avatar, &mut self.avatar_running, AVATAR_EVERY),
         ] {
             if want == *running {
                 continue;
             }
             *running = want;
+            if timer == TIMER_AVATAR {
+                self.avatar_rests = false;
+            }
             // SAFETY: Starts or stops a timer on our own window.
             unsafe {
                 if want {
@@ -7143,7 +7391,7 @@ impl App {
         let now = Instant::now();
         self.screens
             .iter()
-            .any(|s| s.dirty || s.tick || s.animating(now))
+            .any(|s| s.dirty || s.tick || s.beat || s.animating(now))
             || self.desk_wants_frame()
     }
 }

@@ -143,6 +143,19 @@
     opacity:.75;transition:opacity .15s ease, width .15s ease;
   }
   .franja:hover i{opacity:1;width:64px}
+  /* Aviso de descarga (ft.17) */
+  .aviso{
+    position:absolute;left:10px;right:10px;bottom:6px;z-index:5;
+    padding:5px 10px;border-radius:99px;text-align:center;
+    font-size:11px;font-weight:700;color:#fff;
+    background:linear-gradient(135deg,var(--azul-tony),#0077FF);
+    box-shadow:0 4px 14px rgba(0,0,0,.35);
+    opacity:0;pointer-events:none;transform:translateY(4px);
+    transition:opacity .18s ease, transform .18s ease;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .aviso.visible{opacity:1;transform:none}
+  .aviso.error{background:linear-gradient(135deg,var(--rojo-tony),#B30D0D)}
   body.oculta .barra{display:none}
   body.oculta .franja{display:flex}
 </style>
@@ -189,6 +202,7 @@
     </button>
   </header>
 
+  <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
   <div class="franja" id="franja" title="Mostrar la barra" aria-label="Mostrar la barra"><i></i></div>
 
 <script>
@@ -331,6 +345,27 @@ btnZoom100.addEventListener("click", () => cambiarZoom(100));
 
 document.getElementById("btn-navegador").addEventListener("click", () => {
   if (estado.url) Promise.resolve(host.abrirUrl(estado.url)).catch(() => {});
+});
+
+
+/* ── Aviso de descarga (ft.17): el shell avisa inicio/fin ─────────── */
+const elAviso = document.getElementById("aviso");
+let temporizadorAviso = null;
+window.addEventListener("norbannerft-descarga", (e) => {
+  const d = e.detail || {};
+  const nombre = d.nombre || "archivo";
+  elAviso.textContent =
+    d.estado === "completada" ? "Descargado en Descargas: " + nombre :
+    d.estado === "error"      ? "La descarga falló: " + nombre :
+                                "Descargando: " + nombre;
+  elAviso.classList.toggle("error", d.estado === "error");
+  elAviso.classList.add("visible");
+  mostrarBarra(true);
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => {
+    elAviso.classList.remove("visible");
+    ocultarBarra();
+  }, d.estado === "iniciada" ? 2500 : 4500);
 });
 
 /* ── Arranque: el shell manda el estado real ───────────────────────── */

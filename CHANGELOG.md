@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.3+ft.17] — Norbanner ft TonyMorony
+
+### Español
+
+- **Fusión upstream 0.2.1–0.2.3** (aprobada por Tony conociendo las
+  notas): menos procesador y memoria en reposo; Win+1…9 cambia
+  entre aplicaciones de la barra, espacios de trabajo a
+  Ctrl+Win+número, contadores de ventanas, iconos más claros y
+  paneles que no se montan; letras palabra por palabra desde tres
+  servicios con elección de servidor por canción. Todo el fork se
+  conserva: plugins e instancias, *Aplicación* nativa, mascota,
+  Hibernar, tema Nova.
+- **Enlaces y descargas del widget Página web**: clic en un enlace
+  en ventana nueva no hacía nada (wry marcaba el evento como
+  manejado sin abrir nada) y las descargas no tenían destino ni
+  aviso. Ahora el enlace normal navega en el widget, el de ventana
+  nueva (`target=_blank`, `window.open`, Ctrl/clic medio) abre en
+  el navegador del sistema, y las descargas bajan a la carpeta
+  Descargas con aviso al terminar. Solo esquemas http/https/mailto.
+
 ## [0.2.0+ft.16] — Norbanner ft TonyMorony
 
 ### Español
@@ -315,6 +335,52 @@ copia la sección de la versión que se publica a la release de GitHub.
   redraw performance.
 
 ## [0.1.96] — upstream
+## [0.2.3]
+
+### English
+
+- **Lyrics word by word, for real**: LRCLIB, Unison and Better Lyrics are now asked at once, and the one that knows when each word is sung wins, as long as it fits the same recording. Before, the words were nearly always estimated from the line.
+- **Lyrics for more YouTube videos**: titles such as "Artist - Song (Lyrics)" are understood whoever uploaded them, and so are channels such as "ArtistVEVO".
+- **Choose where the lyrics come from**: right-click the lyrics → Lyrics source. It lists the services that have that song and how each is timed, and looks it up again if you ask. Your choice is kept for that song; the others stay automatic.
+- **What is sent**: with the lyrics on, the song's title, artist, album and length now always go to the three services, not only to LRCLIB first.
+
+### Español
+
+- **Letras palabra por palabra, de verdad**: ahora se pregunta a la vez a LRCLIB, Unison y Better Lyrics, y gana el que sabe cuándo se canta cada palabra, siempre que cuadre con la misma grabación. Antes las palabras casi siempre se calculaban a partir de la línea.
+- **Letras en más vídeos de YouTube**: entiende títulos como «Artista - Canción (Letra)» los suba quien los suba, y canales como «ArtistaVEVO».
+- **Elige de dónde sale la letra**: clic derecho sobre la letra → Servidor de la letra. Muestra los servicios que tienen esa canción y cómo la sincroniza cada uno, y la busca otra vez si se lo pides. Tu elección se guarda para esa canción; las demás siguen en automático.
+- **Qué se envía**: con las letras activadas, el título, el artista, el álbum y la duración de la canción van ahora siempre a los tres servicios, no solo primero a LRCLIB.
+
+## [0.2.2]
+
+### English
+
+- **Win + 1 … 9 switch apps**, in the order of the bar. Once more brings the next window of that app, or minimizes it if it has only one; with Shift it opens another window. Hold Win and each icon shows its number.
+- **Workspaces moved to Ctrl + Win + number**: Win + number used to switch them.
+- **How many windows each app has**: a small counter on its icon when there is more than one.
+- **Clearer bar icons**: open apps stand out with their own background and a dot on the edge, closed ones are dimmed, and icons grow a little under the pointer.
+- **Panels no longer pile up**: with the control centre open, moving over the bar doesn't open the background apps or the window previews on top of it. Clicking the background apps, the battery or the keyboard language closes it and opens theirs.
+
+### Español
+
+- **Win + 1 … 9 cambian de aplicación**, en el orden de la barra. Si lo repites pasa a la siguiente ventana de esa app, o la minimiza si solo tiene una; con Shift abre otra ventana. Mantén Win y cada icono muestra su número.
+- **Los espacios de trabajo pasan a Ctrl + Win + número**: antes se cambiaban con Win + número.
+- **Cuántas ventanas tiene cada app**: un contador pequeño en su icono cuando hay más de una.
+- **Iconos de la barra más claros**: las apps abiertas destacan con su propio fondo y un punto en el borde, las cerradas se ven más tenues, y los iconos crecen un poco bajo el ratón.
+- **Los paneles ya no se montan**: con el panel de control abierto, pasar el ratón por la barra no abre encima las aplicaciones en segundo plano ni las vistas de las ventanas. Un clic en las aplicaciones en segundo plano, la batería o el idioma del teclado lo cierra y abre el suyo.
+
+## [0.2.1]
+
+### English
+
+- **Much less processor while nothing happens**: about a third of what 0.2.0 used, measured with the same settings. Your picture's heartbeat on the bar redrew the whole screen, and now redraws only itself; looking whether Wallpaper Engine is open no longer goes through every program each time.
+- **Less memory**: the depth clock no longer keeps a second full-size copy of the wallpaper, gradients are reused instead of made again for every frame, and what the panels, the gallery and the welcome took goes back to Windows shortly after they close.
+
+### Español
+
+- **Mucho menos procesador cuando no pasa nada**: cerca de un tercio de lo que gastaba la 0.2.0, medido con los mismos ajustes. El latido de tu foto en la barra redibujaba la pantalla entera, y ahora solo se redibuja ella; mirar si Wallpaper Engine está abierto ya no recorre todos los programas cada vez.
+- **Menos memoria**: el reloj con profundidad ya no guarda una segunda copia del fondo a tamaño completo, los degradados se reutilizan en lugar de crearse en cada fotograma, y lo que ocuparon los paneles, la galería y la bienvenida vuelve a Windows poco después de cerrarse.
+
 ## [0.2.0]
 
 ### English

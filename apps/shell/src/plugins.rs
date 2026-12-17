@@ -85,7 +85,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 use wry::{
-    PageLoadEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder,
+    NewWindowResponse, PageLoadEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -1338,10 +1338,24 @@ impl PluginHost {
             let sender = self.outbox.clone();
             let plugin = manifest.id.clone();
             let instancia_ipc = instancia.clone();
+            let sender_descarga = self.outbox.clone();
+            let plugin_descarga = manifest.id.clone();
+            let instancia_descarga = instancia.clone();
+            let sender_fin = self.outbox.clone();
+            let plugin_fin = manifest.id.clone();
+            let instancia_fin = instancia.clone();
             let built = WebViewBuilder::new()
                 .with_transparent(true)
                 .with_html(html)
                 .with_initialization_script(&bridge)
+                .with_navigation_handler(navegacion)
+                .with_new_window_req_handler(ventana_nueva)
+                .with_download_started_handler(move |uri, path| {
+                    descarga_iniciada(&sender_descarga, &plugin_descarga, &instancia_descarga, &uri, path)
+                })
+                .with_download_completed_handler(move |uri, path, success| {
+                    descarga_terminada(&sender_fin, &plugin_fin, &instancia_fin, &uri, path, success)
+                })
                 .with_ipc_handler(move |request: wry::http::Request<String>| {
                     let _ = sender.send((
                         plugin.clone(),
@@ -1392,9 +1406,23 @@ impl PluginHost {
             let sender = self.outbox.clone();
             let plugin = manifest.id.clone();
             let instancia_pagina = instancia.clone();
+            let sender_descarga = self.outbox.clone();
+            let plugin_descarga = manifest.id.clone();
+            let instancia_descarga = instancia.clone();
+            let sender_fin = self.outbox.clone();
+            let plugin_fin = manifest.id.clone();
+            let instancia_fin = instancia.clone();
             let built = WebViewBuilder::new_with_web_context(context)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
+                .with_navigation_handler(navegacion)
+                .with_new_window_req_handler(ventana_nueva)
+                .with_download_started_handler(move |uri, path| {
+                    descarga_iniciada(&sender_descarga, &plugin_descarga, &instancia_descarga, &uri, path)
+                })
+                .with_download_completed_handler(move |uri, path, success| {
+                    descarga_terminada(&sender_fin, &plugin_fin, &instancia_fin, &uri, path, success)
+                })
                 .with_on_page_load_handler(move |event, cargada| {
                     if matches!(event, PageLoadEvent::Finished) {
                         let message = serde_json::json!({
@@ -1504,6 +1532,17 @@ impl PluginHost {
                 }
                 continue;
             }
+            if metodo == "_descarga" {
+                let view = &self.views[index];
+                if let Some(webview) = &view.webview {
+                    let script = format!(
+                        "window.dispatchEvent(new CustomEvent('norbannerft-descarga', {{detail: {}}}));",
+                        args
+                    );
+                    let _ = webview.evaluate_script(&script);
+                }
+                continue;
+            }
             let result = if metodo == "vistaWeb" {
                 vista_web(&mut self.views[index], &args)
             } else {
@@ -1527,6 +1566,170 @@ impl PluginHost {
 
 fn es_http(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Schemes a page may hand to the system browser (ft.17). Anything
+/// else (file:, ms-*:, custom protocols) is refused and logged, so a
+/// page in a widget cannot launch local programs.
+fn es_seguro_externo(url: &str) -> bool {
+    es_http(url) || url.starts_with("mailto:")
+}
+
+/// Opens `url` in the user's default browser / mail client.
+fn abrir_externo(url: &str) -> bool {
+    if !es_seguro_externo(url) {
+        norbanner_shell::log::line(&format!(
+            "plugin web: enlace rechazado (esquema no seguro): {url}"
+        ));
+        return false;
+    }
+    norbanner_shell::log::line(&format!("plugin web: abriendo en el navegador: {url}"));
+    Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn()
+        .is_ok()
+}
+
+/// New-window requests (ft.17): `target=_blank`, `window.open`
+/// without size, Ctrl+click and middle click go to the system
+/// browser. A sized popup is a login flow (OAuth): it stays a real
+/// WebView2 popup sharing the profile, or the login would land in
+/// the browser and never come back to the widget. Before ft.17 no
+/// handler was set and wry marked the event handled without opening
+/// anything — links in muse.ai did nothing.
+fn ventana_nueva(url: String, features: wry::NewWindowFeatures) -> NewWindowResponse {
+    if features.size.is_some() && es_http(&url) {
+        norbanner_shell::log::line(&format!(
+            "plugin web: popup con tamaño (login), ventana WebView2: {url}"
+        ));
+        return NewWindowResponse::Allow;
+    }
+    abrir_externo(&url);
+    NewWindowResponse::Deny
+}
+
+/// Normal navigation stays in the widget; `mailto:` goes out and
+/// unknown schemes are refused instead of failing silently.
+fn navegacion(url: String) -> bool {
+    if es_http(&url)
+        || url.starts_with("about:")
+        || url.starts_with("blob:")
+        || url.starts_with("data:")
+    {
+        return true;
+    }
+    if url.starts_with("mailto:") {
+        abrir_externo(&url);
+        return false;
+    }
+    norbanner_shell::log::line(&format!(
+        "plugin web: navegación rechazada (esquema no seguro): {url}"
+    ));
+    false
+}
+
+/// Where a download lands: the user's Downloads folder, keeping the
+/// suggested file name and never overwriting (`name (1).exe`).
+fn destino_descarga(sugerido: &Path) -> PathBuf {
+    let carpeta = norbanner_shell::system::downloads_folder()
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+        .or_else(|| {
+            std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    let nombre = sugerido
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "descarga".into());
+    let mut destino = carpeta.join(&nombre);
+    if destino.exists() {
+        let (tallo, extension) = match nombre.rsplit_once('.') {
+            Some((t, e)) if !t.is_empty() => (t.to_string(), format!(".{e}")),
+            _ => (nombre.clone(), String::new()),
+        };
+        for n in 1..1000 {
+            destino = carpeta.join(format!("{tallo} ({n}){extension}"));
+            if !destino.exists() {
+                break;
+            }
+        }
+    }
+    destino
+}
+
+/// Tells the control bar about a download so it can show the aviso.
+fn avisar_descarga(
+    sender: &Sender<(String, String, String)>,
+    plugin: &str,
+    instancia: &str,
+    estado: &str,
+    nombre: &str,
+) {
+    let message = serde_json::json!({
+        "id": 0, "metodo": "_descarga",
+        "args": { "estado": estado, "nombre": nombre },
+    })
+    .to_string();
+    let _ = sender.send((plugin.to_string(), instancia.to_string(), message));
+}
+
+
+/// DownloadStarting (ft.17): real destination in Downloads, log and
+/// aviso in the bar. Before, downloads had no destination handling
+/// and no feedback — clicking a download link did nothing visible.
+fn descarga_iniciada(
+    sender: &Sender<(String, String, String)>,
+    plugin: &str,
+    instancia: &str,
+    uri: &str,
+    path: &mut PathBuf,
+) -> bool {
+    if !(es_http(uri) || uri.starts_with("blob:") || uri.starts_with("data:")) {
+        norbanner_shell::log::line(&format!(
+            "plugin web: descarga rechazada (esquema no seguro): {uri}"
+        ));
+        return false;
+    }
+    *path = destino_descarga(path);
+    let nombre = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    norbanner_shell::log::line(&format!(
+        "plugin web: descarga iniciada {uri} -> {}",
+        path.display()
+    ));
+    avisar_descarga(sender, plugin, instancia, "iniciada", &nombre);
+    true
+}
+
+fn descarga_terminada(
+    sender: &Sender<(String, String, String)>,
+    plugin: &str,
+    instancia: &str,
+    uri: &str,
+    path: Option<PathBuf>,
+    success: bool,
+) {
+    let nombre = path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    norbanner_shell::log::line(&format!(
+        "plugin web: descarga {} {uri} -> {}",
+        if success { "completada" } else { "fallida" },
+        path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+    ));
+    avisar_descarga(
+        sender,
+        plugin,
+        instancia,
+        if success { "completada" } else { "error" },
+        &nombre,
+    );
 }
 
 /// Current `tipo: "web"` state, as the control bar sees it.

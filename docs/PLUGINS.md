@@ -213,7 +213,19 @@ NorbannerFt.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 Ocultar la barra la colapsa a una franja de 14 px y la página ocupa
 toda la tarjeta; tu HTML debe pintar esa franja (p. ej. una pastilla) y
 pedir `barraTemporal` al pasar el puntero. La franja nativa de agarre
-del shell sigue arriba para mover el widget. El plugin *Página web*
+del shell sigue arriba para mover el widget.
+
+**Enlaces y descargas (ft.17).** En la vista web, un enlace normal
+navega dentro del widget; uno en ventana nueva (`target=_blank`,
+`window.open` sin tamaño, Ctrl+clic, clic medio) abre en el
+navegador del sistema; un popup con tamaño (flujo de login OAuth)
+queda como ventana WebView2 compartiendo el perfil, para que la
+sesión vuelva al widget. Las descargas bajan a la carpeta Descargas
+del usuario con su nombre (sin sobrescribir: `nombre (1).exe`) y la
+barra avisa al iniciar y al terminar; el shell también dispara el
+evento `norbannerft-descarga` (`{estado, nombre}`) en la barra.
+Solo se abren esquemas `http`/`https`/`mailto`; cualquier otro se
+rechaza y queda en el log. El plugin *Página web*
 incluido es la referencia completa de este modo.
 
 ### 3.2 Plugins tipo `app`: una aplicación instalada en la tarjeta (ft.11, nativo desde ft.15)

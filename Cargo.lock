@@ -1997,9 +1997,9 @@ dependencies = [
 
 [[package]]
 name = "muda"
-version = "0.22.2"
+version = "0.22.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e7609cfd65ff44fcff6158e8213370778297a978c1bc0633be63a79b8900a73"
+checksum = "a5073c48b89ec3e90a41614d8cce4872454709a1247ff1dd7e78796fd7ff6343"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -2077,11 +2077,11 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 
 [[package]]
 name = "norbanner-ft"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-ft-settings"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-shell"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-theme"
-version = "0.2.0+ft.16"
+version = "0.2.3+ft.17"
 dependencies = [
  "material-colors",
  "serde",
