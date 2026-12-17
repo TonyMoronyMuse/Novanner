@@ -4,8 +4,13 @@
 //! with a `manifest.json` and an HTML entry point. A desktop widget of
 //! kind `plugin` names the folder in its `plugin` field; the shell draws
 //! the native card and its grip strip, and this host keeps a WebView2
-//! overlay window (owned by the desktop layer, so it sits just in front
-//! of the desktop and behind applications) over the rest of the card.
+//! overlay window over the rest of the card. The overlay is *unowned*
+//! and activatable (ft.10): clicking it gives the WebView2 real
+//! keyboard focus, and because no desktop layer owns it, activating it
+//! cannot raise a full-screen layer and leave a monitor black (ft.9's
+//! `WS_EX_NOACTIVATE` fixed the black monitor but killed typing). While
+//! it is not the foreground window it is sunk back to just in front of
+//! its desktop layer, behind applications.
 //! While the desktop is edited or covered, overlays hide and the native
 //! placeholder shows, so dragging and resizing stay native.
 //!
@@ -46,9 +51,11 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW,
-            SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
-            WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT,
+            GW_HWNDPREV, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
+            RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WNDCLASSW, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
         },
     },
     core::{PCWSTR, w},
@@ -307,7 +314,9 @@ pub struct Desired {
     pub instancia: String,
     /// Overlay rectangle in physical virtual-screen pixels.
     pub rect: (i32, i32, i32, i32),
-    /// The desktop layer that owns the overlay.
+    /// The desktop layer this card belongs to: identity and z-order
+    /// anchor only — since ft.10 it is NOT the overlay's Win32 owner,
+    /// so activating the overlay cannot raise the full-screen layer.
     pub owner: HWND,
     pub visible: bool,
     /// DPI scale of that desktop, to size the web control bar.
@@ -355,6 +364,15 @@ unsafe extern "system" fn plugin_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_ACTIVATE {
+        // Fork ft.10: focus/activation trail for the log, so a typing
+        // or black-monitor report can be told from Tony's log alone.
+        norbanner_shell::log::line(&format!(
+            "plugin overlay {:#x}: {}",
+            hwnd.0 as isize,
+            if wparam.0 == 0 { "deactivated" } else { "activated (keyboard focus)" }
+        ));
+    }
     // SAFETY: plain default handling; the web view is a child window.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -519,6 +537,9 @@ impl PluginHost {
                     );
                 }
             }
+            if view.visible {
+                sink_above_desk(view);
+            }
         }
         if tema_json != self.tema_json {
             self.tema_json = tema_json.to_string();
@@ -535,18 +556,20 @@ impl PluginHost {
     fn create(&mut self, manifest: &Manifest, want: &Desired, tema_json: &str) -> Option<View> {
         register_class();
         let (x, y, w, h) = want.rect;
-        // SAFETY: a popup owned by the desktop layer; destroyed with the
-        // view. Owned windows stay in front of their owner (the desktop)
-        // and behind applications.
+        // SAFETY: an unowned popup; destroyed with the view.
         let hwnd = unsafe {
             let instance = GetModuleHandleW(None).ok()?;
-            // WS_EX_NOACTIVATE (fork ft.9): clicking a web widget must
-            // not activate this overlay, or Windows raises its owner —
-            // the full-screen desktop layer — and that monitor can be
-            // left black until the next click. The WebView2 child still
-            // takes keyboard focus on click, so typing keeps working.
+            // Fork ft.10: NO owner and NO WS_EX_NOACTIVATE. ft.9's
+            // NOACTIVATE stopped the black monitor but also stopped
+            // the WebView2 child from ever taking keyboard focus
+            // (Tony could not type in web widgets). Unowned, clicking
+            // activates only this overlay — there is no full-screen
+            // desktop layer for Windows to raise with it — and
+            // `sink_above_desk` puts it back just in front of its
+            // desktop layer once it stops being the foreground.
+            // WS_EX_TOOLWINDOW keeps it out of the taskbar/Alt-Tab.
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW,
                 CLASS,
                 w!("Norbanner ft TonyMorony plugin"),
                 WS_POPUP,
@@ -554,7 +577,7 @@ impl PluginHost {
                 y,
                 w.max(1),
                 h.max(1),
-                Some(want.owner),
+                None,
                 None,
                 Some(instance.into()),
                 None,
@@ -810,9 +833,44 @@ fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Va
     Ok(estado_vista_web(view))
 }
 
+/// Fork ft.10: an unowned overlay rises when clicked (that is what
+/// gives the WebView2 keyboard focus), so once it is no longer the
+/// foreground window, sink it back to just in front of its desktop
+/// layer — behind applications, like a desktop widget. While it IS
+/// the foreground (Tony typing in the page or the URL bar) it stays
+/// where activation put it. Cheap check first: already sitting
+/// directly in front of the layer means nothing to do.
+fn sink_above_desk(view: &View) {
+    // SAFETY: read-only queries plus z-order of our own window.
+    unsafe {
+        if GetForegroundWindow() == view.hwnd {
+            return;
+        }
+        if GetWindow(view.hwnd, GW_HWNDNEXT).ok() == Some(view.owner) {
+            return;
+        }
+        // Insert below whatever currently sits in front of the layer,
+        // which lands the overlay directly in front of the layer. A
+        // topmost neighbour (or none) means the top of the normal band.
+        let above = GetWindow(view.owner, GW_HWNDPREV).ok().filter(|w| {
+            *w != view.hwnd
+                && GetWindowLongPtrW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
+        });
+        let _ = SetWindowPos(
+            view.hwnd,
+            Some(above.unwrap_or(HWND_TOP)),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 fn place(view: &View) {
     let (x, y, w, h) = view.rect;
-    // SAFETY: our own window; z-order untouched (owned by the desktop).
+    // SAFETY: our own window; z-order handled by `sink_above_desk`.
     unsafe {
         let _ = SetWindowPos(
             view.hwnd,

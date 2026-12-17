@@ -6,6 +6,23 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.10] — Norbanner ft TonyMorony
+
+### Español
+
+- **Teclado de vuelta en los widgets de página web, sin que vuelva el
+  monitor negro**: el arreglo de ft.9 (`WS_EX_NOACTIVATE`) impedía que
+  el WebView2 recibiera foco de teclado y no se podía escribir dentro
+  del widget. Ahora el overlay del plugin no tiene dueña (sin owner)
+  y sí se activa: el clic le da foco real a la página y a la barra
+  URL, y como ya no hay capa de escritorio de pantalla completa que
+  Windows levante con él, ningún monitor queda negro. Cuando el
+  widget deja de ser el primer plano, el overlay se hunde de nuevo
+  justo delante de su capa de escritorio, detrás de las aplicaciones.
+  Se quedan el repintado entero al cambiar de monitor y el present
+  ocluido de ft.9, y el log registra la activación del overlay
+  (`plugin overlay ...: activated/deactivated`).
+
 ## [0.2.0+ft.9] — Norbanner ft TonyMorony
 
 ### Español
