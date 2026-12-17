@@ -48,7 +48,7 @@ use windows::{
         UI::WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW,
             SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
-            WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+            WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
     core::{PCWSTR, w},
@@ -540,8 +540,13 @@ impl PluginHost {
         // and behind applications.
         let hwnd = unsafe {
             let instance = GetModuleHandleW(None).ok()?;
+            // WS_EX_NOACTIVATE (fork ft.9): clicking a web widget must
+            // not activate this overlay, or Windows raises its owner —
+            // the full-screen desktop layer — and that monitor can be
+            // left black until the next click. The WebView2 child still
+            // takes keyboard focus on click, so typing keeps working.
             CreateWindowExW(
-                WS_EX_TOOLWINDOW,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS,
                 w!("Norbanner ft TonyMorony plugin"),
                 WS_POPUP,

@@ -185,6 +185,7 @@ fn frame_cost() -> Result<()> {
                         drop_fence: None,
                         drop_fade: 0.0,
                         palettes: (palette, palette, true),
+                        plugins: &[],
                     },
                 );
             });
@@ -280,6 +281,7 @@ fn frame_cost() -> Result<()> {
                         drop_fence: None,
                         drop_fade: 0.0,
                         palettes,
+                        plugins: &[],
                     };
                     widgets::draw(&mut ui, bounds, &all, widgets::DeskView::default(), extras);
                 } else {

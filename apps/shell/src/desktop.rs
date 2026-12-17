@@ -45,6 +45,13 @@ use crate::{
 pub enum Grab {
     Move,
     Resize,
+    /// A clock's date, apart from it: moved, and sized.
+    Date,
+    DateSize,
+    /// Picks its colour on the wheel, at this brightness.
+    Wheel(f32),
+    /// Picks its colour's brightness, with its hue and saturation.
+    Shade(f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +190,13 @@ impl DesktopLayer {
         self.surface.resize(gpu, w as u32, h as u32)?;
         self.dirty = true;
         Ok(())
+    }
+
+    /// Fork ft.9: the next frame is drawn whole (focus moved between
+    /// monitors; a parts-only present could leave the monitor black).
+    pub fn invalidate(&mut self) {
+        self.surface.invalidate();
+        self.dirty = true;
     }
 
     pub fn logical_size(&self) -> (f32, f32) {

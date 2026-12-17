@@ -9,7 +9,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use norbanner_shell::{
@@ -190,6 +190,14 @@ impl KeyboardView {
     }
 }
 
+/// The control centre's timer, running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Countdown {
+    pub ends: Instant,
+    /// How long it was asked for, with the minutes added since.
+    pub total: Duration,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -201,6 +209,9 @@ pub struct SystemState {
     /// The charger was just plugged in (`true`) or out, and when: the
     /// battery's short animation and notice. Only real changes set it.
     pub plug: Option<(bool, Instant)>,
+    pub timer: Option<Countdown>,
+    /// The timer ended: when, and how many minutes it was.
+    pub timer_done: Option<(Instant, u64)>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
@@ -252,6 +263,8 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// The one it took the place of, while it fades in over it.
+    pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
     /// What stands out in that wallpaper, cut out of it, for the depth
     /// clock, with the wallpaper's number; no picture when nothing does.
     pub subject: Option<(u32, Option<Arc<IconImage>>)>,
@@ -274,9 +287,14 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
-    /// Wallpaper Engine runs: its (moving) wallpaper has priority and shows
+    /// Wallpaper Engine shows one: its (moving) wallpaper has priority and shows
     /// through Norbanner's desktop.
     pub engine: bool,
+    /// The animated wallpaper (a GIF, a video) has a frame on the desktop:
+    /// the still one is not drawn under it.
+    pub live: bool,
+    /// What was just done, or why it could not be.
+    pub notice: Option<crate::modules::notice::Notice>,
     /// How that update is going.
     pub update_status: crate::modules::update::UpdateStatus,
 }

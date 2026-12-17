@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.1.96+ft.8** (base Norbanner 0.1.96).
+Versión del fork: **0.2.0+ft.9** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
 
 ## Convivencia con el Norbanner original
 
@@ -135,12 +135,18 @@ la versión nueva; solo con su aprobación se fusionan en el fork, resolviendo
 conflictos con plugins/mascota/branding, y la base de versión sube en
 consecuencia (p. ej. `0.1.94+ft.N`).
 
-- **Pendiente por decisión de Tony** (2026-12-16): upstream **0.1.97**
-  (efecto profundidad como interruptor para cualquier reloj, inspector
-  más pequeño) se le reportó, pero tras un aviso de seguridad al traer
-  el código decidió **no fusionarla por ahora**. La ft.8 va sobre la
-  base 0.1.96 sin código upstream nuevo.
-- Base actual: **0.1.96** (reloj detrás del sujeto del wallpaper, aprobado por Tony y fusionado en ft.7). Antes: 0.1.95 + `e0e0d9b` (rendimiento con música, aprobado por Tony e incluido en ft.6). Antes: 0.1.95, commit `7ce11be` (2026-12-16), fusionada en ft.5 con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota. Conflictos: la página Plugins upstream chocaba con nuestra pestaña Plugins ft (sección y claves i18n renombradas a `pluginsft`/`pluginsFt*`; la upstream queda como **Plugins**) y el `variant` por defecto se quedó en `vibrant` (tema Nova).
+- **Fusionado hasta 0.2.0 en ft.9** (2026-12-17): Tony aprobó
+  expresamente fusionar 0.1.97→0.2.0 (profundidad como interruptor,
+  fecha movible, centro de control con temporizador, fondos
+  vídeo/GIF/Wallpaper Engine, galería `>wallpaper`, atajos propios,
+  finalizar tarea, carpetas de cristal), incluida la 0.1.97 que el
+  2026-12-16 había dejado en espera tras un aviso de seguridad.
+  Conflictos: centro de control (Hibernar quedó como quinto botón,
+  atenuado si Windows lo tiene apagado), Settings reorganizado
+  (Plugins ft sigue en la navegación), inspector nuevo (`DeskView`
+  volvió a ser `Copy`; los plugins viajan en `DeskExtras`), comandos
+  del lanzador (`>grupo` y `>hibernate` en el catálogo nuevo).
+- Base actual: **0.2.0**. Antes: 0.1.96 (reloj detrás del sujeto del wallpaper, aprobado por Tony y fusionado en ft.7). Antes: 0.1.95 + `e0e0d9b` (rendimiento con música, aprobado por Tony e incluido en ft.6). Antes: 0.1.95, commit `7ce11be` (2026-12-16), fusionada en ft.5 con aprobación de Tony conservando plugins, tema Nova, branding, convivencia y la mascota. Conflictos: la página Plugins upstream chocaba con nuestra pestaña Plugins ft (sección y claves i18n renombradas a `pluginsft`/`pluginsFt*`; la upstream queda como **Plugins**) y el `variant` por defecto se quedó en `vibrant` (tema Nova).
 - Revisado de nuevo 2026-12-16 para ft.4: upstream sigue en **0.1.94**
   (`f337342`), sin commits nuevos; nada que fusionar.
 - Revisado 2026-12-16: upstream va en **0.1.94** (commit `f337342`,

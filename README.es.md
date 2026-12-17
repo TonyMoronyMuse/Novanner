@@ -48,8 +48,10 @@ código.
 - **Burbuja de apps en segundo plano.** Los iconos ocultos de la bandeja en
   una burbuja pequeña, solo iconos, con menú de clic derecho para abrir la
   app, mostrarla en su carpeta o cerrarla.
-- **Menú de sesión** (botón de apagado): cerrar sesión, apagar, suspender y
-  reiniciar, navegable con el teclado.
+- **Centro de control** (tu foto en la barra, al pasar el puntero o con un
+  clic): Wi-Fi, lo que suena, brillo y volumen, captura, silenciar, Bluetooth,
+  ajustes, un temporizador, y bloquear, suspender, reiniciar, apagar y cerrar
+  sesión, navegable con el teclado. En la barra solo queda la batería.
 - **Deslizadores de volumen y brillo** en el borde derecho cuando cambia el
   nivel o al pasar el puntero. El brillo funciona en monitores externos por
   DDC/CI.
@@ -72,7 +74,7 @@ módulos de Caelestia están hechos y cuáles vienen después.
 
 Norbanner puede reemplazar el escritorio de Windows por el suyo, dibujado en
 la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
-Paneles → *Escritorio*.
+*Escritorio*.
 
 - **Tus iconos, sincronizados.** Los archivos y accesos directos de la
   carpeta Escritorio con sus iconos reales, partiendo de la disposición que

@@ -289,6 +289,13 @@ impl Gpu {
             // SAFETY: Presents the frame just drawn.
             None => unsafe { surface.swapchain.Present(sync, DXGI_PRESENT(0)) },
         };
+        // An occluded present (the monitor was covered, or the surface
+        // lost its place in composition) may leave the buffers black or
+        // stale: forget the still content so the next frame is whole,
+        // never parts over a black buffer (fork ft.9, black monitor).
+        if shown.0 == 0x087A_0001 {
+            surface.invalidate();
+        }
         shown.ok().context("could not present")?;
         Ok(())
     }
@@ -416,6 +423,12 @@ impl Surface {
     /// it was. `fresh`: something else changed too. There are two buffers,
     /// used in turns: both must hold the still content first, drawn at
     /// nearly the same moment.
+    /// Forgets the still content both buffers were assumed to hold, so
+    /// the next frames are drawn whole again.
+    pub fn invalidate(&mut self) {
+        self.steady = 0;
+    }
+
     pub fn in_parts(&mut self, fresh: bool, parts: &[RECT]) -> bool {
         let now = std::time::Instant::now();
         if fresh || parts.is_empty() || self.parts != parts {
