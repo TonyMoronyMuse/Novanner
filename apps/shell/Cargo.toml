@@ -1,6 +1,6 @@
 [package]
-name = "norbanner-ft"
-description = "Norbanner ft TonyMorony: shell de escritorio para Windows con plugins web (fork de Norbanner)"
+name = "novanner"
+description = "Novanner by TonyMorony: shell de escritorio para Windows con plugins web (basado en Norbanner)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

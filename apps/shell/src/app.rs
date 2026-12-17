@@ -686,7 +686,7 @@ fn trim_transparent(image: IconImage) -> IconImage {
 fn settings_exe() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("norbanner-ft-settings.exe")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join("novanner-settings.exe")))
         .filter(|path| path.is_file())
 }
 

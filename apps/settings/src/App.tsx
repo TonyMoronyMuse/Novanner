@@ -18,7 +18,7 @@ import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import { startLens, type Lens, type Look } from "./lens";
-import norbannerLogo from "./assets/norbanner-logo.png";
+import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "pluginsft" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
@@ -535,7 +535,7 @@ export function App() {
     { section: "general", label: t.autoUpdate, target: "updates", keywords: "auto update actualizar automatico" },
     { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
     { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
-    { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins ft tonyMorony widgets web pagina agrupacionia" },
+    { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina agrupacionia" },
     { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
     { section: "general", label: t.checkNow, target: "updates", keywords: "check now buscar actualizacion" },
     { section: "about", label: t.repository, target: "about", keywords: "github repository repositorio" },
@@ -942,7 +942,7 @@ export function App() {
       <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
           <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
-            src={config.bar.logo ? customLogo ?? norbannerLogo : norbannerLogo} alt="" />
+            src={config.bar.logo ? customLogo ?? novannerLogo : novannerLogo} alt="" />
           <div className="logo-text">
             <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
             <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
@@ -1290,9 +1290,9 @@ export function App() {
     about: <>
       <Card id="about">
         <div className="about">
-          <img className="about-logo brand-logo" src={norbannerLogo} alt="" />
+          <img className="about-logo brand-logo" src={novannerLogo} alt="" />
           <div>
-            <h2 className="about-title">Norbanner</h2>
+            <h2 className="about-title">No<span className="brand-v">v</span>anner <span className="about-by">by TonyMorony</span></h2>
             <p className="about-body">{t.aboutBody}</p>
             <p className="about-version">{t.version} {version}</p>
           </div>
@@ -1311,7 +1311,7 @@ export function App() {
       {liquid ? <canvas key={wallpaper} ref={canvas} className="lens" aria-hidden="true" /> : null}
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
-          <img className="nav-logo brand-logo" src={norbannerLogo} alt="" />
+          <img className="nav-logo brand-logo" src={novannerLogo} alt="" />
           <span className="nav-titles" data-tauri-drag-region>
             <span className="nav-title">{t.title}</span>
             <span className="nav-subtitle">{t.subtitle}</span>
@@ -1326,7 +1326,7 @@ export function App() {
         ))}
         <div className="nav-foot" data-tauri-drag-region>
           <span className="nav-foot-dot" />
-          <span>Norbanner{version ? ` v${version}` : ""}</span>
+          <span>Novanner{version ? ` v${version}` : ""}</span>
         </div>
       </nav>
       <main className="content">

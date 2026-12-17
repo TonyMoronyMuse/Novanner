@@ -44,9 +44,9 @@ use windows::{
     core::{BSTR, HSTRING, Interface, Owned, PCWSTR, PWSTR, w},
 };
 
-const RUN_VALUE: PCWSTR = w!("NorbannerFtTonyMorony");
+const RUN_VALUE: PCWSTR = w!("Novanner by TonyMorony");
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const NORBANNER_KEY: PCWSTR = w!(r"Software\NorbannerFtTonyMorony");
+const NORBANNER_KEY: PCWSTR = w!(r"Software\NovannerByTonyMorony");
 const MARKER_VALUE: PCWSTR = w!("Autostart");
 
 /// Starts `exe` at every sign-in, or stops doing so (`None`).
@@ -306,7 +306,7 @@ struct ConfigurationLock(Owned<HANDLE>);
 
 impl ConfigurationLock {
     fn acquire(sid: &str) -> windows::core::Result<Self> {
-        let name = HSTRING::from(format!("Global\\NorbannerFtTonyMorony.Autostart.{sid}"));
+        let name = HSTRING::from(format!("Global\\NovannerByTonyMorony.Autostart.{sid}"));
         // SAFETY: The handle is owned here. Only the successful wait gives
         // ownership of the mutex, which Drop releases on this same thread.
         unsafe {
@@ -357,12 +357,12 @@ fn run_approved() -> bool {
 }
 
 fn task_name(sid: &str) -> BSTR {
-    BSTR::from(format!("Norbanner ft TonyMorony ({sid})"))
+    BSTR::from(format!("Novanner by TonyMorony ({sid})"))
 }
 
 fn legacy_task_name() -> BSTR {
     BSTR::from(format!(
-        "Norbanner ft TonyMorony ({})",
+        "Novanner by TonyMorony ({})",
         env::var("USERNAME").unwrap_or_default()
     ))
 }
@@ -459,8 +459,8 @@ fn task_xml(user: &str, exe: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Author>Norbanner ft TonyMorony</Author>
-    <Description>Starts Norbanner ft TonyMorony when you sign in. Turn it off in its Settings.</Description>
+    <Author>Novanner by TonyMorony</Author>
+    <Description>Starts Novanner by TonyMorony when you sign in. Turn it off in its Settings.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

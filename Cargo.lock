@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.2.3+ft.17"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2077,11 +2077,32 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.2.3+ft.17"
+version = "0.1.0"
 
 [[package]]
-name = "norbanner-ft"
-version = "0.2.3+ft.17"
+name = "norbanner-shell"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+]
+
+[[package]]
+name = "norbanner-theme"
+version = "0.1.0"
+dependencies = [
+ "material-colors",
+ "serde",
+]
+
+[[package]]
+name = "novanner"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2099,8 +2120,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "norbanner-ft-settings"
-version = "0.2.3+ft.17"
+name = "novanner-settings"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
@@ -2115,27 +2136,6 @@ dependencies = [
  "tauri-plugin-updater",
  "windows",
  "zip 2.6.1",
-]
-
-[[package]]
-name = "norbanner-shell"
-version = "0.2.3+ft.17"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-future",
-]
-
-[[package]]
-name = "norbanner-theme"
-version = "0.2.3+ft.17"
-dependencies = [
- "material-colors",
- "serde",
 ]
 
 [[package]]

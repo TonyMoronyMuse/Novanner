@@ -1,0 +1,186 @@
+; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
+; Norbanner de NobodyNot543, MIT).
+;
+; Reemplaza a Norbanner ft TonyMorony: primero toma TODA su configuracion
+; (%APPDATA%\NorbannerFtTonyMorony y %LOCALAPPDATA%\NorbannerFtTonyMorony),
+; la migra a las carpetas de Novanner y la verifica; SOLO despues borra el
+; programa ft, sus accesos, su registro y su autostart. Si la migracion
+; falla, el ft queda intacto. El Norbanner original NO se toca nunca:
+; todos los nombres de aqui son exactos (novanner != norbanner).
+; Por usuario, sin administrador. Al final ofrece ejecutar Novanner
+; (casilla marcada; no debe correr a la vez que el original).
+Unicode True
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+!define PRODUCT "Novanner by TonyMorony"
+!define VERSION "0.1.0"
+!define PUBLISHER "TonyMorony"
+!define RELDIR "..\target\x86_64-pc-windows-msvc\release"
+
+Name "${PRODUCT}"
+OutFile "..\Novanner-by-TonyMorony_0.1.0_x64-setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\Novanner"
+InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
+VIProductVersion "0.1.0.0"
+VIAddVersionKey "ProductName" "${PRODUCT}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!define MUI_ICON "..\assets\brand\novanner.ico"
+!define MUI_UNICON "..\assets\brand\novanner.ico"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_TEXT "Novanner by TonyMorony quedo instalado.$\r$\n$\r$\nTomo tu configuracion de Norbanner ft TonyMorony (tema, widgets, plugins e instancias, con respaldo en %APPDATA%\Novanner\respaldo-migracion-ft) y reemplazo a esa app para que no tengas ambas. Tu Norbanner original no se toco.$\r$\n$\r$\nAntes de abrirlo, cierra el Norbanner original: los dos shells no deben correr a la vez (se pelean por la barra de tareas).$\r$\n$\r$\nTus plugins viven en %APPDATA%\Novanner\plugins y tu configuracion en %APPDATA%\Novanner\shell.json."
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\novanner.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Ejecutar Novanner by TonyMorony"
+; Sin MUI_FINISHPAGE_RUN_NOTCHECKED: la casilla va marcada por defecto.
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+!insertmacro MUI_LANGUAGE "Spanish"
+
+Var OldInstallDir
+Var OldAutostart
+Var MigrateResult
+
+Section "Instalar"
+  SetShellVarContext current
+
+  ; Donde estaba el ft (registro propio; respaldo: ruta convencional).
+  ReadRegStr $OldInstallDir HKCU "Software\NorbannerFtTonyMorony" "InstallDir"
+  ${If} $OldInstallDir == ""
+    StrCpy $OldInstallDir "$LOCALAPPDATA\Programs\NorbannerFtTonyMorony"
+  ${EndIf}
+
+  ; Script de migracion a una carpeta temporal.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "migrate-from-ft.ps1"
+
+  ; Autostart del ft: se detecta ANTES de borrar nada suyo.
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-from-ft.ps1" -Phase DetectAutostart'
+  Pop $OldAutostart
+  ; 0 = estaba activado; 3 = no. Cualquier otro valor se trata como no.
+
+  ; Cerrar solo el ft (y un Novanner previo si es reinstalacion).
+  ; NUNCA norbanner.exe: ese es el original de Tony.
+  nsExec::ExecToLog 'taskkill /IM norbanner-ft.exe /F'
+  nsExec::ExecToLog 'taskkill /IM norbanner-ft-settings.exe /F'
+  nsExec::ExecToLog 'taskkill /IM novanner.exe /F'
+  nsExec::ExecToLog 'taskkill /IM novanner-settings.exe /F'
+  Sleep 800
+
+  ; 1) Instalar Novanner.
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File "${RELDIR}\novanner.exe"
+  File "${RELDIR}\novanner-settings.exe"
+  File "..\README-NOVANNER.md"
+  File "..\LICENSE"
+  SetOutPath "$INSTDIR\docs"
+  File "..\docs\PLUGINS.md"
+  SetOutPath "$INSTDIR\tools"
+  File "migrate-from-ft.ps1"
+
+  ; Plugins incluidos junto al exe: el shell los sincroniza a APPDATA
+  ; por version conservando el config.json del usuario.
+  SetOverwrite on
+  SetOutPath "$INSTDIR\plugins\agrupacionia"
+  File "..\plugins\agrupacionia\manifest.json"
+  File "..\plugins\agrupacionia\index.html"
+  SetOutPath "$INSTDIR\plugins\pagina-web"
+  File "..\plugins\pagina-web\manifest.json"
+  File "..\plugins\pagina-web\index.html"
+  SetOutPath "$INSTDIR\plugins\aplicacion"
+  File "..\plugins\aplicacion\manifest.json"
+
+  ; 2) Migrar la configuracion del ft y verificarla. Si falla, se aborta
+  ;    SIN borrar el ft: Tony no pierde nada ni reconfigura.
+  DetailPrint "Tomando tu configuracion de Norbanner ft TonyMorony..."
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-from-ft.ps1" -Phase Migrate -OldConfig "$APPDATA\NorbannerFtTonyMorony" -NewConfig "$APPDATA\Novanner" -OldLocal "$LOCALAPPDATA\NorbannerFtTonyMorony" -NewLocal "$LOCALAPPDATA\Novanner"'
+  Pop $MigrateResult
+  ${If} $MigrateResult != 0
+    MessageBox MB_ICONSTOP|MB_OK "No se pudo tomar tu configuracion de Norbanner ft TonyMorony (codigo $MigrateResult).$\r$\n$\r$\nNo se borro nada del ft: sigue instalado como estaba. Novanner quedo instalado pero sin tu configuracion; al abrirlo intentara migrarla de nuevo."
+    Abort
+  ${EndIf}
+  DetailPrint "Configuracion tomada y verificada."
+
+  ; Sembrar plugins incluidos en APPDATA solo si no existen (la
+  ; migracion ya trajo los tuyos; esto cubre instalacion limpia).
+  SetOverwrite off
+  SetOutPath "$APPDATA\Novanner\plugins\agrupacionia"
+  File "..\plugins\agrupacionia\manifest.json"
+  File "..\plugins\agrupacionia\index.html"
+  SetOutPath "$APPDATA\Novanner\plugins\pagina-web"
+  File "..\plugins\pagina-web\manifest.json"
+  File "..\plugins\pagina-web\index.html"
+  SetOutPath "$APPDATA\Novanner\plugins\aplicacion"
+  File "..\plugins\aplicacion\manifest.json"
+  SetOverwrite on
+
+  ; Registro y accesos de Novanner.
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "Software\NovannerByTonyMorony" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "DisplayIcon" "$INSTDIR\novanner.exe"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "NoRepair" 1
+
+  CreateDirectory "$SMPROGRAMS\${PRODUCT}"
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\novanner.exe"
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}\Configuración.lnk" "$INSTDIR\novanner-settings.exe"
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar.lnk" "$INSTDIR\uninstall.exe"
+
+  ; Autostart: si el ft lo tenia, Novanner lo hereda (entrada Run +
+  ; marcador; al primer arranque la app lo pasa a tarea programada).
+  ${If} $OldAutostart == 0
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony" '"$INSTDIR\novanner.exe"'
+    WriteRegDWORD HKCU "Software\NovannerByTonyMorony" "Autostart" 1
+  ${EndIf}
+
+  ; 3) SOLO AHORA, con la migracion verificada, se reemplaza el ft.
+  DetailPrint "Reemplazando Norbanner ft TonyMorony..."
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-from-ft.ps1" -Phase RemoveFt'
+  Pop $0
+  ; Programa ft: solo si esa carpeta contiene de verdad el exe del ft
+  ; (proteccion contra un registro que apuntara a otro sitio).
+  ${If} $OldInstallDir != $INSTDIR
+  ${AndIf} ${FileExists} "$OldInstallDir\norbanner-ft.exe"
+    RMDir /r "$OldInstallDir"
+  ${EndIf}
+  RMDir /r "$SMPROGRAMS\Norbanner ft TonyMorony"
+  Delete "$DESKTOP\Norbanner ft TonyMorony.lnk"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NorbannerFtTonyMorony"
+  DeleteRegKey HKCU "Software\NorbannerFtTonyMorony"
+  ; Carpetas de datos del ft: ya viven en Novanner (con respaldo dentro).
+  RMDir /r "$APPDATA\NorbannerFtTonyMorony"
+  RMDir /r "$LOCALAPPDATA\NorbannerFtTonyMorony"
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext current
+  nsExec::ExecToLog 'taskkill /IM novanner.exe /F'
+  nsExec::ExecToLog 'taskkill /IM novanner-settings.exe /F'
+  Sleep 500
+  ; Tareas programadas y entrada Run propias (script instalado en tools).
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tools\migrate-from-ft.ps1" -Phase RemoveNovannerTasks'
+  Pop $0
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony"
+  RMDir /r "$INSTDIR"
+  RMDir /r "$SMPROGRAMS\${PRODUCT}"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony"
+  DeleteRegKey HKCU "Software\NovannerByTonyMorony"
+  ; La configuracion y los plugins en %APPDATA%\Novanner se quedan, por
+  ; si se reinstala. Borralos a mano si quieres empezar de cero.
+SectionEnd

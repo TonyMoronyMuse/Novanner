@@ -1,4 +1,4 @@
-//! The shell's configuration, `%APPDATA%\Norbanner\shell.json`.
+//! Novanner's configuration, `%APPDATA%\Novanner\shell.json`.
 //!
 //! Every field has a default and missing fields take it, so a file only has
 //! to name what it changes:
@@ -1137,26 +1137,163 @@ impl Config {
     }
 }
 
-/// `%APPDATA%\Norbanner\shell.json`, or `NORBANNER_CONFIG` when set (handy for
-/// trying settings without touching the real file).
+/// `%APPDATA%\Novanner\shell.json`, or `NOVANNER_CONFIG` when set (handy for
+/// trying settings without touching the real file). The old
+/// `NORBANNER_FT_CONFIG` name still works.
 #[must_use]
 pub fn default_path() -> PathBuf {
-    env::var_os("NORBANNER_FT_CONFIG")
+    env::var_os("NOVANNER_CONFIG")
+        .or_else(|| env::var_os("NORBANNER_FT_CONFIG"))
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir().join("shell.json"))
 }
 
-/// `%APPDATA%\NorbannerFtTonyMorony` (the fork's own folder, beside the
-/// original Norbanner's).
+/// `%APPDATA%\Novanner` (Novanner's own folder, beside the original
+/// Norbanner's).
 #[must_use]
 pub fn data_dir() -> PathBuf {
-    PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("NorbannerFtTonyMorony")
+    PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("Novanner")
 }
 
-/// `%APPDATA%\NorbannerFtTonyMorony\plugins`: one folder per web plugin.
+/// `%APPDATA%\Novanner\plugins`: one folder per web plugin.
 #[must_use]
 pub fn plugins_dir() -> PathBuf {
     data_dir().join("plugins")
+}
+
+/// `%APPDATA%\NorbannerFtTonyMorony`: where the previous app kept everything.
+#[must_use]
+pub fn legacy_data_dir() -> PathBuf {
+    PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("NorbannerFtTonyMorony")
+}
+
+fn local_dir(name: &str) -> PathBuf {
+    PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join(name)
+}
+
+/// First-run safety net: if Novanner has no configuration yet but the
+/// previous Norbanner ft TonyMorony does, copy it over (theme, widgets,
+/// plugins, instances, WebView2 profiles, local state) so the user never
+/// has to reconfigure. The installer does this first; this covers an
+/// installer migration that somehow did not run. Never overwrites a file
+/// Novanner already has, and never deletes the legacy folder.
+pub fn migrate_legacy_if_needed() {
+    let pairs = [
+        (legacy_data_dir(), data_dir()),
+        (
+            local_dir("NorbannerFtTonyMorony"),
+            local_dir("Novanner"),
+        ),
+    ];
+    for (legacy, dest) in pairs {
+        if let Err(error) = migrate_dir(&legacy, &dest) {
+            eprintln!("novanner: migración desde {} pendiente: {error}", legacy.display());
+        }
+    }
+}
+
+fn migrate_dir(legacy: &Path, dest: &Path) -> io::Result<()> {
+    if !legacy.is_dir() {
+        return Ok(());
+    }
+    // Only migrate into a fresh Novanner folder, or complete what is
+    // missing; a live Novanner configuration always wins.
+    let fresh = !dest.join("shell.json").exists();
+    if !fresh && dest.is_dir() {
+        // Still complete missing files (plugins, profiles) without
+        // touching anything Novanner already wrote.
+    }
+    backup_critical(legacy, dest)?;
+    copy_missing(legacy, dest)?;
+    rewrite_legacy_refs(dest)?;
+    Ok(())
+}
+
+/// Copies `shell.json` and plugin/instance configs into
+/// `respaldo-migracion-ft` inside the new folder, before any rewriting.
+fn backup_critical(legacy: &Path, dest: &Path) -> io::Result<()> {
+    let backup = dest.join("respaldo-migracion-ft");
+    let shell = legacy.join("shell.json");
+    if shell.is_file() && !backup.join("shell.json").exists() {
+        fs::create_dir_all(&backup)?;
+        fs::copy(&shell, backup.join("shell.json"))?;
+    }
+    let plugins = legacy.join("plugins");
+    if plugins.is_dir() {
+        for entry in fs::read_dir(&plugins)?.flatten() {
+            let config = entry.path().join("config.json");
+            if config.is_file() {
+                let target = backup.join("plugins").join(entry.file_name());
+                if !target.join("config.json").exists() {
+                    fs::create_dir_all(&target)?;
+                    fs::copy(&config, target.join("config.json"))?;
+                }
+            }
+            let instances = entry.path().join("instancias");
+            if instances.is_dir() {
+                copy_missing(&instances, &backup.join("plugins").join(entry.file_name()).join("instancias"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Recursive copy that only creates files missing at the destination.
+fn copy_missing(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)?.flatten() {
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if source.is_dir() {
+            // Our own backup must not be copied into itself.
+            if entry.file_name() == "respaldo-migracion-ft" {
+                continue;
+            }
+            copy_missing(&source, &target)?;
+        } else if !target.exists() {
+            fs::copy(&source, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Points absolute references in migrated text configs at the new folders
+/// and executables. WebView2 profiles and the backup are left untouched.
+fn rewrite_legacy_refs(dest: &Path) -> io::Result<()> {
+    if !dest.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dest)?.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "webview" && name != "respaldo-migracion-ft" {
+                rewrite_legacy_refs(&path)?;
+            }
+            continue;
+        }
+        let text_ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e, "json" | "txt" | "html" | "md" | "ini" | "cfg" | "xml"));
+        if !text_ext || fs::metadata(&path).map_or(true, |m| m.len() > 2_000_000) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rewritten = text
+            .replace("NorbannerFtTonyMorony", "Novanner")
+            .replace("norbanner-ft-settings.exe", "novanner-settings.exe")
+            .replace("norbanner-ft.exe", "novanner.exe");
+        if rewritten != text {
+            fs::write(&path, rewritten)?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads the configuration; `None` when the file does not exist yet.
@@ -1555,5 +1692,29 @@ mod tests {
     fn parses_hex() {
         assert_eq!(parse_hex("#9ccbfb"), Some(0x9ccbfb));
         assert_eq!(parse_hex("zz"), None);
+    }
+
+    #[test]
+    fn legacy_migration_copies_backs_up_and_rewrites() -> io::Result<()> {
+        let base = env::temp_dir().join(format!("novanner-migration-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let legacy = base.join("NorbannerFtTonyMorony");
+        let dest = base.join("Novanner");
+        fs::create_dir_all(legacy.join("plugins/pagina-web/instancias"))?;
+        fs::write(legacy.join("shell.json"), r#"{"ruta":"%APPDATA%\\NorbannerFtTonyMorony","exe":"norbanner-ft.exe"}"#)?;
+        fs::write(legacy.join("plugins/pagina-web/config.json"), "{}")?;
+        fs::write(legacy.join("plugins/pagina-web/instancias/principal.json"), "{}")?;
+        migrate_dir(&legacy, &dest)?;
+        let shell = fs::read_to_string(dest.join("shell.json"))?;
+        assert!(shell.contains("Novanner") && shell.contains("novanner.exe"));
+        assert!(!shell.contains("NorbannerFtTonyMorony"));
+        assert!(dest.join("respaldo-migracion-ft/shell.json").is_file());
+        assert!(dest.join("plugins/pagina-web/instancias/principal.json").is_file());
+        // A live Novanner config is never overwritten by a second run.
+        fs::write(dest.join("shell.json"), "vivo")?;
+        migrate_dir(&legacy, &dest)?;
+        assert_eq!(fs::read_to_string(dest.join("shell.json"))?, "vivo");
+        let _ = fs::remove_dir_all(base);
+        Ok(())
     }
 }

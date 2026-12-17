@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Página web</title>
 <!--
-  Plugin web de Norbanner ft TonyMorony: Página web (tipo "web")
+  Plugin web de Novanner by TonyMorony: Página web (tipo "web")
   ----------------------------------------------------------------
   Este HTML es SOLO la barra de controles (52 px). La página la carga
   el shell en su propio WebView2 debajo de la barra, como navegación
@@ -13,11 +13,11 @@
   X-Frame-Options / CSP frame-ancestors cargan de verdad, con sesión
   persistente (el login se mantiene entre reinicios).
 
-  La barra se maneja con window.NorbannerFt.vistaWeb():
+  La barra se maneja con window.Novanner.vistaWeb():
     {accion:'navegar', url}        {accion:'recargar'}
     {accion:'zoom', zoom}          {accion:'barra', visible}
     {accion:'barraTemporal', expandida}   {accion:'estado'}
-  y el shell avisa la URL real con el evento 'norbannerft-vistaweb'.
+  y el shell avisa la URL real con el evento 'novanner-vistaweb'.
 
   Ocultar la barra: botón del ojo. Queda una franja de 14 px con una
   pastilla; al pasar el puntero la barra reaparece un momento y se
@@ -208,9 +208,9 @@
 <script>
 "use strict";
 
-/* Host: window.NorbannerFt (lo inyecta el shell). Sustituto inofensivo
+/* Host: window.Novanner (lo inyecta el shell). Sustituto inofensivo
    para previsualizar el archivo suelto en un navegador. */
-const host = window.NorbannerFt || {
+const host = window.Novanner || window.NorbannerFt || {
   tema: { oscuro:true, primario:"#00BFFF", secundario:"#E61414",
           superficie:"rgba(18,22,32,.92)", texto:"#F4F7FB",
           textoSuave:"rgba(244,247,251,.62)", borde:"rgba(255,255,255,.14)",
@@ -248,7 +248,7 @@ function aplicarTema(tema) {
 }
 aplicarTema(host.tema);
 if (typeof host.alCambiarTema === "function") host.alCambiarTema(aplicarTema);
-window.addEventListener("norbannerft-tema", (e) => aplicarTema(e.detail));
+window.addEventListener("novanner-tema", (e) => aplicarTema(e.detail));
 
 /* ── Estado de la vista web ────────────────────────────────────────── */
 function aplicarEstado(nuevo) {
@@ -268,7 +268,7 @@ function vistaWeb(obj) {
   return Promise.resolve(host.vistaWeb(obj)).then(aplicarEstado).catch(() => {});
 }
 if (typeof host.alCambiarVistaWeb === "function") host.alCambiarVistaWeb(aplicarEstado);
-window.addEventListener("norbannerft-vistaweb", (e) => aplicarEstado(e.detail));
+window.addEventListener("novanner-vistaweb", (e) => aplicarEstado(e.detail));
 
 function normalizarUrl(texto) {
   let url = String(texto ?? "").trim();
@@ -351,7 +351,7 @@ document.getElementById("btn-navegador").addEventListener("click", () => {
 /* ── Aviso de descarga (ft.17): el shell avisa inicio/fin ─────────── */
 const elAviso = document.getElementById("aviso");
 let temporizadorAviso = null;
-window.addEventListener("norbannerft-descarga", (e) => {
+window.addEventListener("novanner-descarga", (e) => {
   const d = e.detail || {};
   const nombre = d.nombre || "archivo";
   elAviso.textContent =

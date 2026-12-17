@@ -2,7 +2,7 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity
     type="win32"
-    name="TonyMorony.NorbannerFtTonyMorony"
+    name="TonyMorony.NovannerByTonyMorony"
     version="1.0.0.0"
     processorArchitecture="*"
   />
@@ -42,7 +42,7 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 "#;
 
 fn main() {
-    println!("cargo:rerun-if-changed=../../assets/brand/norbanner.ico");
+    println!("cargo:rerun-if-changed=../../assets/brand/novanner.ico");
     println!("cargo:rerun-if-changed=build.rs");
     let mut resources = winresource::WindowsResource::new();
     // Fork ft TonyMorony: cross-building from Linux, winresource cannot
@@ -52,10 +52,10 @@ fn main() {
     if cfg!(not(windows)) {
         resources.set_toolkit_path("/");
     }
-    resources.set_icon("../../assets/brand/norbanner.ico");
+    resources.set_icon("../../assets/brand/novanner.ico");
     // Code signing checks that every signed file names the same product.
-    resources.set("ProductName", "Norbanner ft TonyMorony");
-    resources.set("FileDescription", "Norbanner ft TonyMorony shell (fork de Norbanner)");
+    resources.set("ProductName", "Novanner by TonyMorony");
+    resources.set("FileDescription", "Novanner by TonyMorony shell (basado en Norbanner)");
     // Ensure Microsoft.Windows.Common-Controls 6.0.0.0 is declared so shell
     // extensions (like utshellext.dll) find modern exports like LoadIconWithScaleDown
     // (ordinal 381) instead of failing on comctl32 v5 (issue #23).

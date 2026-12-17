@@ -813,3 +813,6 @@ page::before {
 .app[data-lens] .lens { visibility: visible; }
 .app[data-lens] :is(.nav, .card, .hero, .search-box, .update) { background: none; box-shadow: none; backdrop-filter: none; border-color: transparent; }
 .app[data-lens] .search-box:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--m3-primary) 60%, transparent); }
+
+.brand-v { color: #00bfff; }
+.about-by { font-size: 0.55em; opacity: 0.75; }

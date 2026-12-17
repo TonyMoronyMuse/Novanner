@@ -6,6 +6,25 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.0] — Novanner by TonyMorony
+
+### Español
+
+- **Nace Novanner by TonyMorony** como proyecto aparte, basado en
+  Norbanner de NobodyNot543 (MIT). Es el renombre de Norbanner ft
+  TonyMorony (base ft.17) con identidad propia: la V azul eléctrico y
+  el punto rojo, exes `novanner.exe` / `novanner-settings.exe`,
+  configuración en `%APPDATA%\Novanner` y versión propia 0.1.0.
+- **El instalador reemplaza al ft sin reconfigurar nada**: primero toma
+  toda su configuración (tema, widgets, plugins, instancias y perfiles
+  WebView2), la migra y la verifica con respaldo en
+  `respaldo-migracion-ft`; solo después borra el programa ft, sus
+  accesos, registro y autostart (que Novanner hereda si estaba activo).
+  Si la migración falla, el ft queda intacto. El Norbanner original no
+  se toca.
+- Puente de plugins `window.Novanner` con alias `window.NorbannerFt`
+  para plugins migrados; pestaña «Plugins de Novanner».
+
 ## [0.2.3+ft.17] — Norbanner ft TonyMorony
 
 ### Español

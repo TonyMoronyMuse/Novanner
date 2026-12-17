@@ -12,7 +12,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-const NORBANNER_KEY: PCWSTR = w!(r"Software\NorbannerFtTonyMorony");
+const NORBANNER_KEY: PCWSTR = w!(r"Software\NovannerByTonyMorony");
 const LAST_CHECK: PCWSTR = w!("LastUpdateCheck");
 
 /// How long until the next look is due, `every` after the last one: zero if

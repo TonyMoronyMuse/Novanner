@@ -1,6 +1,6 @@
 //! Web plugins (fork ft TonyMorony): HTML/JS widgets in WebView2 cards.
 //!
-//! A plugin is a folder under `%APPDATA%\NorbannerFtTonyMorony\plugins\`
+//! A plugin is a folder under `%APPDATA%\Novanner\plugins\`
 //! with a `manifest.json` and an HTML entry point. A desktop widget of
 //! kind `plugin` names the folder in its `plugin` field; the shell draws
 //! the native card and its grip strip, and this host keeps a WebView2
@@ -17,7 +17,7 @@
 //! edit mode left both cards as a native 'Plugin web' placeholder
 //! (Tony, ft.13) and made the app selector look broken.
 //!
-//! The bridge is `window.NorbannerFt` (see `docs/PLUGINS.md`): theme,
+//! The bridge is `window.Novanner` (alias `window.NorbannerFt` for migrated plugins) (see `docs/PLUGINS.md`): theme,
 //! persistent per-instance config (each placed widget is an instance
 //! with its own `instancias\<instancia>.json`, so several *Página web*
 //! cards show different pages; the WebView2 profile stays shared per
@@ -32,10 +32,10 @@
 //! shell renders the page itself in a second WebView2 below it, as a
 //! top-level navigation (no iframe, so sites that send
 //! `X-Frame-Options` / CSP `frame-ancestors` still load). The bar
-//! drives it through `NorbannerFt.vistaWeb(...)`: navigate, reload,
+//! drives it through `Novanner.vistaWeb(...)`: navigate, reload,
 //! real WebView2 zoom, and hide/show the bar (collapsed to a hover
 //! strip, the page taking the whole card). The page keeps a persistent
-//! profile under `%APPDATA%\NorbannerFtTonyMorony\webview\<plugin>\`,
+//! profile under `%APPDATA%\Novanner\webview\<plugin>\`,
 //! so logins survive restarts.
 //!
 //! A manifest with `"tipo": "app"` (ft.11, needs the `incrustar-app`
@@ -102,7 +102,7 @@ pub const GRIP: f32 = 24.0;
 pub const BARRA: f32 = 52.0;
 pub const BARRA_OCULTA: f32 = 14.0;
 
-const CLASS: PCWSTR = w!("NorbannerFtPlugin");
+const CLASS: PCWSTR = w!("NovannerPlugin");
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -979,8 +979,8 @@ impl PluginHost {
         if tema_json != self.tema_json {
             self.tema_json = tema_json.to_string();
             let script = format!(
-                "window.NorbannerFt && (window.NorbannerFt.tema = {tema_json}, \
-                 window.dispatchEvent(new CustomEvent('norbannerft-tema', {{detail: {tema_json}}})));"
+                "window.Novanner && (window.Novanner.tema = {tema_json}, \
+                 window.dispatchEvent(new CustomEvent('novanner-tema', {{detail: {tema_json}}})));"
             );
             for view in &self.views {
                 if let Some(webview) = &view.webview {
@@ -1302,7 +1302,7 @@ impl PluginHost {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 CLASS,
-                w!("Norbanner ft TonyMorony plugin"),
+                w!("Novanner by TonyMorony plugin"),
                 WS_POPUP,
                 x,
                 y,
@@ -1536,7 +1536,7 @@ impl PluginHost {
                 let view = &self.views[index];
                 if let Some(webview) = &view.webview {
                     let script = format!(
-                        "window.dispatchEvent(new CustomEvent('norbannerft-descarga', {{detail: {}}}));",
+                        "window.dispatchEvent(new CustomEvent('novanner-descarga', {{detail: {}}}));",
                         args
                     );
                     let _ = webview.evaluate_script(&script);
@@ -1554,7 +1554,7 @@ impl PluginHost {
                 Err(error) => (false, serde_json::Value::String(error)),
             };
             let script = format!(
-                "window.__norbannerFtResponder && window.__norbannerFtResponder({id}, {ok}, {});",
+                "window.__novannerResponder && window.__novannerResponder({id}, {ok}, {});",
                 serde_json::to_string(&value).unwrap_or_else(|_| "null".into())
             );
             if let Some(webview) = &self.views[index].webview {
@@ -1757,7 +1757,7 @@ fn guardar_vista_web(view: &View) {
 /// Pushes the web-view state into the control bar's HTML.
 fn avisar_vista_web(view: &View) {
     let script = format!(
-        "window.dispatchEvent(new CustomEvent('norbannerft-vistaweb', {{detail: {}}}));",
+        "window.dispatchEvent(new CustomEvent('novanner-vistaweb', {{detail: {}}}));",
         estado_vista_web(view)
     );
     if let Some(webview) = &view.webview {
@@ -1765,7 +1765,7 @@ fn avisar_vista_web(view: &View) {
     }
 }
 
-/// `NorbannerFt.vistaWeb({accion, ...})`: drives the native page view
+/// `Novanner.vistaWeb({accion, ...})`: drives the native page view
 /// of a `tipo: "web"` plugin from its control bar.
 fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     if view.page.is_none() {
@@ -2306,16 +2306,16 @@ fn destroy(mut view: View) {
     }
 }
 
-/// The `window.NorbannerFt` bridge injected before the plugin's scripts.
+/// The `window.Novanner` bridge (with `window.NorbannerFt` alias) injected before the plugin's scripts.
 fn bridge_script(tema_json: &str, config: &serde_json::Value, instancia: &str) -> String {
     let instancia = serde_json::to_string(instancia).unwrap_or_else(|_| "\"principal\"".into());
     format!(
         r#"
-window.NorbannerFt = (() => {{
+window.Novanner = (() => {{
   let seq = 0;
   const pending = new Map();
   const temaCbs = [];
-  window.__norbannerFtResponder = (id, ok, value) => {{
+  window.__novannerResponder = (id, ok, value) => {{
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
@@ -2326,7 +2326,7 @@ window.NorbannerFt = (() => {{
     pending.set(id, {{resolve, reject}});
     window.ipc.postMessage(JSON.stringify({{id, metodo, args}}));
   }});
-  window.addEventListener('norbannerft-tema', (e) => {{
+  window.addEventListener('novanner-tema', (e) => {{
     api.tema = e.detail;
     for (const cb of temaCbs) {{ try {{ cb(e.detail); }} catch (_) {{}} }}
   }});
@@ -2347,10 +2347,11 @@ window.NorbannerFt = (() => {{
     // / {{accion:'estado'}} → Promise<{{url, zoom, barraVisible}}>
     vistaWeb: (obj) => call('vistaWeb', obj || {{}}),
     alCambiarVistaWeb: (cb) => window.addEventListener(
-      'norbannerft-vistaweb', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
+      'novanner-vistaweb', (e) => {{ try {{ cb(e.detail); }} catch (_) {{}} }}),
   }};
   return api;
 }})();
+window.NorbannerFt = window.Novanner;
 "#
     )
 }

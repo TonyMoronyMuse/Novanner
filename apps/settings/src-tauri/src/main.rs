@@ -29,7 +29,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The shell is installed next to this app.
 fn shell_exe() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.with_file_name("norbanner-ft.exe"))
+    Ok(env::current_exe()?.with_file_name("novanner.exe"))
 }
 
 #[tauri::command]
@@ -296,7 +296,7 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://github.com/NobodyNot543/Norbanner/releases/";
+const RELEASES: &str = "https://example.invalid/novanner/releases/";
 
 /// The update manifest is not signed (only the installer is), so the only
 /// link it may open is a release page of this repository.
@@ -710,7 +710,7 @@ async fn install_now(app: AppHandle) {
                 )
                 .await;
             if let Err(error) = result {
-                eprintln!("norbanner-settings: actualización: {error}");
+                eprintln!("novanner-settings: actualización: {error}");
                 tell("failed");
             }
         }
@@ -727,7 +727,7 @@ async fn update_in_background(app: AppHandle) {
     let config = match get_config() {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("norbanner-settings: could not read the configuration: {error}");
+            eprintln!("novanner-settings: could not read the configuration: {error}");
             app.exit(0);
             return;
         }
@@ -749,7 +749,7 @@ async fn update_in_background(app: AppHandle) {
     match found.filter(|_| !window_opened()) {
         Some(update) if config.general.auto_update => {
             if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
-                eprintln!("norbanner-settings: actualización: {error}");
+                eprintln!("novanner-settings: actualización: {error}");
             }
         }
         Some(update) => {
@@ -776,11 +776,13 @@ fn show_window(app: &AppHandle) {
     if let Err(error) =
         WebviewWindowBuilder::from_config(app, config).and_then(|window| window.build())
     {
-        eprintln!("norbanner-settings: {error}");
+        eprintln!("novanner-settings: {error}");
     }
 }
 
 fn main() {
+    // Novanner first run: take over the previous app's configuration.
+    norbanner_config::migrate_legacy_if_needed();
     let install = env::args().any(|arg| arg == INSTALL_ARG);
     let background = install || env::args().any(|arg| arg == UPDATE_ARG);
     // The Start menu entry opens this app: it also brings back a shell the user quit.
@@ -788,7 +790,7 @@ fn main() {
         && !shell_link::is_running()
         && let Err(error) = shell_exe().and_then(|shell| Command::new(shell).spawn())
     {
-        eprintln!("norbanner-settings: could not start the shell: {error}");
+        eprintln!("novanner-settings: could not start the shell: {error}");
     }
     let result = tauri::Builder::default()
         // First, so a second launch exits before doing anything else.
@@ -862,7 +864,7 @@ fn main() {
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
-        eprintln!("norbanner-settings: {error}");
+        eprintln!("novanner-settings: {error}");
     }
 }
 
@@ -874,7 +876,7 @@ mod tests {
     #[test]
     fn malformed_config_is_reported() {
         let path = env::temp_dir().join(format!(
-            "norbanner-ft-settings-config-{}.json",
+            "novanner-settings-config-{}.json",
             std::process::id()
         ));
         assert!(fs::write(&path, "{").is_ok());

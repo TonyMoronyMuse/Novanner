@@ -119,7 +119,7 @@ impl Drop for Level {
     }
 }
 
-const CLASS: windows::core::PCWSTR = w!("NorbannerFtMenu");
+const CLASS: windows::core::PCWSTR = w!("NovannerMenu");
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // Everything is handled by the menu's own loop; the rest is default.

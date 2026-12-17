@@ -49,7 +49,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-const CLASS: PCWSTR = w!("NorbannerFtRename");
+const CLASS: PCWSTR = w!("NovannerRename");
 const EDIT_ID: usize = 101;
 const EM_SETSEL: u32 = 0x00B1;
 const OK_ID: usize = 1; // IDOK: Enter in the edit box lands here.

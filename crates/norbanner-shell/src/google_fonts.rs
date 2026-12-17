@@ -147,7 +147,7 @@ pub(crate) fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String>
 
 fn catalogue_file() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
-        .join("NorbannerFtTonyMorony")
+        .join("Novanner")
         .join("google-fonts.json")
 }
 

@@ -30,9 +30,9 @@ use windows::{
 };
 
 /// Class of the shell's hidden control window.
-pub const WINDOW_CLASS: PCWSTR = w!("NorbannerFtShellControl");
+pub const WINDOW_CLASS: PCWSTR = w!("NovannerShellControl");
 /// Registered message: "the configuration file changed".
-pub const CONFIG_CHANGED: PCWSTR = w!("NorbannerFtTonyMorony.ConfigChanged");
+pub const CONFIG_CHANGED: PCWSTR = w!("NovannerByTonyMorony.ConfigChanged");
 /// `dwData` that marks a `WM_COPYDATA` as a shell command.
 pub const COMMAND_TAG: usize = 0x4d55_454c; // "MUEL"
 

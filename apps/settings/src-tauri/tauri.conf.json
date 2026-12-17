@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Norbanner ft TonyMorony",
-  "identifier": "app.norbannerft.settings",
+  "productName": "Novanner by TonyMorony",
+  "identifier": "app.novannerbytonymorony.settings",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Norbanner ft TonyMorony",
+        "title": "Novanner by TonyMorony",
         "width": 780,
         "height": 560,
         "minWidth": 680,
@@ -45,7 +45,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBBODREMTZFRDAwNUIzM0IKUldRN3N3WFFidEdFQ3VEYm1uYytNSTlTTGM3V0t5UlQxcVpBc0NWMW5qYWNQenA5amVPRmxjSlIK",
       "endpoints": [
-        "https://example.invalid/norbanner-ft/latest.json"
+        "https://example.invalid/novanner/latest.json"
       ],
       "windows": {
         "installMode": "passive"

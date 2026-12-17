@@ -1,12 +1,12 @@
-# Plugins web de Norbanner ft TonyMorony
+# Plugins web de Novanner by TonyMorony
 
-**Norbanner ft TonyMorony** es un fork de [Norbanner](https://github.com/NobodyNot543/Norbanner)
+**Novanner by TonyMorony** está basado en [Norbanner](https://github.com/NobodyNot543/Norbanner)
 (MIT) que añade algo que el original no tiene: **plugins web**. Un plugin es una
 carpeta con un `manifest.json` y un `index.html` que se renderiza con WebView2
 dentro de una tarjeta (widget) del escritorio. Sin compilar nada, sin DLL,
 sin frameworks: HTML, CSS y JavaScript normales.
 
-El host inyecta un objeto `window.NorbannerFt` con el tema actual del shell,
+El host inyecta un objeto `window.Novanner` (con alias `window.NorbannerFt` para plugins migrados del ft) con el tema actual del shell,
 una config persistente por instancia y unas pocas funciones del sistema
 (abrir URLs, lanzar apps, leer/escribir archivos), estas últimas protegidas
 por permisos declarados en el manifest.
@@ -26,7 +26,7 @@ Plugins incluidos de serie:
 Cada plugin instalado vive en su propia carpeta:
 
 ```
-%APPDATA%\NorbannerFtTonyMorony\plugins\
+%APPDATA%\Novanner\plugins\
 └── mi-plugin\
     ├── manifest.json     ← obligatorio: describe el plugin
     ├── index.html        ← obligatorio: la interfaz (o el nombre que diga "entrada")
@@ -75,13 +75,13 @@ Cada plugin instalado vive en su propia carpeta:
 | `url` | string | Solo `tipo:"web"` | Página inicial de la vista web. La URL guardada en la config de la instancia manda sobre esta. |
 | `zoom` | número | `tipo:"web"` / `"app"` | Zoom inicial en % (web: 25–300; app: 50–200). El guardado en config manda. |
 
-## 3. La API `window.NorbannerFt`
+## 3. La API `window.Novanner`
 
 Antes de cargar tu HTML, el host inyecta este objeto. Ya está disponible
 cuando corre tu primer `<script>`:
 
 ```js
-window.NorbannerFt = {
+window.Novanner = {
   tema: { /* ver §4 */ },
   config: { /* tu config persistente, ver §6 */ },
 
@@ -107,11 +107,11 @@ la tarjeta, no lo dejes en silencio.
 #### `guardarConfig(obj)` → `Promise`
 
 Persiste `obj` como la config del plugin. La próxima vez que el plugin
-cargue, ese objeto estará en `NorbannerFt.config`. Guarda el objeto
+cargue, ese objeto estará en `Novanner.config`. Guarda el objeto
 **completo** (sustituye al anterior, no mezcla). Sin permiso especial.
 
 ```js
-await NorbannerFt.guardarConfig({ url: "https://ejemplo.com", zoom: 110 });
+await Novanner.guardarConfig({ url: "https://ejemplo.com", zoom: 110 });
 ```
 
 #### `abrirUrl(url)` → `Promise`
@@ -120,7 +120,7 @@ Abre la URL en el navegador por defecto del sistema. Sin permiso especial.
 Solo acepta `http://` y `https://`.
 
 ```js
-await NorbannerFt.abrirUrl("https://tonymoronymuse.github.io/PendientesDDG/");
+await Novanner.abrirUrl("https://tonymoronymuse.github.io/PendientesDDG/");
 ```
 
 #### `lanzarApp(ruta, args)` → `Promise<boolean>` · permiso `lanzar-app`
@@ -131,7 +131,7 @@ Resuelve `true` si el proceso arrancó y `false` si la ruta no existe o no
 se pudo lanzar (así puedes probar varias rutas candidatas en orden).
 
 ```js
-const ok = await NorbannerFt.lanzarApp(
+const ok = await Novanner.lanzarApp(
   "%LOCALAPPDATA%\\AgrupacionIA Tauri PoC\\AgrupacionIA Tauri PoC.exe",
   ["--site", "gemini"]
 );
@@ -153,7 +153,7 @@ existe, rechaza: captura el error y usa valores por defecto.
 
 ```js
 try {
-  const texto = await NorbannerFt.leerArchivo(
+  const texto = await Novanner.leerArchivo(
     "%APPDATA%\\com.tonymorony.agrupacionia.poc\\sitios.json"
   );
   const datos = JSON.parse(texto);
@@ -168,7 +168,7 @@ Escribe `contenido` (texto) en `ruta`, creando el archivo si no existe.
 Mismas reglas de rutas que `leerArchivo`.
 
 ```js
-await NorbannerFt.escribirArchivo(
+await Novanner.escribirArchivo(
   "%APPDATA%\\com.tonymorony.agrupacionia.poc\\abrir-sitio.txt",
   "gemini"
 );
@@ -178,12 +178,12 @@ await NorbannerFt.escribirArchivo(
 
 Registra una función que el host llama con el nuevo tema cada vez que el
 usuario cambia el tema del shell. Equivale a escuchar el evento
-`norbannerft-tema` en `window`, cuyo `detail` es el tema:
+`novanner-tema` en `window`, cuyo `detail` es el tema:
 
 ```js
-NorbannerFt.alCambiarTema(aplicarTema);
+Novanner.alCambiarTema(aplicarTema);
 // o bien:
-window.addEventListener("norbannerft-tema", (e) => aplicarTema(e.detail));
+window.addEventListener("novanner-tema", (e) => aplicarTema(e.detail));
 ```
 
 ### 3.1 Plugins tipo `web`: la página la carga el shell
@@ -194,20 +194,20 @@ cuando está oculta) y el shell renderiza la página en un segundo
 WebView2 debajo, como **navegación principal, sin iframe**. Así cargan
 muse.ai, Google y cualquier sitio que bloquee marcos, la navegación y
 el login funcionan como en un navegador, y la sesión persiste en
-`%APPDATA%\NorbannerFtTonyMorony\webview\<id>\` entre reinicios. El
-puente `NorbannerFt` **no** se inyecta en la página, solo en tu barra.
+`%APPDATA%\Novanner\webview\<id>\` entre reinicios. El
+puente `Novanner` **no** se inyecta en la página, solo en tu barra.
 
 La barra maneja la vista con `vistaWeb(obj)`, que resuelve el estado
 `{ url, zoom, barraVisible }` (también persistido en la config de tu instancia):
 
 ```js
-await NorbannerFt.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
-await NorbannerFt.vistaWeb({ accion: "recargar" });
-await NorbannerFt.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
-await NorbannerFt.vistaWeb({ accion: "barra", visible: false }); // ocultar (persistente)
-await NorbannerFt.vistaWeb({ accion: "barraTemporal", expandida: true });  // hover
-const estado = await NorbannerFt.vistaWeb({ accion: "estado" });
-NorbannerFt.alCambiarVistaWeb((estado) => { /* la página navegó */ });
+await Novanner.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
+await Novanner.vistaWeb({ accion: "recargar" });
+await Novanner.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
+await Novanner.vistaWeb({ accion: "barra", visible: false }); // ocultar (persistente)
+await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // hover
+const estado = await Novanner.vistaWeb({ accion: "estado" });
+Novanner.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 ```
 
 Ocultar la barra la colapsa a una franja de 14 px y la página ocupa
@@ -223,7 +223,7 @@ queda como ventana WebView2 compartiendo el perfil, para que la
 sesión vuelva al widget. Las descargas bajan a la carpeta Descargas
 del usuario con su nombre (sin sobrescribir: `nombre (1).exe`) y la
 barra avisa al iniciar y al terminar; el shell también dispara el
-evento `norbannerft-descarga` (`{estado, nombre}`) en la barra.
+evento `novanner-descarga` (`{estado, nombre}`) en la barra.
 Solo se abren esquemas `http`/`https`/`mailto`; cualquier otro se
 rechaza y queda en el log. El plugin *Página web*
 incluido es la referencia completa de este modo.
@@ -291,7 +291,7 @@ lista del selector muestra nombres sin iconos (lista nativa simple).
 
 ## 4. El tema
 
-`NorbannerFt.tema` describe el aspecto actual del shell para que tu tarjeta
+`Novanner.tema` describe el aspecto actual del shell para que tu tarjeta
 se vea parte del escritorio y no un parche:
 
 | Campo | Tipo | Qué es |
@@ -325,8 +325,8 @@ function aplicarTema(tema) {
   r.setProperty("--redondeo", tema.redondeo + "px");
   r.setProperty("--fuente", tema.fuente);
 }
-aplicarTema(NorbannerFt.tema);
-NorbannerFt.alCambiarTema(aplicarTema);
+aplicarTema(Novanner.tema);
+Novanner.alCambiarTema(aplicarTema);
 ```
 
 Colores de marca de la casa, por si quieres acentos propios además del
@@ -364,9 +364,9 @@ activar el plugin. Sin el permiso declarado, la función rechaza siempre.
 ## 6. Config persistente
 
 Cada **instancia** tiene un objeto de config propio, guardado por el
-host y entregado en `NorbannerFt.config` al cargar. Cada tarjeta que
+host y entregado en `Novanner.config` al cargar. Cada tarjeta que
 el usuario coloca es una instancia independiente (su id va en
-`NorbannerFt.instancia` y en el campo `instancia` del widget en
+`Novanner.instancia` y en el campo `instancia` del widget en
 `shell.json`); su config vive en
 `plugins\<id>\instancias\<instancia>.json`, así dos tarjetas del mismo
 plugin no se pisan (p. ej. dos *Página web* con enlaces distintos). La
@@ -378,11 +378,11 @@ login para todas sus tarjetas). Tú decides la forma de la config:
 ```js
 // Al cargar: mezcla tus valores por defecto con lo guardado.
 const config = Object.assign({ url: "https://ejemplo.com", zoom: 100 },
-                             NorbannerFt.config);
+                             Novanner.config);
 
 // Cuando el usuario cambie algo: guarda el objeto completo.
 config.zoom = 120;
-await NorbannerFt.guardarConfig(config);
+await Novanner.guardarConfig(config);
 ```
 
 Consejos: valida lo que venga de `config` (puede ser de una versión
@@ -445,7 +445,7 @@ Carpeta `reloj/` con dos archivos.
   </main>
 <script>
   "use strict";
-  const host = window.NorbannerFt;
+  const host = window.Novanner;
 
   function aplicarTema(tema) {
     if (!tema) return;
@@ -528,10 +528,10 @@ mi-plugin-1.0.0.zip
 1. Copia la carpeta del plugin (con su `manifest.json` e `index.html`) a:
 
    ```
-   %APPDATA%\NorbannerFtTonyMorony\plugins\<id>\
+   %APPDATA%\Novanner\plugins\<id>\
    ```
 
-   Puedes pegar `%APPDATA%\NorbannerFtTonyMorony\plugins` en la barra de
+   Puedes pegar `%APPDATA%\Novanner\plugins` en la barra de
    direcciones del Explorador de Windows para llegar directo.
 
 2. Abre **Configuración** de Norbanner ft TonyMorony: el plugin aparece en

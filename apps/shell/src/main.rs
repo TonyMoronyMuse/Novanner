@@ -178,7 +178,7 @@ fn run() -> Result<()> {
     }
     // One shell per session.
     // SAFETY: The mutex lives until the process exits.
-    let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\NorbannerFtTonyMorony.Shell"))?) };
+    let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\NovannerByTonyMorony.Shell"))?) };
     // SAFETY: Reads the error of the call just made.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // Already running: a second launch opens the launcher, like a dock
@@ -186,6 +186,8 @@ fn run() -> Result<()> {
         shell_link::send("drawers toggle launcher");
         return Ok(());
     }
+    // Novanner first run: take over the previous app's configuration.
+    norbanner_config::migrate_legacy_if_needed();
     let _guard = guard::spawn()
         .map_err(|error| norbanner_shell::log::line(&format!("no watchdog: {error:#}")))
         .ok();

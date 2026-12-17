@@ -5,12 +5,11 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "TonyMorony (fork de Norbanner)",
-    "homepage": "https://github.com/NobodyNot543/Norbanner",
+    "publisher": "TonyMorony",
     "shortDescription": "Shell de escritorio para Windows",
     "category": "Utility",
     "externalBin": [
-      "binaries/norbanner-ft"
+      "binaries/novanner"
     ],
     "windows": {
       "nsis": {

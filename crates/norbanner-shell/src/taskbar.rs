@@ -28,7 +28,7 @@ use windows::{
 const PRIMARY: PCWSTR = w!("Shell_TrayWnd");
 /// The title of the shell's own `Shell_TrayWnd`, the notification area
 /// host that receives tray icons (Explorer's has no title).
-pub const HOST_TITLE: PCWSTR = w!("Norbanner ft TonyMorony notification area");
+pub const HOST_TITLE: PCWSTR = w!("Novanner by TonyMorony notification area");
 
 /// Explorer's taskbar, never the shell's notification area host (which
 /// shares its class so apps find it).
@@ -53,7 +53,7 @@ const GHOST_STYLES: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 
 fn state_file() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
-        .join("NorbannerFtTonyMorony")
+        .join("Novanner")
         .join("taskbar-original")
 }
 
