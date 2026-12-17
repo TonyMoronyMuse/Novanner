@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.2.0+ft.15** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
+Versión del fork: **0.2.0+ft.16** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
 
 ## Convivencia con el Norbanner original
 
@@ -92,16 +92,19 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
   navegador: nada de HTML ni WebView2 (en ft.14 el panel web salía
   negro con menú de navegador y Tony lo cortó de raíz). Sin app, la
   tarjeta muestra al instante el **selector nativo** (buscador, lista
-  del menú Inicio, *Elegir un ejecutable…*); con app, **barra nativa**
-  siempre visible con nombre, **zoom − / + de 50 % a 200 %**, modo
-  Auto/Interactiva/Vista viva, *Cambiar*, *Normal*/*Volver* y
-  *Cerrar* confirmado, más menú nativo con clic derecho (incluye
-  *Quitar tarjeta*). La app queda **interactiva** dentro de la
-  tarjeta — ventana real incrustada, clic y teclado de verdad — y si
-  se resiste (Store/UWP, administrador, ventana recreada) pasa sola a
-  **vista viva** (miniatura DWM con zoom exacto; clic la trae al
-  frente). Cada tarjeta guarda su app, modo y zoom (las de ft.11–14
-  migran tal cual). Cerrar la tarjeta o el shell **restaura** la app
+  del menú Inicio con las posibles incompatibles —Store/UWP,
+  administrador— tras *Mostrar posibles incompatibles*, *Elegir un
+  ejecutable…*); con app, **barra nativa ocultable** (botón *Ocultar*;
+  queda una franja que al pasar el puntero la revela y al clic la
+  fija) con nombre, modo Auto/Interactiva/Vista viva, *Cambiar*,
+  *Normal*/*Volver* y *Cerrar* confirmado, más menú nativo con clic
+  derecho (incluye *Quitar tarjeta*). Sin zoom (ft.16: solo alejaba
+  la ventana): la app se **ajusta exactamente a la tarjeta** y al
+  redimensionarla se reajusta. La app queda **interactiva** dentro de
+  la tarjeta — ventana real incrustada, clic y teclado de verdad — y
+  si se resiste (Store/UWP, administrador, ventana recreada) pasa
+  sola a **vista viva** (miniatura DWM ajustada con proporción; clic
+  la trae al frente). Cada tarjeta guarda su app, modo y barra. Cerrar la tarjeta o el shell **restaura** la app
   al escritorio, nunca la mata. Tipo de plugin `"app"` con permiso
   `incrustar-app` (ver `docs/PLUGINS.md` §3.2).
 - **Icono de la Papelera en vivo** (ft.11): refleja vacía vs llena al

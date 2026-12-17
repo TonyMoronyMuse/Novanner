@@ -1,15 +1,14 @@
 //! Fork ft.11: `tipo: "app"` plugins — an installed application living
-//! in a desktop card, with zoom, in two modes.
+//! in a desktop card, in two modes.
 //!
 //! * **Interactiva** (the main mode): the app's real window is
 //!   reparented into the plugin overlay card (frame stripped, clipped
-//!   to the card), so clicks and keyboard go to the app itself. Zoom
-//!   resizes the app window inside the card (50–200 % of the card's
-//!   content area, centred): Windows gives no transform for a foreign
-//!   child window, so the app reflows at that size instead of being
-//!   bitmap-scaled — honest size zoom, like resizing its window.
+//!   to the card), so clicks and keyboard go to the app itself. The
+//!   app window fits the card's content area exactly (ft.16: Tony
+//!   removed the zoom — it only moved the window away instead of
+//!   fitting it — so resizing the card refits the app).
 //! * **Vista viva** (the fallback): a DWM thumbnail of the app window
-//!   in the card, scaled exactly by the zoom; clicking it brings the
+//!   fitted to the card (aspect kept, letterboxed); clicking it brings the
 //!   real app to the front. Apps that resist embedding — Store/UWP
 //!   (`ApplicationFrameWindow`), elevated/admin processes, windows
 //!   that vanish or recreate themselves, a failed `SetParent` — fall
@@ -91,7 +90,6 @@ pub struct AppWidget {
     pub modo: Modo,
     /// "interactiva" | "vista" | "normal" | "" (nothing yet).
     pub modo_efectivo: String,
-    pub zoom: f64,
     pub barra_visible: bool,
     /// Selector panel open: the HTML takes the whole card.
     pub panel: bool,
@@ -119,7 +117,8 @@ impl AppWidget {
             nombre: config["appNombre"].as_str().unwrap_or_default().to_string(),
             modo: Modo::parse(config["modo"].as_str().unwrap_or("auto")),
             modo_efectivo: String::new(),
-            zoom: config["zoom"].as_f64().unwrap_or(100.0).clamp(50.0, 200.0),
+            // ft.16: a saved "zoom" from ft.11-ft.15 is ignored; the
+            // app simply fits the card now.
             barra_visible: config["barraVisible"].as_bool().unwrap_or(true),
             panel: false,
             estado: "sin-app".into(),
@@ -296,8 +295,8 @@ impl AppWidget {
                     self.modo_efectivo = "interactiva".into();
                     self.mensaje = String::new();
                     norbanner_shell::log::line(&format!(
-                        "app widget: {} incrustada interactiva, zoom {}%",
-                        self.nombre, self.zoom as i64
+                        "app widget: {} incrustada interactiva, ajustada a la tarjeta",
+                        self.nombre
                     ));
                 } else {
                     norbanner_shell::log::line(&format!(
@@ -495,10 +494,10 @@ impl AppWidget {
         let (cx, cy, cw, ch) = contenido;
         if self.incrustada {
             if let Some(hwnd) = self.hwnd {
-                let ww = ((cw as f64 * self.zoom / 100.0).round() as i32).max(80);
-                let wh = ((ch as f64 * self.zoom / 100.0).round() as i32).max(60);
-                let x = cx + (cw - ww) / 2;
-                let y = cy + (ch - wh) / 2;
+                // ft.16: exact fit to the content area (whole card
+                // when the bar is hidden, below it when shown).
+                let (ww, wh) = (cw.max(1), ch.max(1));
+                let (x, y) = (cx, cy);
                 // SAFETY: positioning the embedded child in our card.
                 unsafe {
                     let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
@@ -516,12 +515,11 @@ impl AppWidget {
             return;
         }
         if let Some(thumb) = self.thumbnail {
-            // Fit the source into the content area, then apply zoom.
+            // Fit the source into the content area, aspect kept.
             // SAFETY: querying our thumbnail's source size.
             let src = unsafe { DwmQueryThumbnailSourceSize(thumb) }.unwrap_or_default();
             let (sw, sh) = (src.cx.max(1) as f64, src.cy.max(1) as f64);
-            let fit = (cw as f64 / sw).min(ch as f64 / sh);
-            let escala = fit * self.zoom / 100.0;
+            let escala = (cw as f64 / sw).min(ch as f64 / sh);
             let dw = (sw * escala).round() as i32;
             let dh = (sh * escala).round() as i32;
             let dx = cx + (cw - dw) / 2;
@@ -744,12 +742,68 @@ fn aumid_de(hwnd: HWND) -> Option<String> {
 }
 
 /// Installed apps for the native selector (Start menu / AppsFolder),
-/// (id, nombre). ft.15: no icons/data URIs — the selector is native.
-pub fn listar_apps_nativa() -> Vec<(String, String)> {
+/// (id, nombre, posible_incompatible). ft.15: no icons/data URIs —
+/// the selector is native. ft.16: possible incompatibles (Store/UWP
+/// AUMIDs, admin-requiring exes) are classified apart so the main
+/// list only shows probably-embeddable Win32 apps; Tony unfolds
+/// "Mostrar posibles incompatibles" to see (and still pick) them —
+/// they land in vista viva. The classification is a heuristic, hence
+/// "posibles": embedding is only decided when the window exists
+/// (`motivo_no_incrustar`).
+pub fn listar_apps_nativa() -> Vec<(String, String, bool)> {
     norbanner_shell::apps::list()
         .into_iter()
-        .map(|app| (app.id, app.name))
+        .map(|app| {
+            let incompatible = es_posible_incompatible(&app.id);
+            (app.id, app.name, incompatible)
+        })
         .collect()
+}
+
+/// Heuristic: could this app resist embedding (Store/UWP, admin)?
+fn es_posible_incompatible(id: &str) -> bool {
+    let resto = id.strip_prefix("shell:AppsFolder\\").unwrap_or(id);
+    let bajo = resto.to_lowercase();
+    if bajo.ends_with(".exe") {
+        // A real Win32 exe, unless its manifest demands admin.
+        return exe_pide_admin(resto);
+    }
+    if bajo.ends_with(".lnk") {
+        return false;
+    }
+    if resto.contains('\\') {
+        // Some other path-like id: treat as a normal program.
+        return false;
+    }
+    // AUMID ("Publisher.App_xxx!App" packaged, or a dotted
+    // AppUserModelID with no exe behind it): no Win32 window to
+    // reparent reliably — vista viva territory.
+    true
+}
+
+/// True when the exe's embedded manifest asks for administrator
+/// (`requireAdministrator`), so it would run elevated and refuse
+/// embedding. Best-effort byte scan, once per selector listing.
+fn exe_pide_admin(ruta: &str) -> bool {
+    let Ok(meta) = std::fs::metadata(ruta) else {
+        return false;
+    };
+    if meta.len() > 128 * 1024 * 1024 {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(ruta) else {
+        return false;
+    };
+    let aguja = b"requireAdministrator";
+    if bytes.windows(aguja.len()).any(|v| v == aguja) {
+        return true;
+    }
+    // UTF-16LE form, as manifests are often stored.
+    let aguja16: Vec<u8> = "requireAdministrator"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    bytes.windows(aguja16.len()).any(|v| v == aguja16)
 }
 
 /// Native .exe/.lnk picker for "Elegir un ejecutable…".
@@ -784,6 +838,22 @@ pub fn elegir_ejecutable(owner: HWND) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incompatibles_clasificacion() {
+        // Packaged Store/UWP AUMID and bare AUMID: posibles.
+        assert!(es_posible_incompatible(
+            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(es_posible_incompatible(
+            "shell:AppsFolder\\Microsoft.Windows.Explorer"
+        ));
+        // Win32 shortcut / path ids: lista principal.
+        assert!(!es_posible_incompatible(
+            "shell:AppsFolder\\C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Bloc de notas.lnk"
+        ));
+        assert!(!es_posible_incompatible("C:\\Windows\\notepad.exe"));
+    }
 
     #[test]
     fn modo_parse() {

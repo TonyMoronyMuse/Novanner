@@ -226,31 +226,37 @@ El shell dibuja, con los colores y la fuente del tema:
 
 - **Selector nativo** (sin app elegida, visible al instante):
   buscador, lista de aplicaciones instaladas del menú Inicio,
-  *Elegir* y *Elegir un ejecutable…* (.exe/.lnk).
-- **Barra nativa** siempre visible (46 px): nombre de la app,
-  zoom − / % / +, modo (Auto → Interactiva → Vista viva),
-  *Cambiar*, *Normal*/*Volver* y *Cerrar* (con confirmación en dos
-  clics). Clic derecho en la tarjeta: menú nativo del shell
-  (cambiar app, modo, zoom, abrir en ventana normal, cerrar la
-  app, quitar tarjeta).
+  *Elegir* y *Elegir un ejecutable…* (.exe/.lnk). Las **posibles
+  incompatibles** (Store/UWP, las que piden administrador) no salen
+  en la lista principal: van tras *Mostrar posibles incompatibles
+  (N)*; elegir una funciona vía vista viva. Es una heurística
+  («posibles»): si una app se incrusta o no se decide al existir su
+  ventana.
+- **Barra nativa ocultable** (46 px): nombre de la app, modo
+  (Auto → Interactiva → Vista viva), *Cambiar*, *Normal*/*Volver*,
+  *Cerrar* (con confirmación en dos clics) y *Ocultar*, que la
+  colapsa a una franja fina arriba (la app ocupa toda la tarjeta;
+  pasar el puntero por la franja revela la barra un momento y
+  hacer clic la fija visible). Clic derecho en la tarjeta: menú
+  nativo del shell (cambiar app, modo, mostrar la barra, abrir en
+  ventana normal, cerrar la app, quitar tarjeta).
 
 La app vive en uno de dos modos:
 
 - **Interactiva** (principal): la ventana real de la app se incrusta
   en la tarjeta sin su marco (reparenting + recorte a la tarjeta).
-  Clic y teclado van a la app. El **zoom** (50–200 %, pasos de 10)
-  cambia el tamaño de la ventana de la app dentro de la tarjeta,
-  centrada: Windows no permite transformar (escalar como imagen) la
-  ventana de otro proceso, así que la app se reacomoda a ese tamaño.
-  Por encima del 100 % se ve su centro recortado.
-- **Vista viva** (respaldo): miniatura DWM en vivo, escalada
-  exactamente por el zoom; clic en la tarjeta trae la app real al
+  Clic y teclado van a la app. Sin zoom (ft.16: solo alejaba la
+  ventana sin ajustarla): la ventana se **ajusta exactamente** al
+  área de la tarjeta — completa con la barra oculta, bajo la barra
+  con ella visible — y al redimensionar la tarjeta se reajusta.
+- **Vista viva** (respaldo): miniatura DWM en vivo ajustada al área
+  manteniendo la proporción; clic en la tarjeta trae la app real al
   frente. Respaldo **automático** cuando la app se resiste —
   Store/UWP (`ApplicationFrameWindow`), administrador, ventanas que
   se recrean, o un `SetParent` rechazado — y la barra lo indica en
   la línea de estado. La tarjeta nunca queda muerta ni en negro.
 
-La elección se persiste por instancia (app, modo, zoom; cada
+La elección se persiste por instancia (app, modo, barra; cada
 tarjeta es independiente y dos tarjetas nunca se pelean por la
 misma ventana). Al elegir una app ya abierta se adopta su ventana;
 si no, se lanza y se espera su ventana (hasta 20 s). Estados:
@@ -267,8 +273,8 @@ incluido es la referencia completa.
 Límites honestos: algunas apps (juegos con anti-cheat, ventanas con
 protección de captura, ciertos Electron/Chrome con varias ventanas)
 pueden negarse o comportarse raro al incrustarse; para eso está la
-vista viva. El zoom interactivo reacomoda la app en vez de escalarla
-como imagen, y alguna app con tamaño mínimo grande se recortará. La
+vista viva. Alguna app con tamaño mínimo grande se recortará al
+ajustarse a una tarjeta pequeña. La
 lista del selector muestra nombres sin iconos (lista nativa simple).
 
 ## 4. El tema

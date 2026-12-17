@@ -2,7 +2,7 @@
   "alto": 520,
   "ancho": 460,
   "autor": "Tony Morony",
-  "descripcion": "Una aplicación instalada viviendo en una tarjeta del escritorio, 100% nativa (sin navegador): elige la app en el selector nativo y se incrusta interactiva (clic y teclado reales) con control de zoom; si la app se resiste (Store/UWP, administrador), pasa sola a vista viva. Cada tarjeta guarda su app, modo y zoom.",
+  "descripcion": "Una aplicación instalada viviendo en una tarjeta del escritorio, 100% nativa (sin navegador): elige la app en el selector nativo (las posibles incompatibles —Store/UWP, administrador— van tras «Mostrar posibles incompatibles») y se incrusta interactiva ajustada a la tarjeta, con barra ocultable; si la app se resiste, pasa sola a vista viva. Cada tarjeta guarda su app, modo y barra.",
   "entrada": "",
   "id": "aplicacion",
   "incluido": true,
@@ -13,6 +13,5 @@
   ],
   "rutasPermitidas": [],
   "tipo": "app",
-  "version": "2.0.0",
-  "zoom": 100
+  "version": "2.1.0"
 }

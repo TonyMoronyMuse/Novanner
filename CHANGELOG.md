@@ -6,6 +6,25 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.16] — Norbanner ft TonyMorony
+
+### Español
+
+- **Aplicación: barra ocultable, incompatibles aparte y sin zoom**
+  (pedidos de Tony tras probar la ft.15 nativa): la barra nativa se
+  oculta con el botón *Ocultar* y la app ocupa toda la tarjeta;
+  queda una franja fina arriba que al pasar el puntero revela la
+  barra un momento y al hacer clic la fija visible (estado por
+  tarjeta). En el selector, las aplicaciones que probablemente no
+  se pueden incrustar (Store/UWP, las que piden administrador) ya
+  no salen en la lista principal: van tras *Mostrar posibles
+  incompatibles (N)* y elegir una sigue funcionando vía vista viva.
+  Y fuera el zoom: solo alejaba la ventana sin ajustarla; ahora la
+  app incrustada se ajusta exactamente a la tarjeta (completa sin
+  barra, bajo la barra con ella) y al redimensionar la tarjeta se
+  reajusta; la vista viva se ajusta manteniendo proporción. Plugin
+  *Aplicación* 2.1.0.
+
 ## [0.2.0+ft.15] — Norbanner ft TonyMorony
 
 ### Español

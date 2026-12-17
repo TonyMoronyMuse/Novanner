@@ -43,8 +43,9 @@
 //! ft.15 it is 100% native: NO WebView2, no HTML, no browser menu
 //! (Tony: "no tiene nada que ver con un navegador"). The shell draws
 //! the selector and the control bar with native Win32 controls in
-//! the theme's colours, and embeds the app's real window under the
-//! bar (interactive, with zoom) or shows a live DWM thumbnail when
+//! the theme's colours, and embeds the app's real window fitted to
+//! the card (interactive; the bar hides to a hover strip, ft.16)
+//! or shows a live DWM thumbnail when
 //! the app resists embedding. See `plugin_app.rs`.
 
 use std::{
@@ -437,7 +438,9 @@ struct View {
 }
 
 /// ft.15: native Win32 controls of an app card — selector (search +
-/// list + buttons) and bar (name, zoom, mode, actions). No browser.
+/// list + buttons) and bar (name, mode, actions). No browser.
+/// ft.16: no zoom controls (the app fits the card), a hideable bar
+/// (eye + hover strip) and possible incompatibles folded away.
 struct Nativa {
     titulo: HWND,
     buscar: HWND,
@@ -445,10 +448,10 @@ struct Nativa {
     elegir: HWND,
     ejecutable: HWND,
     cancelar: HWND,
+    incompatibles: HWND,
     nombre: HWND,
-    menos: HWND,
-    zoom_txt: HWND,
-    mas: HWND,
+    ojo: HWND,
+    franja: HWND,
     modo: HWND,
     cambiar: HWND,
     normal: HWND,
@@ -458,6 +461,11 @@ struct Nativa {
     /// Apps currently listed (filtered), (id, nombre).
     apps: Vec<(String, String)>,
     filtro: String,
+    /// ft.16: "Mostrar posibles incompatibles" unfolded.
+    mostrar_incompatibles: bool,
+    /// ft.16: bar temporarily revealed by hovering the strip
+    /// (not persisted; `app.barra_visible` is the pinned state).
+    barra_expandida: bool,
     /// Two-click confirm for "Cerrar la app".
     confirmar_cerrar: bool,
     /// Last rendered state signature, to refresh labels on change.
@@ -471,7 +479,9 @@ enum AccionApp {
     Elegir,
     Ejecutable,
     CancelarPanel,
-    Zoom(f64),
+    Incompatibles,
+    Ojo,
+    FijarBarra,
     Modo,
     Cambiar,
     Normal,
@@ -486,8 +496,9 @@ const ID_LISTA: usize = 102;
 const ID_ELEGIR: usize = 103;
 const ID_EJECUTABLE: usize = 104;
 const ID_CANCELAR: usize = 105;
-const ID_MENOS: usize = 106;
-const ID_MAS: usize = 107;
+const ID_INCOMPATIBLES: usize = 106;
+const ID_OJO: usize = 107;
+const ID_FRANJA: usize = 113;
 const ID_MODO: usize = 108;
 const ID_CAMBIAR: usize = 109;
 const ID_NORMAL: usize = 110;
@@ -561,8 +572,10 @@ unsafe extern "system" fn plugin_proc(
                 (ID_LISTA, LBN_DBLCLK) | (ID_ELEGIR, _) => cola(AccionApp::Elegir),
                 (ID_EJECUTABLE, _) => cola(AccionApp::Ejecutable),
                 (ID_CANCELAR, _) => cola(AccionApp::CancelarPanel),
-                (ID_MENOS, _) => cola(AccionApp::Zoom(-10.0)),
-                (ID_MAS, _) => cola(AccionApp::Zoom(10.0)),
+                (ID_INCOMPATIBLES, _) => cola(AccionApp::Incompatibles),
+                (ID_OJO, _) => cola(AccionApp::Ojo),
+                // Clicking the hover strip pins the bar visible.
+                (ID_FRANJA, _) => cola(AccionApp::FijarBarra),
                 (ID_MODO, _) => cola(AccionApp::Modo),
                 (ID_CAMBIAR, _) => cola(AccionApp::Cambiar),
                 (ID_NORMAL, _) => cola(AccionApp::Normal),
@@ -662,7 +675,7 @@ pub struct PluginHost {
     inbox: Receiver<(String, String, String)>,
     outbox: Sender<(String, String, String)>,
     /// Installed-apps list for the native `tipo: "app"` selector.
-    apps_cache: Option<Vec<(String, String)>>,
+    apps_cache: Option<Vec<(String, String, bool)>>,
     /// Cards the user asked to remove from the native menu (ft.15);
     /// the desktop drains this and drops the widget.
     quitar: Vec<(String, String)>,
@@ -780,6 +793,40 @@ impl PluginHost {
         for (hwnd, accion) in acciones {
             if let Some(index) = self.views.iter().position(|v| v.hwnd.0 as isize == hwnd) {
                 self.aplicar_accion(index, accion);
+            }
+        }
+        // ft.16: hover strip of a hidden app bar — poll the cursor
+        // each sync (cheap) instead of mouse tracking on a child
+        // the embedded app covers. In the top strip: reveal; below
+        // the revealed bar: fold back. Pinned/editing: untouched.
+        {
+            let mut punto = POINT::default();
+            // SAFETY: read-only cursor query.
+            let hay_cursor = unsafe { GetCursorPos(&raw mut punto).is_ok() };
+            if hay_cursor {
+                for view in &mut self.views {
+                    let (Some(app), Some(nativa)) = (&view.app, &mut view.nativa) else {
+                        continue;
+                    };
+                    if app.panel || app.barra_visible || view.editando || !view.visible {
+                        if nativa.barra_expandida {
+                            nativa.barra_expandida = false;
+                            place(view);
+                        }
+                        continue;
+                    }
+                    let (x, y, w, _h) = view.rect;
+                    let dentro_x = punto.x >= x && punto.x < x + w;
+                    let franja = (BARRA_OCULTA * view.scale).round() as i32;
+                    let barra = barra_nativa(view.scale);
+                    let expandida = dentro_x
+                        && punto.y >= y
+                        && punto.y < y + if nativa.barra_expandida { barra } else { franja };
+                    if expandida != nativa.barra_expandida {
+                        nativa.barra_expandida = expandida;
+                        place(view);
+                    }
+                }
             }
         }
         // Refresh native labels/list when app state changed.
@@ -1001,14 +1048,36 @@ impl PluginHost {
                 }
                 place(view);
             }
-            AccionApp::Zoom(delta) => {
+            AccionApp::Incompatibles => {
+                if let Some(nativa) = &mut self.views[index].nativa {
+                    nativa.mostrar_incompatibles = !nativa.mostrar_incompatibles;
+                    nativa.firma.clear();
+                }
+            }
+            AccionApp::Ojo => {
                 let view = &mut self.views[index];
                 if let Some(app) = &mut view.app {
-                    app.zoom = (app.zoom + delta).clamp(50.0, 200.0);
+                    app.barra_visible = !app.barra_visible;
                     norbanner_shell::log::line(&format!(
-                        "app widget: zoom de {} a {}%",
-                        app.nombre, app.zoom as i64
+                        "app widget: barra {}",
+                        if app.barra_visible { "fijada visible" } else { "oculta (franja al pasar el puntero)" }
                     ));
+                }
+                if let Some(nativa) = &mut view.nativa {
+                    nativa.barra_expandida = false;
+                    nativa.firma.clear();
+                }
+                guardar_app(view);
+                place(view);
+            }
+            AccionApp::FijarBarra => {
+                let view = &mut self.views[index];
+                if let Some(app) = &mut view.app {
+                    app.barra_visible = true;
+                }
+                if let Some(nativa) = &mut view.nativa {
+                    nativa.barra_expandida = false;
+                    nativa.firma.clear();
                 }
                 guardar_app(view);
                 place(view);
@@ -1084,11 +1153,11 @@ impl PluginHost {
     /// ft.15: right-click menu of a native app card — the shell's
     /// own menu, never a browser menu.
     fn menu_nativo(&mut self, index: usize) {
-        let (modo, en_normal) = self.views[index]
+        let (modo, en_normal, barra_fijada) = self.views[index]
             .app
             .as_ref()
-            .map(|a| (a.modo, a.estado == "normal"))
-            .unwrap_or((crate::plugin_app::Modo::Auto, false));
+            .map(|a| (a.modo, a.estado == "normal", a.barra_visible))
+            .unwrap_or((crate::plugin_app::Modo::Auto, false, true));
         // SAFETY: a popup menu we create, show modally and destroy.
         let elegido = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
@@ -1107,8 +1176,7 @@ impl PluginHost {
             item(203, "Modo interactivo", modo == crate::plugin_app::Modo::Interactiva);
             item(204, "Vista viva", modo == crate::plugin_app::Modo::Vista);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(205, "Zoom −", false);
-            item(206, "Zoom +", false);
+            item(205, "Mostrar la barra", barra_fijada);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(
                 207,
@@ -1151,8 +1219,7 @@ impl PluginHost {
                 place(view);
                 self.refrescar_nativa(index);
             }
-            205 => self.aplicar_accion(index, AccionApp::Zoom(-10.0)),
-            206 => self.aplicar_accion(index, AccionApp::Zoom(10.0)),
+            205 => self.aplicar_accion(index, AccionApp::Ojo),
             207 => self.aplicar_accion(index, AccionApp::Normal),
             208 => {
                 // Menu close is already a deliberate two-step (menu +
@@ -1627,7 +1694,14 @@ fn place(view: &mut View) {
                 app.colocar((0, 0, w, h), false);
             }
         } else {
-            let barra = barra_nativa(view.scale).clamp(1, h.max(1));
+            // ft.16: bar pinned, hover-revealed or editing -> app
+            // below it; hidden -> app fits the whole card under a
+            // thin hover strip.
+            let barra = if barra_mostrada(view) {
+                barra_nativa(view.scale).clamp(1, h.max(1))
+            } else {
+                0
+            };
             let visible = view.visible && !view.editando;
             if let Some(app) = &mut view.app {
                 app.colocar((0, barra, w, h - barra), visible);
@@ -1656,14 +1730,22 @@ fn place(view: &mut View) {
     }
 }
 
-/// Height of the native app bar (logical 46 px, always visible:
-/// a hideable native bar needs hover tracking the card does not
-/// have; a slim always-visible bar is the honest ft.15 choice).
+/// Height of the native app bar (logical 46 px). ft.16: hideable —
+/// the eye unpins it and it collapses to a hover strip
+/// (`BARRA_OCULTA`), the app taking the whole card.
 fn barra_nativa(scale: f32) -> i32 {
     (46.0 * scale).round() as i32
 }
 
-/// Persists the app card's choice/mode/zoom/bar per instance.
+/// Is the native app bar currently shown (pinned, hover-revealed
+/// or editing the desktop)?
+fn barra_mostrada(view: &View) -> bool {
+    view.editando
+        || view.app.as_ref().is_some_and(|a| a.barra_visible)
+        || view.nativa.as_ref().is_some_and(|n| n.barra_expandida)
+}
+
+/// Persists the app card's choice/mode/bar per instance.
 fn guardar_app(view: &View) {
     let Some(app) = &view.app else { return };
     let mut config = view.manifest.cargar_config(&view.instancia);
@@ -1673,7 +1755,10 @@ fn guardar_app(view: &View) {
     config["app"] = serde_json::json!(app.app_id);
     config["appNombre"] = serde_json::json!(app.nombre);
     config["modo"] = serde_json::json!(app.modo.as_str());
-    config["zoom"] = serde_json::json!(app.zoom);
+    // ft.16: zoom is gone; drop any ft.11-ft.15 value on save.
+    if let Some(obj) = config.as_object_mut() {
+        obj.remove("zoom");
+    }
     config["barraVisible"] = serde_json::json!(app.barra_visible);
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
@@ -1745,10 +1830,16 @@ fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
             elegir: control(w!("BUTTON"), "Elegir", WS_TABSTOP.0, ID_ELEGIR),
             ejecutable: control(w!("BUTTON"), "Elegir un ejecutable…", WS_TABSTOP.0, ID_EJECUTABLE),
             cancelar: control(w!("BUTTON"), "Cancelar", WS_TABSTOP.0, ID_CANCELAR),
+            incompatibles: control(
+                w!("BUTTON"),
+                "Mostrar posibles incompatibles",
+                WS_TABSTOP.0,
+                ID_INCOMPATIBLES,
+            ),
             nombre: control(w!("STATIC"), "", 0, 0),
-            menos: control(w!("BUTTON"), "−", WS_TABSTOP.0, ID_MENOS),
-            zoom_txt: control(w!("STATIC"), "100%", 0x0001, 0), // SS_CENTER
-            mas: control(w!("BUTTON"), "+", WS_TABSTOP.0, ID_MAS),
+            ojo: control(w!("BUTTON"), "Ocultar", WS_TABSTOP.0, ID_OJO),
+            // Hover strip: SS_NOTIFY so a click pins the bar.
+            franja: control(w!("STATIC"), "", 0x0100, ID_FRANJA),
             modo: control(w!("BUTTON"), "Auto", WS_TABSTOP.0, ID_MODO),
             cambiar: control(w!("BUTTON"), "Cambiar", WS_TABSTOP.0, ID_CAMBIAR),
             normal: control(w!("BUTTON"), "Normal", WS_TABSTOP.0, ID_NORMAL),
@@ -1757,6 +1848,8 @@ fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
             reabrir: control(w!("BUTTON"), "Reabrir", WS_TABSTOP.0, ID_REABRIR),
             apps: Vec::new(),
             filtro: String::new(),
+            mostrar_incompatibles: false,
+            barra_expandida: false,
             confirmar_cerrar: false,
             firma: String::new(),
         };
@@ -1777,14 +1870,16 @@ fn layout_nativa(view: &View) {
     let mostrar = |hwnd: HWND, visible: bool, x: i32, y: i32, ancho: i32, alto: i32| {
         // SAFETY: our own child controls.
         unsafe {
+            // HWND_TOP: native controls (strip, status) stay above
+            // the embedded app window, which is also our child.
             let _ = SetWindowPos(
                 hwnd,
-                None,
+                Some(HWND_TOP),
                 x,
                 y,
                 ancho.max(1),
                 alto.max(1),
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE,
             );
             let _ = ShowWindow(hwnd, if visible && view.visible { SW_SHOW } else { SW_HIDE });
         }
@@ -1798,7 +1893,17 @@ fn layout_nativa(view: &View) {
             pad,
             px(78.0),
             w - 2 * pad,
-            (h - px(78.0) - px(58.0)).max(px(60.0)),
+            (h - px(78.0) - px(100.0)).max(px(60.0)),
+        );
+        // ft.16: possible incompatibles live behind this toggle,
+        // out of the main list.
+        mostrar(
+            n.incompatibles,
+            true,
+            pad,
+            h - px(90.0),
+            (w - 2 * pad).max(px(120.0)),
+            px(32.0),
         );
         let by = h - px(48.0);
         mostrar(n.elegir, true, pad, by, px(100.0), px(36.0));
@@ -1811,17 +1916,17 @@ fn layout_nativa(view: &View) {
             px(100.0),
             px(36.0),
         );
-        for hwnd in [n.nombre, n.menos, n.zoom_txt, n.mas, n.modo, n.cambiar, n.normal, n.cerrar, n.estado, n.reabrir] {
+        for hwnd in [n.nombre, n.ojo, n.franja, n.modo, n.cambiar, n.normal, n.cerrar, n.estado, n.reabrir] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
-    } else {
-        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar] {
+    } else if barra_mostrada(view) {
+        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar, n.incompatibles, n.franja] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
         let barra = barra_nativa(s);
         let by = px(6.0);
         let bh = barra - px(12.0);
-        // Buttons from the right: Cerrar, Normal, Cambiar, Modo, +, %, −
+        // Buttons from the right: Cerrar, Normal, Cambiar, Modo, Ocultar
         let mut x = w - pad;
         let boton = |hwnd: HWND, ancho: f32, x: &mut i32| {
             *x -= px(ancho);
@@ -1832,9 +1937,7 @@ fn layout_nativa(view: &View) {
         boton(n.normal, 70.0, &mut x);
         boton(n.cambiar, 76.0, &mut x);
         boton(n.modo, 76.0, &mut x);
-        boton(n.mas, 34.0, &mut x);
-        boton(n.zoom_txt, 48.0, &mut x);
-        boton(n.menos, 34.0, &mut x);
+        boton(n.ojo, 76.0, &mut x);
         mostrar(n.nombre, true, pad, by, (x - pad).max(px(40.0)), bh);
         // Status line + reopen only when the app is not simply live.
         let con_estado = app.estado != "lista" || !app.mensaje.is_empty();
@@ -1855,6 +1958,19 @@ fn layout_nativa(view: &View) {
             px(120.0),
             px(36.0),
         );
+    } else {
+        // ft.16: bar hidden — app fills the card; only the thin
+        // hover strip on top (click pins the bar) plus, when the
+        // app is not live, its status/reopen so Tony is never stuck.
+        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar, n.incompatibles, n.nombre, n.ojo, n.modo, n.cambiar, n.normal, n.cerrar] {
+            mostrar(hwnd, false, 0, 0, 1, 1);
+        }
+        let franja = ((BARRA_OCULTA * s).round() as i32).max(1);
+        mostrar(n.franja, true, 0, 0, w, franja);
+        let con_estado = app.estado != "lista" || !app.mensaje.is_empty();
+        mostrar(n.estado, con_estado, pad, franja + px(8.0), w - 2 * pad, px(40.0));
+        let reabrir = matches!(app.estado.as_str(), "cerrada" | "error" | "normal");
+        mostrar(n.reabrir, reabrir, pad, franja + px(52.0), px(120.0), px(36.0));
     }
     // SAFETY: repaint themed background/controls after layout.
     unsafe {
@@ -1863,21 +1979,22 @@ fn layout_nativa(view: &View) {
 }
 
 /// Refreshes native labels and the filtered app list on change.
-fn refrescar_nativa(view: &mut View, todas: &[(String, String)]) {
+fn refrescar_nativa(view: &mut View, todas: &[(String, String, bool)]) {
     let (Some(app), Some(n)) = (&view.app, &mut view.nativa) else {
         return;
     };
     let firma = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         app.panel,
         app.estado,
         app.mensaje,
         app.nombre,
-        app.zoom as i64,
         app.modo.as_str(),
         app.modo_efectivo,
+        app.barra_visible,
         n.filtro,
-        n.confirmar_cerrar
+        n.confirmar_cerrar,
+        n.mostrar_incompatibles
     );
     if firma == n.firma {
         return;
@@ -1894,7 +2011,11 @@ fn refrescar_nativa(view: &mut View, todas: &[(String, String)]) {
         n.nombre,
         if app.nombre.is_empty() { "Aplicación" } else { &app.nombre },
     );
-    texto(n.zoom_txt, &format!("{}%", app.zoom as i64));
+    texto(n.franja, "▾");
+    texto(
+        n.ojo,
+        if app.barra_visible { "Ocultar" } else { "Fijar" },
+    );
     texto(
         n.modo,
         match app.modo {
@@ -1928,12 +2049,26 @@ fn refrescar_nativa(view: &mut View, todas: &[(String, String)]) {
     };
     texto(n.estado, &estado);
     // Filtered list (names only; icons skipped — owner-draw listbox
-    // with HICONs is not worth the risk after ft.11-ft.14).
+    // with HICONs is not worth the risk after ft.11-ft.14). ft.16:
+    // possible incompatibles only when unfolded; search respects
+    // the visible category.
     let filtro = n.filtro.to_lowercase();
+    let total_incompatibles = todas.iter().filter(|(_, _, inc)| *inc).count();
+    texto(
+        n.incompatibles,
+        &if n.mostrar_incompatibles {
+            format!("Ocultar posibles incompatibles ({total_incompatibles})")
+        } else {
+            format!("Mostrar posibles incompatibles ({total_incompatibles})")
+        },
+    );
     n.apps = todas
         .iter()
-        .filter(|(_, nombre)| filtro.is_empty() || nombre.to_lowercase().contains(&filtro))
-        .cloned()
+        .filter(|(_, nombre, incompatible)| {
+            (!incompatible || n.mostrar_incompatibles)
+                && (filtro.is_empty() || nombre.to_lowercase().contains(&filtro))
+        })
+        .map(|(id, nombre, _)| (id.clone(), nombre.clone()))
         .collect();
     // SAFETY: refilling our own listbox.
     unsafe {
