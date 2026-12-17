@@ -6,6 +6,40 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.13] — Norbanner ft TonyMorony
+
+### Español
+
+- **Selector de *Aplicación*, tercer intento con red de seguridad**:
+  en la PC de Tony la tarjeta seguía vacía en ft.12 (las esquinas
+  redondeadas sí quedaron). La ruta de creación del overlay es la
+  misma que la de los widgets web/html, que sí se ven, así que el
+  sospechoso era la copia del plugin en APPDATA sin actualizar o un
+  overlay que nunca confirma que pintó. Ahora: los plugins incluidos
+  se sincronizan a APPDATA también por contenido (no solo por
+  versión) con registro del resultado; el HTML de un plugin incluido
+  se lee de la copia junto al exe, así una copia vieja en APPDATA ya
+  no puede servir un panel viejo (la configuración sigue en
+  APPDATA); la tarjeta avisa al shell cuando pintó sus primeros
+  cuadros, y si en 4 s no hay aviso se recarga sola y a los 9 s
+  aparece un respaldo nativo con el motivo y botón *Reintentar
+  selector*. Nunca más una tarjeta vacía y muda. El plugin incluido
+  sube a 1.0.2.
+- **Arrastre sin desfase**: al arrastrar una tarjeta plugin, el
+  contenido (página web, HTML, app incrustada o vista viva) se
+  movía un cuadro detrás de la tarjeta. Ahora el overlay se mueve
+  en el mismo movimiento del ratón que mueve la tarjeta, pegado a
+  ella también entre monitores.
+- **Página web nueva abre Google**: una tarjeta *Página web* nueva
+  sin URL guardada abre https://www.google.com/ (antes Pendientes
+  DDG); las tarjetas existentes conservan su URL, zoom y barra.
+  El plugin incluido sube a 2.0.2.
+- **Instalador con ejecución al final**: la página final trae la
+  casilla *Ejecutar Norbanner ft TonyMorony* marcada por defecto
+  para arrancar el fork al terminar de instalar (sin tocar el
+  original; ciérralo antes, los dos shells no deben correr a la vez).
+- Upstream sigue en 0.2.0, nada fusionado; se conserva todo ft.12.
+
 ## [0.2.0+ft.12] — Norbanner ft TonyMorony
 
 ### Español

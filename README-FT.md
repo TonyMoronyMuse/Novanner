@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.2.0+ft.12** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
+Versión del fork: **0.2.0+ft.13** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
 
 ## Convivencia con el Norbanner original
 

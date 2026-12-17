@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -2077,11 +2077,11 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 
 [[package]]
 name = "norbanner-ft"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-ft-settings"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-shell"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-theme"
-version = "0.2.0+ft.12"
+version = "0.2.0+ft.13"
 dependencies = [
  "material-colors",
  "serde",

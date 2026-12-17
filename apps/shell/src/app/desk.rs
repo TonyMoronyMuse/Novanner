@@ -1284,6 +1284,36 @@ impl App {
             }
             Grab::Wheel(_) | Grab::Shade(..) => {}
         }
+        // ft.13: plugin overlay glued to the card during the drag —
+        // move it in this same mouse-move, not on the next tick.
+        let plugin_card = {
+            let widget = &self.config.desktop.widgets[drag.widget];
+            (widget.kind == "plugin" && !widget.plugin.is_empty()).then(|| {
+                (
+                    widget.plugin.clone(),
+                    widget.instancia.clone(),
+                    widgets::rect_of(widget, bounds, safe),
+                )
+            })
+        };
+        if let Some((plugin, instancia, r)) = plugin_card {
+            let desk = &self.desks[i];
+            let grip = crate::plugins::GRIP;
+            let rect = (
+                desk.rect.left + ((r.x + 2.0) * desk.scale).round() as i32,
+                desk.rect.top + ((r.y + grip) * desk.scale).round() as i32,
+                ((r.w - 4.0).max(1.0) * desk.scale).round() as i32,
+                ((r.h - grip - 2.0).max(1.0) * desk.scale).round() as i32,
+            );
+            let radio = (Tokens::for_scale(&self.config, desk.scale)
+                .rounding
+                .extra_large
+                * desk.scale)
+                .round() as i32;
+            let scale = desk.scale;
+            self.plugins
+                .mover_inmediato(&plugin, &instancia, rect, scale, radio);
+        }
         self.desks[i].dirty = true;
     }
 

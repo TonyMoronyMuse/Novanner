@@ -66,7 +66,7 @@ use windows::{
             IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_LBUTTONDOWN, WNDCLASSW,
             WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_POPUP,
+            WM_COMMAND, WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
     core::{PCWSTR, w},
@@ -278,8 +278,23 @@ fn sync_incluidos() {
             None => true,
             Some(old) => version_key(&bundled.version) > version_key(&old.version),
         };
-        if newer {
-            copy_plugin(&src, &dst);
+        // ft.13: version alone was not enough evidence on Tony's PC
+        // (the Aplicación selector stayed invisible through ft.12,
+        // whose only delivery path to APPDATA was this sync). A
+        // bundled plugin whose manifest/entry bytes differ from the
+        // installed copy syncs regardless of version numbers, and
+        // every sync is logged with its result.
+        let differs = ["manifest.json", bundled.entrada.as_str()]
+            .iter()
+            .any(|name| {
+                fs::read(src.join(name)).ok() != fs::read(dst.join(name)).ok()
+            });
+        if newer || differs {
+            let errores = copy_plugin(&src, &dst);
+            norbanner_shell::log::line(&format!(
+                "plugin incluido {}: sincronizado a APPDATA (version {}, {} errores)",
+                bundled.id, bundled.version, errores
+            ));
         }
     }
 }
@@ -305,20 +320,50 @@ fn version_key(version: &str) -> Vec<u64> {
 
 /// Copies a bundled plugin over its installed copy, recursively,
 /// never touching the user's `config.json`.
-fn copy_plugin(src: &Path, dst: &Path) {
-    let _ = fs::create_dir_all(dst);
-    let Ok(entries) = fs::read_dir(src) else { return };
+fn copy_plugin(src: &Path, dst: &Path) -> usize {
+    let mut errores = 0;
+    if fs::create_dir_all(dst).is_err() {
+        errores += 1;
+    }
+    let Ok(entries) = fs::read_dir(src) else { return errores + 1 };
     for entry in entries.flatten() {
         let from = entry.path();
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             if entry.file_name() != "instancias" {
-                copy_plugin(&from, &to);
+                errores += copy_plugin(&from, &to);
             }
         } else if entry.file_name() != "config.json" && entry.file_name() != "instancias" {
-            let _ = fs::copy(&from, &to);
+            if fs::copy(&from, &to).is_err() {
+                errores += 1;
+            }
         }
     }
+    errores
+}
+
+/// ft.13: entry HTML for a bundled plugin is read from the copy
+/// beside the exe when present, so a stale APPDATA copy can never
+/// again serve an old panel (Tony's invisible Aplicación selector
+/// through ft.11/ft.12). Config/instances still live in APPDATA.
+fn html_incluido(manifest: &Manifest) -> Option<String> {
+    if !manifest.incluido {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let path = exe
+        .parent()?
+        .join("plugins")
+        .join(&manifest.id)
+        .join(&manifest.entrada);
+    let html = fs::read_to_string(&path).ok()?;
+    norbanner_shell::log::line(&format!(
+        "plugin {}: HTML incluido junto al exe ({} bytes, version {})",
+        manifest.id,
+        html.len(),
+        manifest.version
+    ));
+    Some(html)
 }
 
 /// One plugin card the desktop wants on screen right now.
@@ -366,6 +411,13 @@ struct View {
     barra_expandida: bool,
     /// `tipo: "app"` state (ft.11): the embedded / thumbnailed app.
     app: Option<crate::plugin_app::AppWidget>,
+    /// ft.13 paint confirmation: the page pings `_pintado` after its
+    /// first frames; an app card that never pings gets a reload and
+    /// then a native fallback, never a silent empty card.
+    creado: Instant,
+    pintado: bool,
+    reintentado: bool,
+    fallback: Option<HWND>,
 }
 
 struct HwndHandle(HWND);
@@ -383,6 +435,9 @@ thread_local! {
     /// Clicks on overlay areas not covered by a child (the vista viva
     /// thumbnail of a `tipo: "app"` card), drained by the host sync.
     static CLICS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// ft.13: native-fallback "Reintentar selector" button presses
+    /// (fallback window handles), drained by the host sync.
+    static REINTENTOS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
 unsafe extern "system" fn plugin_proc(
@@ -393,6 +448,9 @@ unsafe extern "system" fn plugin_proc(
 ) -> LRESULT {
     if msg == WM_LBUTTONDOWN {
         CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
+    }
+    if msg == WM_COMMAND && (wparam.0 & 0xffff) == 1 {
+        REINTENTOS.with(|r| r.borrow_mut().push(hwnd.0 as isize));
     }
     if msg == WM_ACTIVATE {
         // Fork ft.10: focus/activation trail for the log, so a typing
@@ -525,6 +583,56 @@ impl PluginHost {
                 avisar_app(view);
             }
         }
+        // ft.13: native fallback button -> reload the card page.
+        let reintentos: Vec<isize> = REINTENTOS.with(|r| r.borrow_mut().drain(..).collect());
+        for hwnd in reintentos {
+            if let Some(view) = self
+                .views
+                .iter_mut()
+                .find(|v| v.fallback.is_some_and(|f| f.0 as isize == hwnd))
+            {
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: reintento del selector desde el respaldo nativo",
+                    view.plugin
+                ));
+                if let Some(fallback) = view.fallback.take() {
+                    // SAFETY: our own window.
+                    unsafe {
+                        let _ = DestroyWindow(fallback);
+                    }
+                }
+                view.pintado = false;
+                view.reintentado = false;
+                view.creado = Instant::now();
+                let _ = view.webview.evaluate_script("location.reload()");
+                place(view);
+            }
+        }
+        // ft.13 paint watchdog for app cards: no `_pintado` ping in
+        // 4 s -> reload once; still nothing at 9 s -> native fallback
+        // window with the reason and a retry button. A silent empty
+        // card (Tony, ft.11 and ft.12) must be impossible.
+        for view in &mut self.views {
+            if view.app.is_none() || !view.visible || view.pintado {
+                continue;
+            }
+            let edad = view.creado.elapsed();
+            if edad > Duration::from_secs(4) && !view.reintentado {
+                view.reintentado = true;
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: sin confirmacion de pintado en 4s; recargando la tarjeta",
+                    view.plugin
+                ));
+                let _ = view.webview.evaluate_script("location.reload()");
+            } else if edad > Duration::from_secs(9) && view.fallback.is_none() {
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: sin confirmacion de pintado en 9s; mostrando respaldo nativo",
+                    view.plugin
+                ));
+                view.fallback = crear_fallback(view.rect);
+                place(view);
+            }
+        }
         let manifests = self.manifests().to_vec();
         // Match existing views to desired cards by plugin, in order.
         let mut taken = vec![false; self.views.len()];
@@ -652,6 +760,35 @@ impl PluginHost {
         }
     }
 
+    /// ft.13: move a card's overlay *now*, inside the mouse-move
+    /// that moved the native card, instead of waiting for the next
+    /// tick's sync. Tony saw the web page lag behind its card while
+    /// dragging (card present and overlay SetWindowPos landed a
+    /// frame apart); moving the overlay synchronously with the drag
+    /// keeps content glued to the card for web, html and app cards
+    /// (embedded app/thumbnail follow through `place`).
+    pub fn mover_inmediato(
+        &mut self,
+        plugin: &str,
+        instancia: &str,
+        rect: (i32, i32, i32, i32),
+        scale: f32,
+        radio: i32,
+    ) {
+        if let Some(view) = self
+            .views
+            .iter_mut()
+            .find(|v| v.plugin == plugin && v.instancia == instancia)
+        {
+            if view.rect != rect || view.scale != scale || view.radio != radio {
+                view.rect = rect;
+                view.scale = scale;
+                view.radio = radio;
+                place(view);
+            }
+        }
+    }
+
     fn create(&mut self, manifest: &Manifest, want: &Desired, tema_json: &str) -> Option<View> {
         register_class();
         let (x, y, w, h) = want.rect;
@@ -683,7 +820,9 @@ impl PluginHost {
             )
             .ok()?
         };
-        let html = fs::read_to_string(manifest.dir.join(&manifest.entrada)).unwrap_or_else(|_| {
+        let html = html_incluido(manifest)
+            .or_else(|| fs::read_to_string(manifest.dir.join(&manifest.entrada)).ok())
+            .unwrap_or_else(|| {
             format!(
                 "<body style='font-family:sans-serif;color:#fff;background:rgba(20,24,32,.85);\
                  padding:16px'>Plugin <b>{}</b>: no se encontró {}</body>",
@@ -696,9 +835,25 @@ impl PluginHost {
         let sender = self.outbox.clone();
         let plugin = manifest.id.clone();
         let instancia_ipc = instancia.clone();
+        let sender_carga = self.outbox.clone();
+        let plugin_carga = manifest.id.clone();
+        let instancia_carga = instancia.clone();
         let webview = WebViewBuilder::new()
             .with_transparent(true)
             .with_html(html)
+            .with_on_page_load_handler(move |event, _url| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    let message = serde_json::json!({
+                        "id": 0, "metodo": "_cargaTerminada", "args": {},
+                    })
+                    .to_string();
+                    let _ = sender_carga.send((
+                        plugin_carga.clone(),
+                        instancia_carga.clone(),
+                        message,
+                    ));
+                }
+            })
             .with_initialization_script(&bridge)
             .with_ipc_handler(move |request: wry::http::Request<String>| {
                 let _ = sender.send((
@@ -807,6 +962,10 @@ impl PluginHost {
             barra_visible,
             barra_expandida: false,
             app,
+            creado: Instant::now(),
+            pintado: false,
+            reintentado: false,
+            fallback: None,
         };
         if view.app.is_some() {
             norbanner_shell::log::line(&format!(
@@ -842,6 +1001,26 @@ impl PluginHost {
             else {
                 continue;
             };
+            // ft.13 internal: page load finished / first frames
+            // painted. Either confirms the overlay is alive; the
+            // native fallback (if shown) goes away.
+            if metodo == "_pintado" || metodo == "_cargaTerminada" {
+                let view = &mut self.views[index];
+                if !view.pintado {
+                    view.pintado = true;
+                    norbanner_shell::log::line(&format!(
+                        "plugin {}: pintado confirmado ({})",
+                        view.plugin, metodo
+                    ));
+                }
+                if let Some(fallback) = view.fallback.take() {
+                    // SAFETY: our own window.
+                    unsafe {
+                        let _ = DestroyWindow(fallback);
+                    }
+                }
+                continue;
+            }
             // Internal: the page finished loading somewhere; remember
             // the real URL and tell the control bar.
             if metodo == "_vistaWebUrl" {
@@ -1029,6 +1208,21 @@ fn sink_above_desk(view: &View) {
 
 fn place(view: &mut View) {
     let (x, y, w, h) = view.rect;
+    if let Some(fallback) = view.fallback {
+        // SAFETY: our own window, above the overlay.
+        unsafe {
+            let _ = SetWindowPos(
+                fallback,
+                Some(HWND_TOP),
+                x,
+                y,
+                w.max(1),
+                h.max(1),
+                SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(fallback, if view.visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
     // SAFETY: our own window; z-order handled by `sink_above_desk`.
     unsafe {
         let _ = SetWindowPos(
@@ -1277,6 +1471,69 @@ fn app_widget(
         .unwrap_or_default())
 }
 
+/// ft.13 native safety net: a plain Win32 window over the card with
+/// the reason and a retry button, shown only when an app card's
+/// WebView never confirms it painted. Deliberately dependency-free
+/// (STATIC + BUTTON children) so it cannot fail the way the overlay
+/// did; the button queues a reload through `REINTENTOS`.
+fn crear_fallback(rect: (i32, i32, i32, i32)) -> Option<HWND> {
+    register_class();
+    let (x, y, w, h) = rect;
+    // SAFETY: unowned popup like the overlay; destroyed with the view
+    // or when the page finally paints.
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?;
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            CLASS,
+            w!("Norbanner ft TonyMorony plugin"),
+            WS_POPUP,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        let texto = windows::core::HSTRING::from(
+            "El selector de Aplicación no se pudo mostrar.\r\n\r\n             La tarjeta no confirmó que pintó. Pulsa Reintentar; si sigue así,              manda el log buscando «sin confirmacion de pintado».",
+        );
+        let _ = CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            PCWSTR(texto.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            16,
+            16,
+            (w - 32).max(1),
+            90,
+            Some(hwnd),
+            None,
+            Some(instance.into()),
+            None,
+        );
+        let _ = CreateWindowExW(
+            Default::default(),
+            w!("BUTTON"),
+            w!("Reintentar selector"),
+            WS_CHILD | WS_VISIBLE,
+            16,
+            116,
+            190,
+            36,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(1 as _)),
+            Some(instance.into()),
+            None,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        Some(hwnd)
+    }
+}
+
 fn destroy(mut view: View) {
     // Fork ft.11: an embedded app is restored to the desktop first —
     // destroying the overlay would otherwise destroy its window.
@@ -1287,6 +1544,12 @@ fn destroy(mut view: View) {
     // SAFETY: our own window; the web views (children) go with it. Drop
     // them first so WebView2 releases its controllers cleanly.
     let hwnd = view.hwnd;
+    if let Some(fallback) = view.fallback.take() {
+        // SAFETY: our own window.
+        unsafe {
+            let _ = DestroyWindow(fallback);
+        }
+    }
     drop(view.page);
     drop(view.webview);
     unsafe {
@@ -1323,6 +1586,7 @@ window.NorbannerFt = (() => {{
     instancia: {instancia},
     config: {config},
     guardarConfig: (obj) => {{ api.config = obj; return call('guardarConfig', {{config: obj}}); }},
+    avisarPintado: () => call('_pintado', {{}}),
     abrirUrl: (url) => call('abrirUrl', {{url}}),
     lanzarApp: (ruta, args) => call('lanzarApp', {{ruta, args: args || []}}),
     procesoCorriendo: (nombre) => call('procesoCorriendo', {{nombre}}),

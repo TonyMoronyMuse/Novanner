@@ -1,21 +1,21 @@
 ; Instalador de Norbanner ft TonyMorony (fork de Norbanner con plugins web).
 ; Por usuario, convive con el Norbanner original: carpeta, exes y config
-; propios. No activa autostart ni lanza el shell: Tony decide cuándo
-; abrirlo (no debe correr a la vez que el original).
+; propios. No activa autostart; al final ofrece ejecutar el fork
+; (casilla marcada, ft.13; no debe correr a la vez que el original).
 Unicode True
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Norbanner ft TonyMorony"
-!define VERSION "0.2.0+ft.12"
+!define VERSION "0.2.0+ft.13"
 !define PUBLISHER "TonyMorony (fork de Norbanner)"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.12_x64-setup.exe"
+OutFile "..\NorbannerFtTonyMorony_0.2.0-ft.13_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\NorbannerFtTonyMorony"
 InstallDirRegKey HKCU "Software\NorbannerFtTonyMorony" "InstallDir"
-VIProductVersion "0.2.0.11"
+VIProductVersion "0.2.0.13"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -29,6 +29,9 @@ VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\norbanner-ft.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Ejecutar Norbanner ft TonyMorony"
+; Sin MUI_FINISHPAGE_RUN_NOTCHECKED: la casilla va marcada por defecto.
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES

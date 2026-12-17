@@ -381,6 +381,13 @@ $("btn-barra").addEventListener("click",()=>{
   });
 });
 
+/* ── Confirmación de pintado (ft.13) ──
+   El shell espera este aviso; si no llega, recarga la tarjeta y
+   luego muestra un respaldo nativo. Nunca tarjeta vacía muda. */
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  if(typeof host.avisarPintado==="function")host.avisarPintado().catch(()=>{});
+}));
+
 /* ── Arranque ── */
 aplicarEstado(Object.assign({app:host.config.app,appNombre:host.config.appNombre,
   modo:host.config.modo,zoom:host.config.zoom,barraVisible:host.config.barraVisible},{}));
