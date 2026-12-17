@@ -41,6 +41,7 @@ mod picker;
 mod plugins;
 mod popup;
 mod previews;
+mod rename_dialog;
 mod render;
 mod screen;
 mod shelf;

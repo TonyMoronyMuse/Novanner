@@ -2458,13 +2458,16 @@ impl App {
         self.mark_all_dirty();
     }
 
-    /// Fork ft TonyMorony: opens the launcher on `>grupo ` to rename the
-    /// category group `key` (its current name already typed; clearing it
-    /// and confirming restores the built-in label).
-    pub(super) fn ask_group_name(&mut self, key: &str) {
-        if !self.screens.iter().any(|s| s.launcher.wanted) {
-            self.perform(Action::ToggleLauncher);
-        }
+    /// Fork ft TonyMorony: renames the category group `key` with a small
+    /// native dialog (ft.6; the launcher `>grupo` flow of ft.5 did not
+    /// work on Tony's PC). Enter saves, Esc cancels, clearing the name
+    /// restores the built-in label.
+    pub(super) fn ask_group_name(
+        &mut self,
+        owner: windows::Win32::Foundation::HWND,
+        at: (i32, i32),
+        key: &str,
+    ) {
         let name = self
             .config
             .desktop
@@ -2476,13 +2479,31 @@ impl App {
                     .map(|g| g.label().to_string())
                     .unwrap_or_default()
             });
-        self.renaming_group = Some(key.to_string());
-        self.launcher.query = format!("{}grupo {name}", self.config.launcher.action_prefix);
-        self.launcher.refresh(&self.state.apps, &self.config);
+        let Some(name) = crate::rename_dialog::ask(
+            owner,
+            at,
+            strings::word("group_rename"),
+            &name,
+            strings::word("dialog_ok"),
+            strings::word("dialog_cancel"),
+        ) else {
+            return;
+        };
+        let name = name.trim().to_string();
+        let key = key.to_string();
+        self.save_config(|c| {
+            if name.is_empty() {
+                c.desktop.group_names.remove(&key);
+            } else {
+                c.desktop.group_names.insert(key.clone(), name.clone());
+            }
+        });
+        norbanner_shell::log::line(&format!("group renamed: {key} -> {name:?}"));
         self.mark_all_dirty();
+        self.mark_desks_dirty();
     }
 
-    /// The right-click menu of a category tile in the launcher: rename it.
+    /// The right-click menu of a category tile    /// The right-click menu of a category tile in the launcher: rename it.
     fn category_menu(&mut self, i: usize, index: usize, x: i32, y: i32) {
         use crate::menu::Entry;
         const RENAME: u32 = 1;
@@ -2500,7 +2521,7 @@ impl App {
         if crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &entries)
             == Some(RENAME)
         {
-            self.ask_group_name(&key);
+            self.ask_group_name(owner, (left + x, top + y), &key);
         }
         self.mark_all_dirty();
     }
@@ -4109,6 +4130,17 @@ impl App {
                 self.mark_all_dirty();
             }
             Action::Session(action) => {
+                // Fork ft TonyMorony: hibernate with Windows' hibernation
+                // off says so in the log instead of failing silently.
+                if action == shell_session::Action::Hibernate
+                    && !shell_session::hibernate_available()
+                {
+                    norbanner_shell::log::line(
+                        "hibernate: Windows has hibernation turned off (powercfg /hibernate on)",
+                    );
+                    self.close_keyboard_drawers();
+                    return;
+                }
                 self.perform(Action::CloseDrawers);
                 // Ending the session: its Game Over screen first, then the
                 // action.
@@ -5384,8 +5416,8 @@ impl App {
                                     screen.dash_state.page,
                                     crate::modules::dashboard::Page::Dashboard
                                 );
-                            screen.dirty |=
-                                !screen.is_fullscreen && (music_page || neon || bar_music);
+                            screen.dirty |= !screen.is_fullscreen && music_page;
+                            screen.tick |= !screen.is_fullscreen && (neon || bar_music);
                         }
                     }
                 }
@@ -6723,7 +6755,7 @@ impl App {
         let mut animating = false;
         for screen in &mut self.screens {
             let moving = screen.animating(now);
-            if !(screen.dirty || moving) {
+            if !(screen.dirty || screen.tick || moving) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
@@ -6887,7 +6919,10 @@ impl App {
 
     pub fn wants_frame(&self) -> bool {
         let now = Instant::now();
-        self.screens.iter().any(|s| s.dirty || s.animating(now)) || self.desk_wants_frame()
+        self.screens
+            .iter()
+            .any(|s| s.dirty || s.tick || s.animating(now))
+            || self.desk_wants_frame()
     }
 }
 

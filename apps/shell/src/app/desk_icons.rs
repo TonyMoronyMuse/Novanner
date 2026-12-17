@@ -588,7 +588,7 @@ impl App {
             }),
             912 => self.edit_fence(key, |f| f.locked = !f.locked),
             913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
-            914 => self.ask_group_name(key),
+            914 => self.ask_group_name(self.desks[i].hwnd, at, key),
             n @ 920..=925 => self.edit_fence(key, |f| {
                 f.background = ["glass", "liquid", "frosted", "dark", "solid", "none"]
                     [(n - 920) as usize]

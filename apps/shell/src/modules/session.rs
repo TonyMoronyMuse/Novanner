@@ -14,12 +14,20 @@ use crate::{
     ui::{Ctx, Ui},
 };
 
-pub const BUTTONS: [(SessionAction, char); 4] = [
+pub const BUTTONS: [(SessionAction, char); 5] = [
     (SessionAction::Logout, icons::LOGOUT),
     (SessionAction::Shutdown, icons::POWER_SETTINGS_NEW),
     (SessionAction::Sleep, icons::BEDTIME),
+    // Fork ft TonyMorony: hibernate, as in plain Windows. It is drawn
+    // muted and does nothing when Windows has hibernation turned off.
+    (SessionAction::Hibernate, icons::HARD_DRIVE),
     (SessionAction::Reboot, icons::RESTART_ALT),
 ];
+
+/// Whether `action` can run right now (only hibernate can be off).
+pub fn usable(action: SessionAction) -> bool {
+    action != SessionAction::Hibernate || norbanner_shell::session::hibernate_available()
+}
 
 #[derive(Default)]
 pub struct SessionState {
@@ -39,6 +47,7 @@ fn colours(action: SessionAction, pal: &Palette) -> (Color, Color) {
         SessionAction::Shutdown => (pal.error, pal.tertiary),
         SessionAction::Logout => (pal.tertiary, pal.primary),
         SessionAction::Sleep => (pal.secondary, pal.primary),
+        SessionAction::Hibernate => (pal.primary, pal.secondary),
         _ => (pal.primary, pal.tertiary),
     }
 }
@@ -48,6 +57,7 @@ fn name(action: SessionAction) -> &'static str {
         SessionAction::Logout => "session_logout",
         SessionAction::Shutdown => "session_shutdown",
         SessionAction::Sleep => "session_sleep",
+        SessionAction::Hibernate => "session_hibernate",
         _ => "session_restart",
     })
 }
@@ -130,7 +140,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
     for (i, (action, glyph)) in BUTTONS.iter().enumerate() {
         let (from, to) = colours(*action, &pal);
         let r = Rect::new(x + (cell - b) / 2.0, y, b, b);
-        let lit = i == session.focused || ui.hovered(r);
+        let usable = usable(*action);
+        let lit = usable && (i == session.focused || ui.hovered(r));
         let radius = if lit && ui.pressed {
             b * 0.28
         } else {
@@ -143,8 +154,16 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
             ui.p.rect(r, radius, from.with_alpha(0.14));
             ui.p.outline(r, radius, 1.0, from.with_alpha(0.28));
         }
-        let ink = if lit { pal.surface } else { from };
-        ui.button(r, radius, ink, Action::Session(*action));
+        let ink = if lit {
+            pal.surface
+        } else if usable {
+            from
+        } else {
+            pal.on_surface_variant.with_alpha(0.45)
+        };
+        if usable {
+            ui.button(r, radius, ink, Action::Session(*action));
+        }
         let (cx, cy) = r.center();
         ui.p.icon_weighted(
             *glyph,

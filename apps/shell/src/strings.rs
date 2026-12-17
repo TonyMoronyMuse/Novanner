@@ -879,6 +879,33 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Sleep", "Suspender", "Veille", "Suspender"],
     ),
     (
+        "session_hibernate",
+        ["Hibernate", "Hibernar", "Hiberner", "Hibernar"],
+    ),
+    (
+        "session_hibernate_desc",
+        [
+            "Save everything to disk and turn off",
+            "Guarda todo en el disco y apaga",
+            "Tout enregistrer sur le disque et éteindre",
+            "Guardar tudo no disco e desligar",
+        ],
+    ),
+    (
+        "session_hibernate_off",
+        [
+            "Windows has hibernation turned off (powercfg /hibernate on)",
+            "Windows tiene la hibernación apagada (powercfg /hibernate on)",
+            "Windows a désactivé l'hibernation (powercfg /hibernate on)",
+            "O Windows desativou a hibernação (powercfg /hibernate on)",
+        ],
+    ),
+    ("dialog_ok", ["OK", "Aceptar", "OK", "OK"]),
+    (
+        "dialog_cancel",
+        ["Cancel", "Cancelar", "Annuler", "Cancelar"],
+    ),
+    (
         "session_restart",
         ["Restart", "Reiniciar", "Redémarrer", "Reiniciar"],
     ),

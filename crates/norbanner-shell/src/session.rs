@@ -48,6 +48,16 @@ impl Action {
     }
 }
 
+/// Whether Windows can hibernate right now: the hibernation file is
+/// present (turned on with `powercfg /hibernate on`). Fork ft TonyMorony:
+/// the session menu shows Hibernate only as usable when this is true.
+#[must_use]
+pub fn hibernate_available() -> bool {
+    let mut capabilities = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: `capabilities` is a valid writable output structure.
+    unsafe { GetPwrCapabilities(&mut capabilities) && capabilities.HiberFilePresent }
+}
+
 /// Runs `action`. Restart and shut down go through `shutdown.exe`, which
 /// holds the privilege Windows requires and lets apps save their work.
 pub fn run(action: Action) -> windows::core::Result<()> {

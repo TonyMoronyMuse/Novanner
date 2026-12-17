@@ -893,6 +893,20 @@ fn commands(
             ),
         ),
         (
+            "hibernate",
+            4,
+            command(
+                crate::strings::word("session_hibernate"),
+                if norbanner_shell::session::hibernate_available() {
+                    crate::strings::word("session_hibernate_desc")
+                } else {
+                    crate::strings::word("session_hibernate_off")
+                },
+                icons::HARD_DRIVE,
+                Kind::Run(Action::Session(session::Action::Hibernate)),
+            ),
+        ),
+        (
             "logout",
             5,
             command(
