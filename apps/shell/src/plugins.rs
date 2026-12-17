@@ -58,11 +58,12 @@ use serde::Deserialize;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT,
             GW_HWNDPREV, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
-            RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             SWP_NOZORDER, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_LBUTTONDOWN, WNDCLASSW,
             WS_EX_TOOLWINDOW,
             WS_EX_TOPMOST, WS_POPUP,
@@ -334,6 +335,10 @@ pub struct Desired {
     pub visible: bool,
     /// DPI scale of that desktop, to size the web control bar.
     pub scale: f32,
+    /// Physical corner radius of the native card (ft.12): the overlay
+    /// is clipped to the card's rounded shape so square WebView
+    /// corners never stick out past it.
+    pub radio: i32,
 }
 
 struct View {
@@ -351,6 +356,7 @@ struct View {
     rect: (i32, i32, i32, i32),
     visible: bool,
     scale: f32,
+    radio: i32,
     // `tipo: "web"` state, persisted in the plugin's config.json.
     url: String,
     zoom: f64,
@@ -589,9 +595,29 @@ impl PluginHost {
                 },
             };
             let view = &mut self.views[index];
-            if view.rect != want.rect || view.scale != want.scale {
+            if view.rect != want.rect || view.scale != want.scale || view.radio != want.radio {
                 view.rect = want.rect;
                 view.scale = want.scale;
+                view.radio = want.radio;
+                place(view);
+            }
+            // ft.12: self-heal — a card the desktop wants visible whose
+            // overlay window is not (shown while covered, z-order sink,
+            // WebView2 hiccup) used to sit as an empty native card with
+            // only the grip title (Tony's Aplicación selector). Show it
+            // again and re-place; cheap IsWindowVisible per sync.
+            if want.visible
+                && !unsafe { IsWindowVisible(view.hwnd).as_bool() }
+            {
+                norbanner_shell::log::line(&format!(
+                    "plugin {}: overlay estaba oculto debiendo verse; mostrando",
+                    view.plugin
+                ));
+                view.visible = true;
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = ShowWindow(view.hwnd, SW_SHOWNOACTIVATE);
+                }
                 place(view);
             }
             if view.visible != want.visible {
@@ -775,6 +801,7 @@ impl PluginHost {
             rect: want.rect,
             visible: false,
             scale: want.scale,
+            radio: want.radio,
             url,
             zoom,
             barra_visible,
@@ -782,6 +809,12 @@ impl PluginHost {
             app,
         };
         if view.app.is_some() {
+            norbanner_shell::log::line(&format!(
+                "app widget: tarjeta creada (instancia {}, panel {}, app {:?})",
+                view.instancia,
+                view.app.as_ref().is_some_and(|a| a.panel),
+                view.app.as_ref().map(|a| a.app_id.as_str()).unwrap_or_default()
+            ));
             let reclamadas = self.reclamadas();
             if let Some(app) = &mut view.app {
                 if !app.app_id.is_empty() {
@@ -832,6 +865,10 @@ impl PluginHost {
                             || self.apps_cache.is_none()
                         {
                             self.apps_cache = Some(crate::plugin_app::listar_apps());
+                            norbanner_shell::log::line(&format!(
+                                "app widget: selector con {} aplicaciones",
+                                self.apps_cache.as_ref().map_or(0, Vec::len)
+                            ));
                         }
                         Ok(serde_json::json!({
                             "apps": self.apps_cache.clone().unwrap_or_default(),
@@ -1003,6 +1040,35 @@ fn place(view: &mut View) {
             h.max(1),
             SWP_NOACTIVATE | SWP_NOZORDER,
         );
+        // ft.12: clip the overlay to the native card's rounded shape.
+        // The overlay sits inset 2 logical px on the sides/bottom and
+        // below the GRIP strip, so the card's rounded rect, translated
+        // into overlay coordinates, is exactly the visible shape: the
+        // square WebView2 corners (web page, HTML, embedded app) no
+        // longer stick out past the card's corners. The region moves
+        // and resizes with the card because place() runs on every
+        // rect/scale/radius change; clicks and keyboard are unaffected
+        // inside the shape, and the grip strip stays native above.
+        if view.radio > 0 {
+            let inset = (2.0 * view.scale).round() as i32;
+            let grip = (GRIP * view.scale).round() as i32;
+            let region = CreateRoundRectRgn(
+                -inset,
+                -grip,
+                w.max(1) + 2 * inset + 1,
+                h.max(1) + inset + 1,
+                view.radio * 2,
+                view.radio * 2,
+            );
+            if !region.is_invalid()
+                && SetWindowRgn(view.hwnd, Some(region), true) == 0
+            {
+                // The system owns the region only on success.
+                let _ = DeleteObject(region.into());
+            }
+        } else {
+            let _ = SetWindowRgn(view.hwnd, None, true);
+        }
     }
     let bounds = |top: i32, alto: i32| WryRect {
         position: PhysicalPosition::new(0, top).into(),

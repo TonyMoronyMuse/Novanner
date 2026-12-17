@@ -4,7 +4,7 @@ Fork de [Norbanner](https://github.com/NobodyNot543/Norbanner) (licencia MIT,
 ver `LICENSE`) con **plugins web**: widgets de escritorio hechos con HTML/JS
 que se sueltan en una carpeta y aparecen en el escritorio, sin recompilar.
 
-Versión del fork: **0.2.0+ft.11** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
+Versión del fork: **0.2.0+ft.12** (base Norbanner 0.2.0, fusionada el 2026-12-17 con aprobación de Tony).
 
 ## Convivencia con el Norbanner original
 
@@ -107,6 +107,13 @@ plugins). Las versiones nuevas del fork se instalan encima con su instalador.
 - **Icono de la Papelera en vivo** (ft.11): refleja vacía vs llena al
   momento (consulta por segundo, variantes cacheadas por separado),
   sin reiniciar el shell.
+- **Selector de *Aplicación* siempre visible y esquinas redondeadas**
+  (ft.12): la tarjeta sin app muestra el panel selector desde el HTML
+  estático, con error visible y botón *Reintentar* si el puente o la
+  lista de apps fallan (nunca una tarjeta oscura vacía), y el overlay
+  de los plugins se recorta a la forma redondeada de la tarjeta con
+  el radio del tema, así las esquinas cuadradas del contenido web ya
+  no sobresalen.
 - **Tema Nova por defecto**: azul eléctrico `#00BFFF` vibrante oscuro,
   widgets a la derecha, mascota Nova en el dashboard.
 - **La mascota del dashboard ahora sí se dibuja** (en el original se cargaba

@@ -109,7 +109,7 @@
   .etiqueta{font-size:11px;font-weight:700;color:var(--texto-suave);text-transform:uppercase;letter-spacing:.06em}
 </style>
 </head>
-<body>
+<body class="panel">
   <header class="barra" id="barra">
     <div class="marca" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -147,7 +147,7 @@
       <h1>Aplicación en el escritorio</h1>
       <p class="sub">Elige una app instalada: vive en esta tarjeta, interactiva con zoom. Si se resiste a incrustarse, pasa sola a vista viva.</p>
     </div>
-    <p class="estado" id="estado"></p>
+    <p class="estado" id="estado">Elige una aplicación de la lista para ponerla en esta tarjeta.</p>
     <div class="fila">
       <span class="etiqueta">Modo</span>
       <div class="segmento" id="segmento-modo" role="group" aria-label="Modo">
@@ -159,12 +159,13 @@
     <div class="buscador">
       <input id="buscar" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar aplicación…" aria-label="Buscar aplicación">
     </div>
-    <div class="lista" id="lista" role="listbox" aria-label="Aplicaciones instaladas"></div>
+    <div class="lista" id="lista" role="listbox" aria-label="Aplicaciones instaladas"><p class="estado" id="lista-cargando">Cargando aplicaciones…</p></div>
     <div class="fila">
       <button class="accion" id="btn-exe" type="button">Elegir un ejecutable…</button>
       <button class="accion primaria" id="btn-volver" type="button" hidden>Volver a la tarjeta</button>
       <button class="accion primaria" id="btn-reabrir" type="button" hidden>Reabrir la app</button>
-      <button class="accion" id="btn-cerrar-panel" type="button">Cerrar panel</button>
+      <button class="accion primaria" id="btn-reintentar" type="button" hidden>Reintentar</button>
+      <button class="accion" id="btn-cerrar-panel" type="button" hidden>Cerrar panel</button>
       <button class="accion peligro" id="btn-cerrar-app" type="button" hidden>Cerrar la app</button>
     </div>
   </section>
@@ -244,12 +245,28 @@ function aplicarEstado(nuevo){
   if(estado.estado==="lista")panelPedido=false;
   marcarElegida();
 }
+function mostrarError(mensaje){
+  estado.mensaje=mensaje; estado.estado="error";
+  document.body.classList.add("panel");
+  textoEstado();
+  $("btn-reintentar").hidden=false;
+  if(!apps.length)elLista.innerHTML='<p class="estado"><b>No se pudo cargar el selector.</b> '+
+    mensaje.replace(/</g,"&lt;")+' Pulsa Reintentar o elige un ejecutable.</p>';
+}
+window.addEventListener("error",(e)=>mostrarError("Error del panel: "+(e.message||"desconocido")));
 function appWidget(obj){
-  return Promise.resolve(host.appWidget(obj)).then((r)=>{
-    if(r&&r.apps){apps=r.apps;appsCargadas=true;pintarLista();}
+  const sinTimeout=obj.accion==="elegirExe"||obj.accion==="elegir";
+  const llamada=Promise.resolve(host.appWidget(obj));
+  const conLimite=sinTimeout?llamada:Promise.race([llamada,
+    new Promise((_,rej)=>setTimeout(()=>rej(new Error(
+      "el shell no respondió a «"+obj.accion+"» en 6 segundos")),6000))]);
+  return conLimite.then((r)=>{
+    if(r&&r.apps){apps=r.apps;appsCargadas=true;
+      if(apps.length)$("btn-reintentar").hidden=true;
+      pintarLista();}
     else aplicarEstado(r);
     return r;
-  }).catch((e)=>{ estado.mensaje=String(e&&e.message||e); estado.estado="error"; textoEstado(); });
+  }).catch((e)=>mostrarError(String(e&&e.message||e)));
 }
 if(typeof host.alCambiarApp==="function")host.alCambiarApp(aplicarEstado);
 window.addEventListener("norbannerft-app",(e)=>aplicarEstado(e.detail));
@@ -290,7 +307,12 @@ function pintarLista(){
   }
   if(!visibles.length){
     const p=document.createElement("p"); p.className="estado";
-    p.textContent=appsCargadas?"Ninguna aplicación coincide.":"Cargando aplicaciones…";
+    if(appsCargadas&&!apps.length){
+      p.innerHTML="<b>La lista de aplicaciones llegó vacía.</b> Pulsa Reintentar o elige un ejecutable.";
+      $("btn-reintentar").hidden=false;
+    }else{
+      p.textContent=appsCargadas?"Ninguna aplicación coincide.":"Cargando aplicaciones…";
+    }
     elLista.appendChild(p);
   }
   marcarElegida();
@@ -303,6 +325,12 @@ function cerrarPanel(){ if(estado.estado!=="sin-app")appWidget({accion:"panel",a
 $("btn-nombre").addEventListener("click",abrirPanel);
 $("btn-cerrar-panel").addEventListener("click",cerrarPanel);
 $("btn-exe").addEventListener("click",()=>appWidget({accion:"elegirExe"}));
+$("btn-reintentar").addEventListener("click",()=>{
+  appsCargadas=false; $("btn-reintentar").hidden=true;
+  elLista.innerHTML='<p class="estado">Cargando aplicaciones…</p>';
+  appWidget({accion:"listar",refrescar:true});
+  appWidget({accion:"estado"});
+});
 $("btn-volver").addEventListener("click",()=>appWidget({accion:"volver"}));
 $("btn-reabrir").addEventListener("click",()=>{panelPedido=false;appWidget({accion:"reabrir"});});
 $("btn-cerrar-app").addEventListener("click",(e)=>{

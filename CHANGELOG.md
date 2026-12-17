@@ -6,6 +6,33 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.0+ft.12] — Norbanner ft TonyMorony
+
+### Español
+
+- **El selector del plugin *Aplicación* ya no puede quedar invisible**:
+  en la PC de Tony la tarjeta nueva salía oscura y vacía, solo con el
+  título de la franja, sin menú ni selector. Ahora el panel selector
+  viene visible desde el HTML estático de la tarjeta (buscador, lista
+  y *Elegir un ejecutable…* aunque el puente falle), cualquier error
+  de carga o de la lista de aplicaciones se muestra en la propia
+  tarjeta con su motivo y botón *Reintentar* (con límite de espera de
+  6 s por llamada al shell), el shell registra la creación de la
+  tarjeta y cuántas aplicaciones enumeró el selector, y un overlay
+  que debiera verse y no se ve se vuelve a mostrar solo. El plugin
+  incluido sube a 1.0.1 para que la copia en APPDATA se actualice.
+- **Esquinas de los widgets con el redondeo de la tarjeta**: el
+  contenido del overlay (página web, HTML, app incrustada o vista
+  viva) era cuadrado y sobresalía por las esquinas redondeadas de la
+  tarjeta. Ahora el overlay se recorta con una región redondeada que
+  sigue la forma exacta de la tarjeta y el radio del tema/escala de
+  redondeo del usuario, al mover, redimensionar y cambiar el tema,
+  sin afectar clic, teclado ni la franja de agarre.
+- Upstream sigue en 0.2.0, nada fusionado; se conserva todo ft.11
+  (plugin *Aplicación* en ambos modos, Papelera en vivo, teclado en
+  widgets web sin monitor negro, centro de control con Hibernar,
+  Plugins ft, mascota, tema Nova, renombrar estilizado).
+
 ## [0.2.0+ft.11] — Norbanner ft TonyMorony
 
 ### Español

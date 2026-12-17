@@ -985,6 +985,13 @@ impl App {
                         owner: desk.hwnd,
                         visible,
                         scale: desk.scale,
+                        // ft.12: the card's physical corner radius, so
+                        // the overlay clips to the rounded card shape.
+                        radio: (Tokens::for_scale(&self.config, desk.scale)
+                            .rounding
+                            .extra_large
+                            * desk.scale)
+                            .round() as i32,
                     });
                 }
             }
