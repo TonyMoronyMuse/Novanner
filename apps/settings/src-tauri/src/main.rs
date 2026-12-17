@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod performance;
 mod plugins;
 mod plugins_ft;
 mod wallpapers;
@@ -860,7 +861,13 @@ fn main() {
             pick_plugin_folder,
             plugins_ft::inspect_plugin_ft,
             plugins_ft::install_plugin_ft,
-            plugins_ft::export_plugin_ft
+            plugins_ft::export_plugin_ft,
+            performance::performance_status,
+            performance::performance_clean_scan,
+            performance::performance_processes,
+            performance::performance_boost_state,
+            performance::performance_boost_stop,
+            performance::performance_helper
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

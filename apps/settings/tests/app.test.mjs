@@ -41,13 +41,13 @@ test("every language has exactly the English keys", () => {
 test("the search leads to cards that exist, in the section that has them", () => {
   const app = readFileSync(path.join(source, "App.tsx"), "utf8");
   const pages = app.slice(app.indexOf("const pages: Record<Section"));
-  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins)/gm)];
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins|<Gaming)/gm)];
   const ids = new Map();
   starts.forEach((start, i) => {
     const page = pages.slice(start.index, starts[i + 1]?.index);
     for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
   });
-  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"]]) {
+  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"], ["Gaming", "gaming"]]) {
     const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
     for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
   }

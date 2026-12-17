@@ -17,10 +17,11 @@ import { showShortcut } from "./shortcuts";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
+import { Gaming } from "./Gaming";
 import { startLens, type Lens, type Look } from "./lens";
 import novannerLogo from "./assets/novanner-logo.png";
 
-export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "pluginsft" | "about";
+export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
@@ -47,7 +48,7 @@ function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   </Row>;
 }
 
-const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "plugins", "general", "pluginsft", "about"];
+const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "gaming", "plugins", "general", "pluginsft", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
 
@@ -155,6 +156,7 @@ function NavIcon({ section }: { section: Section }) {
     panels: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8 3.5v4.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V3.5M9 20.5V17a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3.5" /></>,
     look: <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
     performance: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
+    gaming: <><path d="M6 9h12a4 4 0 0 1 4 4.5c0 2-1.6 3.5-3.4 3.5-1.2 0-2-.6-2.8-1.5H8.2C7.4 16.4 6.6 17 5.4 17 3.6 17 2 15.5 2 13.5A4 4 0 0 1 6 9Z" /><path d="M7.5 12v3M6 13.5h3" /><circle cx="16" cy="12.5" r=".7" /><circle cx="18.5" cy="14.5" r=".7" /></>,
     pluginsft: <><path d="M9 4.5v4M15 4.5v4M6.5 8.5h11v3.5a5.5 5.5 0 0 1-11 0z" /><path d="M12 17.5v3" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6" /></>,
     plugins: <path d="M9 3.5a2 2 0 1 1 3 1.7V7h4.5a2 2 0 0 1 2 2v3.5h1.8a2 2 0 1 1-1.8 3v3a2 2 0 0 1-2 2H12v-1.8a2 2 0 1 0-3 1.8H6.5a2 2 0 0 1-2-2V12H6.3a2 2 0 1 0-1.8-3V6.5a2 2 0 0 1 2-2H9V3.5Z" />,
@@ -166,7 +168,7 @@ function NavIcon({ section }: { section: Section }) {
 function sectionLabel(t: Texts, section: Section): string {
   return {
     style: t.navStyle, look: t.navLook, desktop: t.desktop, wallpaper: t.navWallpaper, shortcuts: t.navShortcuts, bar: t.navBar, panels: t.navPanels,
-    sound: t.navSound, performance: t.performance,
+    sound: t.navSound, performance: t.performance, gaming: t.navGaming,
     plugins: t.navPlugins, general: t.navGeneral, pluginsft: t.navPluginsFt, about: t.navAbout,
   }[section];
 }
@@ -513,6 +515,7 @@ export function App() {
     { section: "look", label: t.startupAnimation, target: "animations", keywords: "startup inicio animacion" },
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
+    { section: "gaming", label: t.navGaming, target: "gaming", keywords: "gaming rendimiento tweaks boost fps juego bear optimizacion" },
     { section: "plugins", label: t.pluginsAdd, hint: t.pluginsFtHint, target: "plugins-add", keywords: "plugins github repository repositorio aplicacion extension" },
     { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados" },
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
@@ -1152,6 +1155,7 @@ export function App() {
         </Row>
       </Card>
     </>,
+    gaming: <Gaming es={resolveLanguage(config.general.language, navigator.language) === "es"} />,
     general: <>
       <Card id="general">
         <Row label={t.language}>

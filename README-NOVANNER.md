@@ -10,6 +10,18 @@ NobodyNot543** (licencia MIT, atribución conservada en `LICENSE` y en los
 créditos de Configuración → Acerca de). Novanner es un proyecto aparte:
 no es el Norbanner original ni lo reemplaza.
 
+**Rendimiento / Gaming (0.2.0)** está basado en
+[Bear Performance](https://github.com/Saayk/bear-performance) de Bear
+Client y Saayk (licencia MIT, atribución en
+`crates/novanner-performance/LICENSE-BEAR` y en Acerca de), integrado
+desde el código fuente revisado: sin autoactualización, sin cuentas, sin
+telemetría y sin red. El shell no corre como administrador; un helper
+separado (`novanner-performance-helper.exe`) pide UAC solo al aplicar,
+restaurar, limpiar o activar Game Boost, y solo acepta comandos de una
+lista cerrada. El historial se guarda en
+`%APPDATA%\Novanner\performance\performance.sqlite` antes de escribir
+ningún valor.
+
 ## Qué trae
 
 Todo lo que traía Norbanner ft TonyMorony hasta su ft.17: plugins web
@@ -55,12 +67,12 @@ barra de tareas. Cierra uno antes de abrir el otro.
 # Requiere: cargo-xwin, llvm-rc en el PATH, mingw-w64 (windres/ar), pnpm, makensis
 export PATH="$HOME/.cargo/bin:$PATH"
 cd apps/settings && pnpm install && pnpm build && cd ../..
-cargo xwin build --release -p novanner -p novanner-settings \
+cargo xwin build --release -p novanner -p novanner-settings -p novanner-performance \
   --target x86_64-pc-windows-msvc
 makensis installer-novanner/installer.nsi
 ```
 
-Genera `Novanner-by-TonyMorony_0.1.0_x64-setup.exe` en la raíz, sin
+Genera `Novanner-by-TonyMorony_0.2.0_x64-setup.exe` en la raíz, sin
 firmar (SmartScreen puede avisar).
 
 ## Licencia

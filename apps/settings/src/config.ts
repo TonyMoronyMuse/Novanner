@@ -261,3 +261,37 @@ export const pickPluginFolder = () => invoke<string | null>("pick_plugin_folder"
 export const inspectPluginFt = (path: string) => invoke<PluginPackage>("inspect_plugin_ft", { path });
 export const installPluginFt = (path: string) => invoke<string>("install_plugin_ft", { path });
 export const exportPluginFt = (id: string, folder: string) => invoke<string>("export_plugin_ft", { id, folder });
+
+/** Rendimiento / Gaming (motor basado en Bear Performance, MIT). */
+export interface PerfTweak {
+  id: string; group: string; risk: string; risk_level: "bajo" | "medio" | "alto";
+  gated: boolean; note_es: string | null; recommended: boolean; reboot: string;
+  es: [string, string]; en: [string, string];
+  state: "applied" | "off" | "native" | "unsupported" | "pending" | "failed";
+  error: string | null; applied_at: string | null;
+}
+export interface PerfChange { id: string; applied_at: string; reboot: string; count: number; status: string; error: string | null }
+export interface PerfStatus {
+  tweaks: PerfTweak[]; changes: PerfChange[];
+  groups: { id: string; es: string; en: string }[];
+  presets: Record<"seguro" | "equilibrado" | "extremo", string[]>;
+  dns: { applied: boolean; resolvers: { id: string; name: string; servers: string[] }[] };
+  boost: PerfBoostState; cleaner_history: unknown[];
+}
+export interface PerfBoostState {
+  running: boolean; waiting?: boolean; purges: number; last_game: string | null;
+  session: { game: string; pid: number; since: string; lowered: number; timer: boolean } | null;
+}
+export interface PerfCleanCategory {
+  id: string; risk: string; es: [string, string]; en: [string, string];
+  bytes: number; files: number; default_selected: boolean;
+}
+export const performanceStatus = () => invoke<PerfStatus>("performance_status");
+export const performanceCleanScan = () =>
+  invoke<{ categories: PerfCleanCategory[]; history: unknown[] }>("performance_clean_scan");
+export const performanceProcesses = () =>
+  invoke<{ pid: number; name: string; path: string | null }[]>("performance_processes");
+export const performanceBoostState = () => invoke<PerfBoostState>("performance_boost_state");
+export const performanceBoostStop = () => invoke<void>("performance_boost_stop");
+export const performanceHelper = (request: Record<string, unknown>) =>
+  invoke<Record<string, unknown>>("performance_helper", { request });

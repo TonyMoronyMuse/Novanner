@@ -1,0 +1,17 @@
+[package]
+name = "novanner-performance"
+description = "Motor Rendimiento/Gaming de Novanner by TonyMorony, basado en Bear Performance (Bear Client/Saayk, MIT)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

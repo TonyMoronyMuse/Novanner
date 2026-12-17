@@ -211,7 +211,7 @@
   "updates": "Updates",
   "checkUpdates": "Check for updates",
   "autoUpdate": "Install updates automatically",
-  "aboutBody": "Novanner by TonyMorony: a Caelestia-style desktop shell for Windows, based on Norbanner by NobodyNot543 (MIT). A frame around the screen, a vertical bar, drawers and plugin widgets, coloured with Material You.",
+  "aboutBody": "Novanner by TonyMorony: a Caelestia-style desktop shell for Windows, based on Norbanner by NobodyNot543 (MIT). The Performance / Gaming engine is based on Bear Performance by Bear Client and Saayk (MIT). A frame around the screen, a vertical bar, drawers and plugin widgets, coloured with Material You.",
   "version": "Version",
   "repository": "Source code",
   "checkNow": "Check now",
@@ -395,5 +395,6 @@
     "settings": "Settings",
     "lock": "Lock",
     "sleep": "Sleep"
-  }
+  },
+  "navGaming": "Performance / Gaming"
 }

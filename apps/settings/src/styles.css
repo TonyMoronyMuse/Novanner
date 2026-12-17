@@ -816,3 +816,15 @@ page::before {
 
 .brand-v { color: #00bfff; }
 .about-by { font-size: 0.55em; opacity: 0.75; }
+
+/* Rendimiento / Gaming */
+.gaming-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gaming-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.gaming-badge {
+  font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 999px;
+  border: 1px solid var(--m3-outline-variant, var(--m3-outline));
+  color: var(--m3-on-surface-variant);
+}
+.gaming-badge[data-risk="medio"] { color: #b26a00; border-color: #b26a00; }
+.gaming-badge[data-risk="alto"] { color: var(--m3-error); border-color: var(--m3-error); }
+.gaming-tweak + .gaming-tweak { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant, var(--m3-outline)) 55%, transparent); }
