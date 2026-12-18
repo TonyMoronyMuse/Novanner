@@ -16,6 +16,16 @@ pub fn parse_color(text: &str) -> Option<(u8, u8, u8)> {
     Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// Empaqueta un píxel premultiplicado `[r, g, b, a]` (0..1) en el
+/// `u32` de un DIB 32bpp de Windows: en memoria los bytes quedan
+/// B, G, R, A (little-endian), así que el rojo va en el byte alto de
+/// color. Novanner 0.4.0 lo escribía al revés y el rojo salía azul.
+#[must_use]
+pub fn pack_premultiplied_bgra(px: [f32; 4]) -> u32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (byte(px[3]) << 24) | (byte(px[0]) << 16) | (byte(px[1]) << 8) | byte(px[2])
+}
+
 /// Where the FPS box goes inside a monitor rect for a corner choice.
 #[must_use]
 pub fn fps_position(
@@ -456,6 +466,32 @@ mod tests {
         assert_eq!(parse_color("ff0000"), Some((255, 0, 0)));
         assert_eq!(parse_color("#fff"), None);
         assert_eq!(parse_color("azul"), None);
+    }
+
+    #[test]
+    fn dib_packing_keeps_red_red_and_blue_blue() {
+        // Píxel opaco desde el color elegido: el u32 del DIB debe ser
+        // 0xAARRGGBB y sus bytes en memoria B, G, R, A.
+        let opaque = |hex: &str| {
+            let (r, g, b) = parse_color(hex).unwrap();
+            pack_premultiplied_bgra([
+                f32::from(r) / 255.0,
+                f32::from(g) / 255.0,
+                f32::from(b) / 255.0,
+                1.0,
+            ])
+        };
+        assert_eq!(opaque("#E61414"), 0xFFE6_1414); // rojo Tony
+        assert_eq!(opaque("#E61414").to_le_bytes(), [0x14, 0x14, 0xE6, 0xFF]);
+        assert_eq!(opaque("#00BFFF"), 0xFF00_BFFF); // azul Nova
+        assert_eq!(opaque("#00BFFF").to_le_bytes(), [0xFF, 0xBF, 0x00, 0xFF]);
+        assert_eq!(opaque("#123456"), 0xFF12_3456); // asimétrico
+        // Premultiplicado a media opacidad: rojo y alfa a la mitad.
+        assert_eq!(
+            pack_premultiplied_bgra([0.5, 0.0, 0.0, 0.5]),
+            0x8080_0000
+        );
+        assert_eq!(pack_premultiplied_bgra([0.0; 4]), 0);
     }
 
     #[test]

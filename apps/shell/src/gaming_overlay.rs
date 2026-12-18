@@ -19,7 +19,8 @@ use std::time::{Duration, Instant, SystemTime};
 use norbanner_config::{Config, Crosshair, CrosshairLayer, Gaming};
 use norbanner_core::gaming::{
     CrosshairLayerSpec, CrosshairPerGameSpec, animation_scale, builtin_crosshair_presets,
-    covers_monitor, cycle_next, fps_position, parse_color, parse_hotkey, resolve_preset_id,
+    covers_monitor, cycle_next, fps_position, pack_premultiplied_bgra, parse_color, parse_hotkey,
+    resolve_preset_id,
 };
 use norbanner_core::geom::Rect;
 
@@ -301,11 +302,13 @@ impl Surface {
             for i in 0..(self.w * self.h) as usize {
                 let px = *self.bits.add(i);
                 if px & 0x00FF_FFFF != 0 {
+                    // DIB en memoria: bytes B, G, R, A; cada canal se
+                    // reescribe en su misma posición (solo escala).
                     let scale = |c: u32| (c * alpha) / 255;
-                    let r = scale(px & 0xFF);
+                    let b = scale(px & 0xFF);
                     let g = scale((px >> 8) & 0xFF);
-                    let b = scale((px >> 16) & 0xFF);
-                    *self.bits.add(i) = (alpha << 24) | (b << 16) | (g << 8) | r;
+                    let r = scale((px >> 16) & 0xFF);
+                    *self.bits.add(i) = (alpha << 24) | (r << 16) | (g << 8) | b;
                 }
             }
         }
@@ -1422,12 +1425,12 @@ fn draw_crosshair(
     let Some(surface) = Surface::new(side, side) else {
         return;
     };
-    // SAFETY: bits tiene side*side píxeles; BGRA premultiplicado.
+    // SAFETY: bits tiene side*side píxeles; el lienzo es RGBA
+    // premultiplicado y el DIB espera bytes B, G, R, A en memoria
+    // (pack_premultiplied_bgra, testeado en norbanner-core).
     unsafe {
         for (i, px) in canvas.px.iter().enumerate() {
-            let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-            *surface.bits.add(i) =
-                (byte(px[3]) << 24) | (byte(px[2]) << 16) | (byte(px[1]) << 8) | byte(px[0]);
+            *surface.bits.add(i) = pack_premultiplied_bgra(*px);
         }
     }
     let (mcx, mcy) = monitor.center();
