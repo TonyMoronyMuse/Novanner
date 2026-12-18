@@ -101,7 +101,7 @@ fn download(url: &str) -> Option<Vec<u8>> {
     // remain alive for their calls. A strict body limit prevents large files.
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            w!("Norbanner Dashboard Mascot"),
+            w!("Novanner Dashboard Mascot"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),

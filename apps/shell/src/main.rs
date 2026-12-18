@@ -1,4 +1,4 @@
-//! Norbanner: a Caelestia-style desktop shell for Windows.
+//! Novanner: a Caelestia-style desktop shell for Windows.
 //!
 //! A frame around every screen, a vertical bar on the left and drawers that
 //! grow out of the frame's edges (dashboard at the top, launcher at the
@@ -137,7 +137,7 @@ fn main() -> Result<()> {
             return match args.get(1).map(String::as_str) {
                 Some("on") => Ok(autostart::set(Some(&exe.display().to_string()))?),
                 Some("off") => Ok(autostart::set(None)?),
-                _ => bail!("usage: norbanner --autostart on|off"),
+                _ => bail!("usage: novanner --autostart on|off"),
             };
         }
         Some("shell") => {
@@ -145,7 +145,7 @@ fn main() -> Result<()> {
             return match shell_link::send(&command) {
                 Some(1) => Ok(()),
                 Some(_) => bail!("the shell does not know `{command}`"),
-                None => bail!("Norbanner is not running"),
+                None => bail!("Novanner is not running"),
             };
         }
         _ => {}
@@ -180,7 +180,13 @@ fn run() -> Result<()> {
     }
     // One shell per session.
     // SAFETY: The mutex lives until the process exits.
-    let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\NovannerByTonyMorony.Shell"))?) };
+    let _mutex = unsafe {
+        Owned::new(CreateMutexW(
+            None,
+            true,
+            w!("Local\\NovannerByTonyMorony.Shell"),
+        )?)
+    };
     // SAFETY: Reads the error of the call just made.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // Already running: a second launch opens the launcher, like a dock

@@ -6,6 +6,32 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.4.0] — Novanner by TonyMorony
+
+### Español
+
+- **Diseñador de miras por capas** en Rendimiento/Gaming → Mira: vista previa
+  en vivo, capas de formas (línea, rectángulo, triángulo, chevron, arco,
+  círculo, punto, T), generador radial de 3 a 8 brazos, capas de imagen
+  PNG/GIF y texto/emoji, color/opacidad/contorno/brillo/rotación/escala por
+  capa, animación al clic, presets incluidos y propios con importar/exportar
+  JSON, atajo para ciclar presets y preset por juego. La mira simple anterior
+  se convierte en diseño equivalente; sigue apagada por defecto.
+- **Marca Novanner en todo lo visible**: Star Play, Configuración, errores y
+  textos ya no dicen Norbanner (solo queda en créditos y migración). El
+  instalador/desinstalador ya no puede tocar datos del Norbanner original.
+
+### English
+
+- **Layered crosshair designer** in Performance/Gaming → Crosshair: live
+  preview, shape layers, 3–8 arm radial generator, PNG/GIF image and
+  text/emoji layers, per-layer colour/opacity/outline/glow/rotation/scale,
+  click animation, built-in and custom presets with JSON import/export,
+  preset cycling hotkey and per-game presets. The previous simple crosshair
+  migrates to an equivalent design; still off by default.
+- **Novanner branding everywhere visible**; the installer/uninstaller can no
+  longer touch the original Norbanner's data.
+
 ## [0.3.1] — Novanner by TonyMorony
 
 ### Español

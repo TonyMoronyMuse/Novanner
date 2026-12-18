@@ -1070,3 +1070,72 @@ page::before {
   background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent));
   box-shadow: 0 0 10px var(--accent-glow);
 }
+
+/* ---- Editor de mira por capas (crosshair/Editor.tsx) ------------------ */
+.crosshair-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.crosshair-preview-wrap { flex: 0 1 280px; min-width: 220px; }
+.crosshair-preview {
+  width: 100%; aspect-ratio: 1; max-height: 320px; display: block;
+  border-radius: var(--radius-m); border: 1px solid var(--line);
+}
+.crosshair-bg-dark { background: #101418; }
+.crosshair-bg-light { background: #e8eaed; }
+.crosshair-bg-grid {
+  background-color: #181c20;
+  background-image:
+    linear-gradient(color-mix(in srgb, #fff 9%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, #fff 9%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.crosshair-guide { stroke: color-mix(in srgb, var(--m3-on-surface) 22%, transparent); stroke-width: 0.4; }
+.crosshair-bg-light .crosshair-guide { stroke: rgb(0 0 0 / 18%); }
+.crosshair-selected-ring { fill: none; stroke: #00bfff; stroke-width: 0.7; stroke-dasharray: 3 2; }
+.crosshair-preview-controls {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;
+}
+.crosshair-side { flex: 1 1 300px; min-width: 260px; display: grid; gap: 10px; }
+.crosshair-hidden-input { display: none; }
+.crosshair-io {
+  width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px;
+  border-radius: var(--radius-m); border: 1px solid var(--line);
+  background: var(--m3-surface-container-low); color: var(--m3-on-surface);
+  font-family: "Cascadia Code", monospace; font-size: 11.5px; resize: vertical;
+}
+.crosshair-error {
+  margin: 0; padding: 10px 12px; border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--m3-error) 16%, transparent);
+  color: var(--m3-error); font-size: 12.5px; line-height: 1.45;
+}
+.crosshair-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px 16px; align-items: center;
+}
+.crosshair-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--m3-on-surface-variant); }
+.crosshair-layers {
+  max-height: 220px; overflow-y: auto; display: grid; gap: 4px;
+  padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-m);
+  background: var(--m3-surface-container-low);
+}
+.crosshair-layer-row {
+  display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  border-radius: 10px;
+}
+.crosshair-layer-row[data-selected] { background: color-mix(in srgb, var(--m3-primary) 16%, transparent); }
+.crosshair-layer-row[data-hidden] .crosshair-layer-name { opacity: 0.45; }
+.crosshair-layer-name {
+  flex: 1; text-align: left; background: none; border: 0; cursor: pointer;
+  color: var(--m3-on-surface); font: inherit; font-size: 13px; padding: 4px 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.crosshair-layer-name span { color: var(--m3-on-surface-variant); font-size: 11.5px; }
+.crosshair-mini {
+  background: none; border: 1px solid transparent; border-radius: 8px;
+  color: var(--m3-on-surface-variant); cursor: pointer; font-size: 13px;
+  min-width: 28px; height: 28px; padding: 0 4px;
+}
+.crosshair-mini:hover:not(:disabled) {
+  border-color: var(--line); color: var(--m3-on-surface);
+  background: var(--m3-surface-container-high);
+}
+.crosshair-mini:disabled { opacity: 0.35; cursor: default; }
+.crosshair-props { display: grid; gap: 10px; margin-top: 6px; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   performanceAnalyze, performanceBoostState, performanceBoostStop, performanceCleanScan,
@@ -11,6 +11,9 @@ import {
 } from "./config";
 import { Card, ColourInput, Row, Select, Slider, Toggle } from "./controls";
 
+// Editor de mira por capas, cargado solo al abrir la subpestaña Mira.
+const CrosshairEditor = lazy(() => import("./crosshair/Editor"));
+
 type GamingConfig = NonNullable<Config["gaming"]>;
 const GAMING_DEFAULTS: GamingConfig = {
   fps: {
@@ -22,6 +25,13 @@ const GAMING_DEFAULTS: GamingConfig = {
     enabled: false, style: "cross", color: "#00FF66", size: 24, thickness: 2,
     gap: 4, opacity: 0.9, outline: true, offsetX: 0, offsetY: 0,
     fullscreenOnly: true, hotkey: "ctrl+alt+c",
+    // Sin design: el editor lo deriva de los campos legacy de arriba
+    // (migración) hasta que se edita algo.
+    presets: [], activePresetId: "", cycleHotkey: "ctrl+alt+shift+c",
+    animation: {
+      enabled: false, button: "left", expand: 6, pulse: false, durationMs: 160,
+    },
+    perGame: [],
   },
   lastTab: "resumen",
   rememberTab: true,
@@ -865,45 +875,11 @@ export function Gaming({ es, gaming, onGaming }: {
 
     {panel("mira", <>
       <Card id="gaming-crosshair" title={L("Mira (crosshair)", "Crosshair")}
-        hint={L("Overlay del shell, apagado por defecto. En pantalla completa exclusiva no se ve; puede romper independent flip o añadir latencia, y algunos anti-cheat/ToS lo prohíben: úsala solo donde esté permitido. El atajo está en Ajustes.",
-          "Shell overlay, off by default. Not visible in exclusive fullscreen; can break independent flip or add latency, and some anti-cheat/ToS forbid it: use it only where allowed. The hotkey is in Settings.")}>
+        hint={L("Overlay del shell, apagado por defecto. En pantalla completa exclusiva no se ve; puede romper independent flip o añadir latencia, y algunos anti-cheat/ToS lo prohíben: úsala solo donde esté permitido.",
+          "Shell overlay, off by default. Not visible in exclusive fullscreen; can break independent flip or add latency, and some anti-cheat/ToS forbid it: use it only where allowed.")}>
         <Row label={L("Mostrar mira", "Show crosshair")}>
           <Toggle label={L("Mira", "Crosshair")} checked={overlay.crosshair.enabled}
             onChange={(enabled) => onGaming({ crosshair: { enabled } })} />
-        </Row>
-        <Row label={L("Estilo", "Style")}>
-          <Select label={L("Estilo de mira", "Crosshair style")} value={overlay.crosshair.style}
-            options={[
-              { value: "cross", label: L("Cruz", "Cross") },
-              { value: "dot", label: L("Punto", "Dot") },
-              { value: "circle", label: L("Círculo", "Circle") },
-            ]}
-            onChange={(style) => onGaming({ crosshair: { style } })} />
-        </Row>
-        <Row label={L("Tamaño", "Size")}>
-          <Slider label={L("Tamaño de mira", "Crosshair size")} value={overlay.crosshair.size}
-            min={6} max={128} onChange={(size) => onGaming({ crosshair: { size } })} />
-        </Row>
-        <Row label={L("Grosor", "Thickness")}>
-          <Slider label={L("Grosor de mira", "Crosshair thickness")} value={overlay.crosshair.thickness}
-            min={1} max={8} onChange={(thickness) => onGaming({ crosshair: { thickness } })} />
-        </Row>
-        <Row label={L("Hueco central", "Centre gap")}>
-          <Slider label={L("Hueco de mira", "Crosshair gap")} value={overlay.crosshair.gap}
-            min={0} max={24} onChange={(gap) => onGaming({ crosshair: { gap } })} />
-        </Row>
-        <Row label={L("Opacidad", "Opacity")}>
-          <Slider label={L("Opacidad de mira", "Crosshair opacity")}
-            value={Math.round(overlay.crosshair.opacity * 100)} min={20} max={100} unit="%"
-            onChange={(v) => onGaming({ crosshair: { opacity: v / 100 } })} />
-        </Row>
-        <Row label={L("Color", "Color")}>
-          <ColourInput label={L("Color de mira", "Crosshair color")} value={overlay.crosshair.color}
-            onChange={(color) => onGaming({ crosshair: { color } })} />
-        </Row>
-        <Row label={L("Contorno oscuro", "Dark outline")}>
-          <Toggle label={L("Contorno", "Outline")} checked={overlay.crosshair.outline}
-            onChange={(outline) => onGaming({ crosshair: { outline } })} />
         </Row>
         <Row label={L("Solo sobre juego a pantalla completa", "Only over a fullscreen game")}
           hint={L("Oculta sobre el escritorio; al configurar se pausa para no tapar esta ventana (vista previa de 3 s al cambiar).",
@@ -912,7 +888,26 @@ export function Gaming({ es, gaming, onGaming }: {
             checked={overlay.crosshair.fullscreenOnly}
             onChange={(fullscreenOnly) => onGaming({ crosshair: { fullscreenOnly } })} />
         </Row>
+        <Row label={L("Desplazamiento X", "Offset X")}>
+          <Slider label={L("Desplazamiento X de la mira", "Crosshair offset X")}
+            value={overlay.crosshair.offsetX} min={-200} max={200}
+            onChange={(offsetX) => onGaming({ crosshair: { offsetX } })} />
+        </Row>
+        <Row label={L("Desplazamiento Y", "Offset Y")}>
+          <Slider label={L("Desplazamiento Y de la mira", "Crosshair offset Y")}
+            value={overlay.crosshair.offsetY} min={-200} max={200}
+            onChange={(offsetY) => onGaming({ crosshair: { offsetY } })} />
+        </Row>
+        <Row label={L("Atajo mostrar/ocultar", "Show/hide hotkey")} stacked>
+          <input className="text-input wide" value={overlay.crosshair.hotkey}
+            aria-label={L("Atajo mira mostrar u ocultar", "Crosshair show/hide hotkey")}
+            onChange={(e) => onGaming({ crosshair: { hotkey: e.target.value } })} />
+        </Row>
       </Card>
+      <Suspense fallback={<p className="card-note">{L("Cargando el editor de mira…", "Loading the crosshair editor…")}</p>}>
+        <CrosshairEditor es={es} crosshair={overlay.crosshair}
+          onChange={(patch) => onGaming({ crosshair: patch })} />
+      </Suspense>
     </>)}
 
     {panel("red", <>

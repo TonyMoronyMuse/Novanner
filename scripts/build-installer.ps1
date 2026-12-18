@@ -1,4 +1,6 @@
-# Builds the one-step installer: Norbanner_<version>_x64-setup.exe.
+# Builds the one-step Tauri installer for Novanner by TonyMorony.
+# (The shipped installer is installer-novanner/installer.nsi via makensis;
+# this is the alternate Tauri-bundle path and must stay Novanner-branded.)
 # Usage: scripts/build-installer.ps1   (from any folder)
 #
 # With TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) set,
@@ -35,13 +37,13 @@ try {
     }
 
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
-    cargo build --release -p norbanner @targetArgs
-    if ($LASTEXITCODE) { throw 'cargo build norbanner failed' }
+    cargo build --release -p novanner @targetArgs
+    if ($LASTEXITCODE) { throw 'cargo build novanner failed' }
 
     # Tauri bundles sidecars from src-tauri/binaries/<name>-<target triple>.exe.
     $binaries = Join-Path $root 'apps/settings/src-tauri/binaries'
     New-Item -ItemType Directory -Force $binaries -ErrorAction Stop | Out-Null
-    Copy-Item (Join-Path $target "$release/norbanner.exe") (Join-Path $binaries "norbanner-$triple.exe") -Force -ErrorAction Stop
+    Copy-Item (Join-Path $target "$release/novanner.exe") (Join-Path $binaries "novanner-$triple.exe") -Force -ErrorAction Stop
 
     $localKey = Join-Path $env:USERPROFILE '.tauri\norbanner.key'
     if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and (Test-Path $localKey)) {
@@ -52,7 +54,7 @@ try {
     $configs = @('--config', 'src-tauri/tauri.bundle.conf.json')
     if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
         Write-Warning 'TAURI_SIGNING_PRIVATE_KEY is not set: building without the updater signature.'
-        $unsigned = Join-Path $env:TEMP 'norbanner-unsigned.conf.json'
+        $unsigned = Join-Path $env:TEMP 'novanner-unsigned.conf.json'
         '{ "bundle": { "createUpdaterArtifacts": false } }' | Set-Content -Encoding ascii $unsigned
         $configs += @('--config', $unsigned)
     }

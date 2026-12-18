@@ -134,7 +134,7 @@ const EN: Strings = Strings {
     action_shutdown_desc: "Turn the computer off",
     action_reboot_desc: "Restart the computer",
     action_settings_desc: "Configure the shell",
-    action_quit_desc: "Close Norbanner and bring back the taskbar",
+    action_quit_desc: "Close Novanner and bring back the taskbar",
     nothing_playing: "Nothing playing",
     os_build: "Build",
     tray_close: "Close",
@@ -214,7 +214,7 @@ const ES: Strings = Strings {
     action_shutdown_desc: "Apaga el equipo",
     action_reboot_desc: "Reinicia el equipo",
     action_settings_desc: "Configura la shell",
-    action_quit_desc: "Cierra Norbanner y devuelve la barra de tareas",
+    action_quit_desc: "Cierra Novanner y devuelve la barra de tareas",
     nothing_playing: "No se reproduce nada",
     os_build: "Compilación",
     tray_close: "Cerrar",
@@ -294,7 +294,7 @@ const FR: Strings = Strings {
     action_shutdown_desc: "Éteindre l'ordinateur",
     action_reboot_desc: "Redémarrer l'ordinateur",
     action_settings_desc: "Configurer le shell",
-    action_quit_desc: "Fermer Norbanner et rendre la barre des tâches",
+    action_quit_desc: "Fermer Novanner et rendre la barre des tâches",
     nothing_playing: "Aucune lecture",
     os_build: "Build",
     tray_close: "Fermer",
@@ -374,7 +374,7 @@ const PT: Strings = Strings {
     action_shutdown_desc: "Desligue o computador",
     action_reboot_desc: "Reinicie o computador",
     action_settings_desc: "Configure a shell",
-    action_quit_desc: "Feche o Norbanner e devolva a barra de tarefas",
+    action_quit_desc: "Feche o Novanner e devolva a barra de tarefas",
     nothing_playing: "Nada tocando",
     os_build: "Build",
     tray_close: "Fechar",
@@ -604,10 +604,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "wall_needs_desktop",
         [
-            "Videos need Norbanner's desktop on",
-            "Los vídeos necesitan el escritorio de Norbanner activado",
-            "Les vidéos demandent le bureau de Norbanner",
-            "Vídeos precisam da área de trabalho do Norbanner",
+            "Videos need Novanner's desktop on",
+            "Los vídeos necesitan el escritorio de Novanner activado",
+            "Les vidéos demandent le bureau de Novanner",
+            "Vídeos precisam da área de trabalho do Novanner",
         ],
     ),
     (
@@ -1034,10 +1034,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "return_windows_desc",
         [
-            "Close Norbanner and bring Windows' taskbar back",
-            "Cierra Norbanner y devuelve la barra de tareas de Windows",
-            "Ferme Norbanner et rend la barre des tâches de Windows",
-            "Fecha o Norbanner e devolve a barra de tarefas do Windows",
+            "Close Novanner and bring Windows' taskbar back",
+            "Cierra Novanner y devuelve la barra de tareas de Windows",
+            "Ferme Novanner et rend la barre des tâches de Windows",
+            "Fecha o Novanner e devolve a barra de tarefas do Windows",
         ],
     ),
     (
@@ -1052,10 +1052,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "return_windows_body",
         [
-            "Norbanner will close, Windows' taskbar will come back and File Explorer will restart.\n\nYou can open Norbanner again from the Start menu whenever you like. Continue?",
-            "Norbanner se cerrará, volverá la barra de tareas de Windows y se reiniciará el Explorador de archivos.\n\nPuedes volver a abrir Norbanner desde el menú Inicio cuando quieras. ¿Continuar?",
-            "Norbanner va se fermer, la barre des tâches de Windows va revenir et l'Explorateur de fichiers va redémarrer.\n\nVous pourrez rouvrir Norbanner depuis le menu Démarrer quand vous voudrez. Continuer ?",
-            "O Norbanner vai fechar, a barra de tarefas do Windows vai voltar e o Explorador de Arquivos vai reiniciar.\n\nVocê pode abrir o Norbanner de novo pelo menu Iniciar quando quiser. Continuar?",
+            "Novanner will close, Windows' taskbar will come back and File Explorer will restart.\n\nYou can open Novanner again from the Start menu whenever you like. Continue?",
+            "Novanner se cerrará, volverá la barra de tareas de Windows y se reiniciará el Explorador de archivos.\n\nPuedes volver a abrir Novanner desde el menú Inicio cuando quieras. ¿Continuar?",
+            "Novanner va se fermer, la barre des tâches de Windows va revenir et l'Explorateur de fichiers va redémarrer.\n\nVous pourrez rouvrir Novanner depuis le menu Démarrer quand vous voudrez. Continuer ?",
+            "O Novanner vai fechar, a barra de tarefas do Windows vai voltar e o Explorador de Arquivos vai reiniciar.\n\nVocê pode abrir o Novanner de novo pelo menu Iniciar quando quiser. Continuar?",
         ],
     ),
     (
@@ -2094,9 +2094,9 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "liquid_glass_desc",
         [
             "The whole shell as clear glass, in the light or dark mode",
-            "Todo Norbanner como un cristal transparente, en modo claro u oscuro",
-            "Tout Norbanner en verre transparent, en mode clair ou sombre",
-            "Todo o Norbanner como vidro transparente, no modo claro ou escuro",
+            "Todo Novanner como un cristal transparente, en modo claro u oscuro",
+            "Tout Novanner en verre transparent, en mode clair ou sombre",
+            "Todo o Novanner como vidro transparente, no modo claro ou escuro",
         ],
     ),
     (
@@ -2315,10 +2315,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "norbanner_settings",
         [
-            "Norbanner settings",
-            "Ajustes de Norbanner",
-            "Paramètres de Norbanner",
-            "Configurações do Norbanner",
+            "Novanner settings",
+            "Ajustes de Novanner",
+            "Paramètres de Novanner",
+            "Configurações do Novanner",
         ],
     ),
     (

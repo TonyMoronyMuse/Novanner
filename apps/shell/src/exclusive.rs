@@ -150,7 +150,7 @@ impl Exclusive {
                     CreateWindowExW(
                         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                         CLASS,
-                        w!("Norbanner edge"),
+                        w!("Novanner edge"),
                         WS_POPUP,
                         0,
                         0,

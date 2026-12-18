@@ -4,7 +4,7 @@
 //! or delay. The task uses the interactive user's logon trigger. Registration
 //! uses the Task Scheduler COM API with a Run entry as fallback.
 //!
-//! Whether autostart is on is also written to `HKCU\Software\Norbanner`,
+//! Whether autostart is on is also written to `HKCU\Software\NovannerByTonyMorony`,
 //! because task registrations cannot be read quickly and the watchdog has
 //! to know it instantly while Windows shuts down.
 

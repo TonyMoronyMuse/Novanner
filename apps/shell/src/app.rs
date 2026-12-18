@@ -649,9 +649,11 @@ fn full_screen_app() -> bool {
         let mut class = [0u16; 64];
         let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
         let class = String::from_utf16_lossy(&class[..len]);
+        // "Norbanner" is the original shell's window class (ours is
+        // NovannerShellSurface): neither counts as a full-screen app.
         if matches!(
             class.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Norbanner"
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "NovannerShellSurface" | "Norbanner"
         ) {
             return false;
         }
@@ -1293,7 +1295,7 @@ impl App {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 shell_link::WINDOW_CLASS,
-                w!("Norbanner"),
+                w!("Novanner"),
                 WS_POPUP,
                 0,
                 0,
@@ -2640,10 +2642,7 @@ impl App {
         // the menus draw with, glass tint and rounding included.
         let look = crate::rename_dialog::Look {
             palette: self.theme.palette,
-            glass_tint: self
-                .menu_ctx()
-                .glass
-                .map(|(tint, _)| tint),
+            glass_tint: self.menu_ctx().glass.map(|(tint, _)| tint),
             radius: 14.0 * self.config.appearance.rounding.scale,
             font: self.config.appearance.font.family.sans.clone(),
         };
@@ -2958,9 +2957,7 @@ impl App {
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
                     }
-                    Some(Action::LauncherView(
-                        crate::modules::launcher::View::Category(index),
-                    )) => {
+                    Some(Action::LauncherView(crate::modules::launcher::View::Category(index))) => {
                         return self.category_menu(i, index, x, y);
                     }
                     Some(Action::Launch(id)) => (id, Vec::new()),
@@ -3984,7 +3981,6 @@ impl App {
                 wake(control);
             });
     }
-
 
     fn wifi_connect(&mut self) {
         let view = &mut self.state.wifi;
@@ -6093,16 +6089,10 @@ impl App {
                 // down, instead of a parts-only present over a stale or
                 // black buffer. Event-driven only; no steady cost.
                 let front = tracker::foreground_window();
-                use windows::Win32::Graphics::Gdi::{
-                    MONITOR_DEFAULTTONEAREST, MonitorFromWindow,
-                };
+                use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
                 // SAFETY: Read-only monitor query on the foreground window.
                 let monitor = unsafe {
-                    MonitorFromWindow(
-                        HWND(front as *mut _),
-                        MONITOR_DEFAULTTONEAREST,
-                    )
-                    .0 as isize
+                    MonitorFromWindow(HWND(front as *mut _), MONITOR_DEFAULTTONEAREST).0 as isize
                 };
                 let own_overlay = front != 0
                     && !self.screens.iter().any(|s| s.id() == front)

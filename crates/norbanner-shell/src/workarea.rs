@@ -3,7 +3,7 @@
 //! exclusive zone.
 //!
 //! The first time a monitor's work area is changed, its original is saved to
-//! `%LOCALAPPDATA%\Norbanner\workarea-original`, so it can be put back exactly
+//! `%LOCALAPPDATA%\Novanner\workarea-original`, so it can be put back exactly
 //! even after a crash (the watchdog calls [`restore_all`]). Restore it
 //! *before* giving the taskbar back: Explorer then reserves the taskbar's
 //! strip itself.

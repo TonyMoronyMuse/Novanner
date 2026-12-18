@@ -68,7 +68,7 @@ impl Farewell {
 /// What fills the screen, and since when.
 #[derive(Clone, Copy, Debug)]
 pub enum Overlay {
-    /// The start screen: CONTINUE? YES (Norbanner) or NO (plain Windows).
+    /// The start screen: CONTINUE? YES (Novanner) or NO (plain Windows).
     /// `pressed` once YES was chosen; `no` while NO is selected, which
     /// holds the countdown.
     StarPlay {
@@ -703,7 +703,11 @@ fn star_play_scene(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool
             let (x, y) = (cx + dx * far, cy + dy * far);
             let size = (1.0 + 2.0 * depth) * (s / 1000.0).max(0.7);
             let alpha = ramp(z, 0.0, 0.25) * (0.2 + 0.35 * rnd(i, 4)) * (1.0 + warp);
-            let colour = if rnd(i, 5) > 0.85 { accent_colour } else { WHITE };
+            let colour = if rnd(i, 5) > 0.85 {
+                accent_colour
+            } else {
+                WHITE
+            };
             if warp > 0.05 {
                 let tail = reach * 0.25 * warp * depth;
                 p.line(
@@ -779,7 +783,7 @@ fn star_play_scene(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool
         });
     });
 
-    // CONTINUE?, the countdown in its box, then YES (Norbanner) or NO
+    // CONTINUE?, the countdown in its box, then YES (Novanner) or NO
     // (plain Windows): these answer the pointer and the arrows.
     let shown = ramp(t, 0.6, ENTRANCE) * scene;
     if shown <= 0.0 {
@@ -868,7 +872,7 @@ fn star_play_scene(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool
     let top = cy + s * 0.11;
     let gap = s * 0.035;
     let answers = [
-        (word("star_yes"), "NORBANNER", false, cx - gap / 2.0 - bw),
+        (word("star_yes"), "NOVANNER", false, cx - gap / 2.0 - bw),
         (word("star_no"), "WINDOWS", true, cx + gap / 2.0),
     ];
     let label_cell = s * 0.0072;

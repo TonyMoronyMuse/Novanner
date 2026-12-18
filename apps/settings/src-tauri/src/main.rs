@@ -1,4 +1,4 @@
-//! Norbanner settings: a separate process that exists only while its window is
+//! Novanner settings: a separate process that exists only while its window is
 //! open. It edits `shell.json` and tells the running shell to reload it.
 //!
 //! With `--update` it opens no window: the shell starts it that way once a
@@ -65,7 +65,6 @@ async fn set_config(patch: serde_json::Value) -> Result<Config, String> {
     .map_err(|error| error.to_string())?
 }
 
-
 /// Fork ft TonyMorony: one installed web plugin, for the Plugins card.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +106,11 @@ fn list_plugins_ft() -> Vec<PluginInfo> {
         out.push(PluginInfo {
             nombre: {
                 let nombre = text_of("nombre");
-                if nombre.is_empty() { id.clone() } else { nombre }
+                if nombre.is_empty() {
+                    id.clone()
+                } else {
+                    nombre
+                }
             },
             id,
             descripcion: text_of("descripcion"),
@@ -318,7 +321,7 @@ fn open_release_notes(url: String) -> Result<(), String> {
 fn edit_desktop() -> Result<(), String> {
     match shell_link::send("desktop edit on") {
         Some(1) => Ok(()),
-        _ => Err("Norbanner is not running".into()),
+        _ => Err("Novanner is not running".into()),
     }
 }
 
@@ -432,17 +435,15 @@ async fn pick_plugin_folder(window: tauri::WebviewWindow) -> Option<String> {
 
 /// Windows' open dialog choosing a folder instead of a file.
 fn pick_folder_path(owner: isize) -> Option<String> {
-    use windows::{
-        Win32::{
-            Foundation::HWND,
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-            },
-            UI::Shell::{
-                FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-                SIGDN_FILESYSPATH,
-            },
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+        },
+        UI::Shell::{
+            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+            SIGDN_FILESYSPATH,
         },
     };
     // SAFETY: as in `pick_file`: COM on this worker thread only.

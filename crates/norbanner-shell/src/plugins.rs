@@ -1,6 +1,6 @@
-//! Plugins: other programs kept next to Norbanner. One comes from a GitHub
+//! Plugins: other programs kept next to Novanner. One comes from a GitHub
 //! repository (its latest release's program is downloaded, checked against
-//! the digest GitHub publishes and kept in Norbanner's folder) or is a
+//! the digest GitHub publishes and kept in Novanner's folder) or is a
 //! program already on the computer. The launcher lists them as apps.
 //!
 //! A plugin is a program of its own: it runs in its own process, never
@@ -52,7 +52,7 @@ static LIST: Mutex<()> = Mutex::new(());
 
 fn folder() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
-        .join("Norbanner")
+        .join("Novanner")
         .join("plugins")
 }
 
@@ -63,6 +63,18 @@ fn list_file() -> PathBuf {
 /// The plugins added so far.
 #[must_use]
 pub fn list() -> Vec<Plugin> {
+    // 0.4.0: la lista vivía por error en la carpeta del Norbanner
+    // original. Copia única de solo lectura si Novanner aún no tiene la
+    // suya; el original no se modifica ni se borra.
+    if !list_file().exists() {
+        let legacy = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+            .join("Norbanner")
+            .join("plugins")
+            .join("plugins.json");
+        if legacy.exists() && fs::create_dir_all(folder()).is_ok() {
+            let _ = fs::copy(&legacy, list_file());
+        }
+    }
     fs::read(list_file())
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -341,7 +353,7 @@ pub fn refresh() -> Result<Vec<Plugin>, String> {
     })
 }
 
-/// Takes a plugin off the list, with the program Norbanner downloaded. One
+/// Takes a plugin off the list, with the program Novanner downloaded. One
 /// that was already on the computer stays where it is.
 ///
 /// # Errors

@@ -1,4 +1,4 @@
-//! Watchdog process: a minimal second `norbanner.exe` that waits for the shell
+//! Watchdog process: a minimal second `novanner.exe` that waits for the shell
 //! to exit (normally, after a failure, or via End Task) and then restores the
 //! Windows taskbar and the work area. Explicit recovery requests also replace that instance,
 //! after a bounded graceful close and restoration of the desktop.
@@ -61,7 +61,7 @@ pub fn request_restart(pid: u32) -> Result<()> {
         // covers device creation failing before the child guard has started.
         anyhow::ensure!(
             WaitForSingleObject(*ready, 2_000) == WAIT_OBJECT_0,
-            "el guardián de Norbanner no confirmó que esté preparado"
+            "el guardián de Novanner no confirmó que esté preparado"
         );
         let event = Owned::new(OpenEventW(EVENT_MODIFY_STATE, false, &recovery_event(pid))?);
         SetEvent(*event)?;
@@ -79,7 +79,7 @@ pub fn recover_existing() -> Result<()> {
             unsafe {
                 GetWindowThreadProcessId(window, Some(&mut pid));
             }
-            request_restart(pid).context("no se pudo recuperar la instancia de Norbanner")?;
+            request_restart(pid).context("no se pudo recuperar la instancia de Novanner")?;
             norbanner_shell::log::line(
                 "segunda apertura: se solicita recuperar la instancia existente",
             );
@@ -87,7 +87,7 @@ pub fn recover_existing() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    anyhow::bail!("Norbanner aún está iniciándose o cerrándose; vuelve a abrirlo en unos segundos")
+    anyhow::bail!("Novanner aún está iniciándose o cerrándose; vuelve a abrirlo en unos segundos")
 }
 
 #[derive(Default)]
@@ -181,7 +181,7 @@ pub fn run(pid: u32) -> Result<()> {
     let restart = match watch(pid, *process, *recovery) {
         Ok(restart) => restart,
         Err(error) => {
-            norbanner_shell::log::line(&format!("no se pudo supervisar Norbanner: {error:#}"));
+            norbanner_shell::log::line(&format!("no se pudo supervisar Novanner: {error:#}"));
             false
         }
     };
@@ -198,7 +198,7 @@ pub fn run(pid: u32) -> Result<()> {
             // inherit it or its animations/startup would be starved under load.
             .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS.0)
             .spawn()
-            .context("no se pudo reiniciar Norbanner tras recuperar el escritorio")?;
+            .context("no se pudo reiniciar Novanner tras recuperar el escritorio")?;
         norbanner_shell::log::line("escritorio recuperado; se inicia una interfaz gráfica nueva");
     }
     norbanner_shell::log::flush();
@@ -249,7 +249,7 @@ fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
             WAIT_OBJECT_0 => Ok(true),
             WAIT_TIMEOUT => {
                 norbanner_shell::log::line(
-                    "cierre de recuperación agotó su plazo; se finaliza solo la instancia anterior de Norbanner",
+                    "cierre de recuperación agotó su plazo; se finaliza solo la instancia anterior de Novanner",
                 );
                 if let Err(error) = TerminateProcess(process, 1)
                     && WaitForSingleObject(process, 0) != WAIT_OBJECT_0

@@ -72,10 +72,30 @@ pub fn crosshair_plan(style: &str, cx: f32, cy: f32, size: f32, gap: f32) -> Cro
         _ => {
             let g = gap.min(half);
             CrosshairPlan::Lines(vec![
-                Segment { x1: cx - half, y1: cy, x2: cx - g, y2: cy },
-                Segment { x1: cx + g, y1: cy, x2: cx + half, y2: cy },
-                Segment { x1: cx, y1: cy - half, x2: cx, y2: cy - g },
-                Segment { x1: cx, y1: cy + g, x2: cx, y2: cy + half },
+                Segment {
+                    x1: cx - half,
+                    y1: cy,
+                    x2: cx - g,
+                    y2: cy,
+                },
+                Segment {
+                    x1: cx + g,
+                    y1: cy,
+                    x2: cx + half,
+                    y2: cy,
+                },
+                Segment {
+                    x1: cx,
+                    y1: cy - half,
+                    x2: cx,
+                    y2: cy - g,
+                },
+                Segment {
+                    x1: cx,
+                    y1: cy + g,
+                    x2: cx,
+                    y2: cy + half,
+                },
             ])
         }
     }
@@ -115,7 +135,9 @@ pub fn parse_hotkey(text: &str) -> Option<Hotkey> {
                             return None;
                         }
                     }
-                    k if k.starts_with('f') && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) => {
+                    k if k.starts_with('f')
+                        && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
+                    {
                         0x70 + k[1..].parse::<u32>().ok()? - 1
                     }
                     "space" => 0x20,
@@ -143,6 +165,285 @@ pub fn covers_monitor(window: Rect, monitor: Rect) -> bool {
         && window.y <= monitor.y + 1.0
         && window.right() >= monitor.right() - 1.0
         && window.bottom() >= monitor.bottom() - 1.0
+}
+
+// ---------------------------------------------------------------------
+// Diseñador de miras por capas (Novanner 0.4.0): tipos puros propios,
+// sin depender de norbanner-config (sin ciclos). El shell convierte las
+// capas de la config a esta misma forma para dibujarlas, y los presets
+// integrados viven aquí para poder probarlos sin Windows.
+//
+// Convenciones de capa (píxeles lógicos, origen en el centro de la mira):
+// - `x`/`y`: desplazamiento del centro de la capa desde el centro.
+// - `rotation`: grados en sentido horario (eje Y hacia abajo); 0 = +X.
+// - `width`/`height`: extensión de la forma. Línea: segmento local de
+//   x=`gap` a x=`gap+width` (rotar apunta el brazo; así nacen los
+//   radiales). Arco: elipse width×height con `gap` = apertura en
+//   grados centrada arriba (0 = elipse completa).
+// - `thickness`: grosor del trazo (línea/círculo/arco/chevron/forma en T).
+// - `glow`: radio en píxeles del halo translúcido; 0 = sin halo.
+// ---------------------------------------------------------------------
+
+/// Una capa de mira, forma pura compartida por presets y render.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrosshairLayerSpec {
+    pub id: String,
+    pub name: String,
+    /// line|rect|triangle|chevron|arc|circle|dot|tshape|text|image
+    pub kind: String,
+    pub visible: bool,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub scale: f32,
+    pub opacity: f32,
+    pub color: String,
+    pub outline_color: String,
+    pub outline_width: f32,
+    pub glow: f32,
+    pub width: f32,
+    pub height: f32,
+    pub thickness: f32,
+    pub gap: f32,
+    pub text: String,
+    pub font_size: f32,
+    pub asset_name: String,
+    pub asset_data: String,
+}
+
+impl Default for CrosshairLayerSpec {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            kind: "line".into(),
+            visible: true,
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+            color: "#00FF66".into(),
+            outline_color: "#000000".into(),
+            outline_width: 1.0,
+            glow: 0.0,
+            width: 16.0,
+            height: 16.0,
+            thickness: 2.0,
+            gap: 4.0,
+            text: String::new(),
+            font_size: 24.0,
+            asset_name: String::new(),
+            asset_data: String::new(),
+        }
+    }
+}
+
+/// Un preset de mira (integrado o del usuario, misma forma).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrosshairPresetSpec {
+    pub id: String,
+    pub name: String,
+    pub layers: Vec<CrosshairLayerSpec>,
+}
+
+/// Asignación mira-por-juego, forma pura para resolver sin config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrosshairPerGameSpec {
+    pub exe: String,
+    pub preset_id: String,
+}
+
+fn layer(id: &str, name: &str, kind: &str, color: &str) -> CrosshairLayerSpec {
+    CrosshairLayerSpec {
+        id: id.into(),
+        name: name.into(),
+        kind: kind.into(),
+        color: color.into(),
+        ..CrosshairLayerSpec::default()
+    }
+}
+
+/// Brazos radiales: `count` líneas (3–8) que apuntan hacia fuera,
+/// la primera a la derecha (0°) y repartidas en círculo en sentido
+/// horario. Cada brazo es una capa `line` en el origen con
+/// `gap`/`width` = hueco/largo; fuera de 3–8 se acota al rango.
+#[must_use]
+pub fn radial_layers(
+    count: usize,
+    gap: f32,
+    length: f32,
+    thickness: f32,
+    color: &str,
+) -> Vec<CrosshairLayerSpec> {
+    let count = count.clamp(3, 8);
+    let gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+    let length = if length.is_finite() { length.max(1.0) } else { 1.0 };
+    (0..count)
+        .map(|i| {
+            let mut arm = layer(
+                &format!("brazo-{}", i + 1),
+                &format!("Brazo {}", i + 1),
+                "line",
+                color,
+            );
+            arm.rotation = 360.0 * i as f32 / count as f32;
+            arm.width = length;
+            arm.height = thickness;
+            arm.thickness = thickness;
+            arm.gap = gap;
+            arm
+        })
+        .collect()
+}
+
+/// Cruz clásica de 4 brazos con hueco central, como capas `line`.
+fn cross_layers(gap: f32, length: f32, thickness: f32, color: &str) -> Vec<CrosshairLayerSpec> {
+    radial_layers(4, gap, length, thickness, color)
+}
+
+fn dot_layer(diameter: f32, color: &str) -> CrosshairLayerSpec {
+    let mut dot = layer("punto", "Punto", "dot", color);
+    dot.width = diameter;
+    dot.height = diameter;
+    dot
+}
+
+fn ring_layer(diameter: f32, thickness: f32, color: &str) -> CrosshairLayerSpec {
+    let mut ring = layer("circulo", "Círculo", "circle", color);
+    ring.width = diameter;
+    ring.height = diameter;
+    ring.thickness = thickness;
+    ring
+}
+
+/// Presets integrados originales de Novanner (ids estables `builtin-*`).
+#[must_use]
+pub fn builtin_crosshair_presets() -> Vec<CrosshairPresetSpec> {
+    let green = "#00FF66";
+    let mut clasica = cross_layers(4.0, 10.0, 2.0, green);
+    clasica.push(dot_layer(3.0, green));
+
+    let mut nova_ring = ring_layer(30.0, 2.0, "#00BFFF");
+    nova_ring.gap = 90.0;
+    nova_ring.rotation = 45.0;
+    nova_ring.glow = 6.0;
+    let mut nova = vec![nova_ring];
+    nova.extend(cross_layers(4.0, 10.0, 2.0, "#00BFFF").into_iter().map(|mut arm| {
+        arm.glow = 6.0;
+        arm
+    }));
+    let mut nova_dot = dot_layer(3.0, "#00BFFF");
+    nova_dot.glow = 6.0;
+    nova.push(nova_dot);
+
+    let mut mrny = cross_layers(4.0, 10.0, 2.0, "#E61414");
+    mrny.push(dot_layer(4.0, "#E61414"));
+
+    let mut chevron = layer("chevron", "Chevron", "chevron", green);
+    chevron.y = 6.0;
+    chevron.width = 22.0;
+    chevron.height = 14.0;
+    chevron.thickness = 3.0;
+    let mut chevron_dot = dot_layer(3.0, green);
+    chevron_dot.y = -4.0;
+
+    let mut tshape = layer("forma-t", "Forma en T", "tshape", green);
+    tshape.width = 30.0;
+    tshape.height = 24.0;
+    tshape.thickness = 2.0;
+
+    let preset = |id: &str, name: &str, layers: Vec<CrosshairLayerSpec>| CrosshairPresetSpec {
+        id: id.into(),
+        name: name.into(),
+        layers,
+    };
+    vec![
+        preset("builtin-clasica", "Clásica", clasica),
+        preset("builtin-punto", "Punto", vec![dot_layer(5.0, green)]),
+        preset(
+            "builtin-circulo",
+            "Círculo",
+            vec![ring_layer(28.0, 2.0, green), dot_layer(3.0, green)],
+        ),
+        preset("builtin-t", "Forma en T", vec![tshape]),
+        preset("builtin-chevron", "Chevron", vec![chevron, chevron_dot]),
+        preset("builtin-radial3", "Radial 3", radial_layers(3, 5.0, 11.0, 2.0, green)),
+        preset("builtin-radial5", "Radial 5", radial_layers(5, 5.0, 11.0, 2.0, green)),
+        preset("builtin-radial6", "Radial 6", radial_layers(6, 5.0, 11.0, 2.0, green)),
+        preset("builtin-nova", "Nova azul", nova),
+        preset("builtin-mrny", "MRNY rojo", mrny),
+    ]
+}
+
+/// Animación al clic: escala y opacidad según el tiempo transcurrido.
+/// `expand` son los píxeles que se expande la mira en el pico,
+/// referidos a un diseño nominal de 24 px (6 px = escala 1.25).
+/// Sin pulso: arranca expandida y vuelve a 1 con ease-out cúbico.
+/// Con pulso: sube y baja una vez (seno) y la opacidad respira un poco.
+/// Fuera de la duración (o duración 0) devuelve el reposo (1, 1).
+#[must_use]
+pub fn animation_scale(elapsed_ms: u32, duration_ms: u32, expand: f32, pulse: bool) -> (f32, f32) {
+    if duration_ms == 0 || elapsed_ms >= duration_ms {
+        return (1.0, 1.0);
+    }
+    let expand = if expand.is_finite() {
+        expand.clamp(0.0, 40.0) / 24.0
+    } else {
+        0.0
+    };
+    let t = elapsed_ms as f32 / duration_ms as f32;
+    if pulse {
+        let wave = (std::f32::consts::PI * t).sin();
+        (1.0 + expand * wave, 1.0 - 0.2 * wave)
+    } else {
+        // Ease-out cúbico de la expansión hacia el reposo.
+        let rest = 1.0 - t;
+        (1.0 + expand * rest * rest * rest, 1.0)
+    }
+}
+
+/// Preset que toca para el ejecutable en primer plano: la asignación
+/// por juego si la hay (sin distinguir mayúsculas ni carpeta), si no el
+/// activo. Nunca devuelve vacío si `active` no lo es.
+#[must_use]
+pub fn resolve_preset_id(per_game: &[CrosshairPerGameSpec], exe: &str, active: &str) -> String {
+    let wanted = exe
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe)
+        .trim()
+        .to_lowercase();
+    if !wanted.is_empty() {
+        for entry in per_game {
+            let entry_exe = entry
+                .exe
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(&entry.exe)
+                .trim()
+                .to_lowercase();
+            if entry_exe == wanted && !entry.preset_id.trim().is_empty() {
+                return entry.preset_id.clone();
+            }
+        }
+    }
+    active.to_string()
+}
+
+/// Siguiente id al ciclar presets con la tecla rápida: el que sigue a
+/// `current` en `ids` (con vuelta al primero); si `current` no está,
+/// el primero. `None` solo si no hay ids.
+#[must_use]
+pub fn cycle_next(ids: &[String], current: &str) -> Option<String> {
+    if ids.is_empty() {
+        return None;
+    }
+    let next = ids
+        .iter()
+        .position(|id| id == current)
+        .map_or(0, |i| (i + 1) % ids.len());
+    Some(ids[next].clone())
 }
 
 #[cfg(test)]
@@ -176,17 +477,132 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0].x2, 96.0);
         assert_eq!(lines[1].x1, 104.0);
-        assert!(matches!(crosshair_plan("dot", 0.0, 0.0, 24.0, 4.0), CrosshairPlan::Dot { .. }));
-        assert!(matches!(crosshair_plan("circle", 0.0, 0.0, 24.0, 4.0), CrosshairPlan::Circle { radius: 12.0, .. }));
+        assert!(matches!(
+            crosshair_plan("dot", 0.0, 0.0, 24.0, 4.0),
+            CrosshairPlan::Dot { .. }
+        ));
+        assert!(matches!(
+            crosshair_plan("circle", 0.0, 0.0, 24.0, 4.0),
+            CrosshairPlan::Circle { radius: 12.0, .. }
+        ));
     }
 
     #[test]
     fn hotkeys_parse() {
-        assert_eq!(parse_hotkey("ctrl+alt+f"), Some(Hotkey { modifiers: 0x0003, vk: 'F' as u32 }));
-        assert_eq!(parse_hotkey("alt+shift+f9"), Some(Hotkey { modifiers: 0x0005, vk: 0x78 }));
+        assert_eq!(
+            parse_hotkey("ctrl+alt+f"),
+            Some(Hotkey {
+                modifiers: 0x0003,
+                vk: 'F' as u32
+            })
+        );
+        assert_eq!(
+            parse_hotkey("alt+shift+f9"),
+            Some(Hotkey {
+                modifiers: 0x0005,
+                vk: 0x78
+            })
+        );
         assert_eq!(parse_hotkey(""), None);
         assert_eq!(parse_hotkey("ctrl+alt"), None);
         assert_eq!(parse_hotkey("ctrl+tecla-inventada"), None);
+    }
+
+    #[test]
+    fn radial_arms_point_outward_and_clamp_count() {
+        let arms = radial_layers(3, 4.0, 10.0, 2.0, "#00FF66");
+        assert_eq!(arms.len(), 3);
+        // Primer brazo a la derecha desde el origen, con hueco 4.
+        assert_eq!((arms[0].x, arms[0].y, arms[0].rotation), (0.0, 0.0, 0.0));
+        assert_eq!(arms[0].gap, 4.0);
+        assert_eq!(arms[1].rotation, 120.0);
+        assert!(arms.iter().all(|a| a.kind == "line" && a.width == 10.0));
+        assert_eq!(radial_layers(1, 4.0, 10.0, 2.0, "#fff").len(), 3);
+        assert_eq!(radial_layers(99, 4.0, 10.0, 2.0, "#fff").len(), 8);
+        // NaN no se propaga a la geometría.
+        let arms = radial_layers(5, f32::NAN, f32::INFINITY, 2.0, "#00FF66");
+        assert!(arms.iter().all(|a| a.gap.is_finite() && a.width.is_finite()));
+    }
+
+    #[test]
+    fn builtin_presets_are_the_agreed_set() {
+        let presets = builtin_crosshair_presets();
+        let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "builtin-clasica",
+                "builtin-punto",
+                "builtin-circulo",
+                "builtin-t",
+                "builtin-chevron",
+                "builtin-radial3",
+                "builtin-radial5",
+                "builtin-radial6",
+                "builtin-nova",
+                "builtin-mrny",
+            ]
+        );
+        assert!(
+            presets
+                .iter()
+                .all(|p| !p.layers.is_empty() && !p.name.is_empty())
+        );
+        let nova = &presets[8];
+        assert!(nova.layers.iter().all(|l| l.color == "#00BFFF"));
+        let mrny = &presets[9];
+        assert!(mrny.layers.iter().all(|l| l.color == "#E61414"));
+        assert_eq!(presets[5].layers.len(), 3);
+        assert_eq!(presets[6].layers.len(), 5);
+        assert_eq!(presets[7].layers.len(), 6);
+    }
+
+    #[test]
+    fn animation_expands_then_eases_back() {
+        // Sin pulso: pico al instante, reposo al final, monótona.
+        let (start, opacity) = animation_scale(0, 200, 9.6, false);
+        assert!((start - 1.4).abs() < 0.001 && opacity == 1.0);
+        let (mid, _) = animation_scale(100, 200, 9.6, false);
+        assert!(mid > 1.0 && mid < start);
+        assert_eq!(animation_scale(200, 200, 9.6, false), (1.0, 1.0));
+        assert_eq!(animation_scale(10, 0, 9.6, false), (1.0, 1.0));
+        // Con pulso: reposo en los extremos, pico a mitad, opacidad baja.
+        assert_eq!(animation_scale(0, 200, 9.6, true), (1.0, 1.0));
+        let (peak, dim) = animation_scale(100, 200, 9.6, true);
+        assert!((peak - 1.4).abs() < 0.001 && dim < 1.0);
+        // Expand absurdo se acota, NaN no rompe.
+        assert!(animation_scale(0, 200, 99.0, false).0 <= 1.0 + 40.0 / 24.0 + 0.001);
+        assert_eq!(animation_scale(0, 200, f32::NAN, false), (1.0, 1.0));
+    }
+
+    #[test]
+    fn per_game_preset_wins_over_active() {
+        let per_game = vec![CrosshairPerGameSpec {
+            exe: "Valorant.exe".into(),
+            preset_id: "builtin-punto".into(),
+        }];
+        assert_eq!(
+            resolve_preset_id(&per_game, r"C:\Riot\VALORANT.EXE", "builtin-clasica"),
+            "builtin-punto"
+        );
+        assert_eq!(
+            resolve_preset_id(&per_game, "otro.exe", "builtin-clasica"),
+            "builtin-clasica"
+        );
+        assert_eq!(
+            resolve_preset_id(&per_game, "", "builtin-clasica"),
+            "builtin-clasica"
+        );
+        assert_eq!(resolve_preset_id(&[], "valorant.exe", "custom"), "custom");
+    }
+
+    #[test]
+    fn cycling_wraps_and_recovers_from_unknown() {
+        let ids: Vec<String> = ["a", "b", "c"].iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(cycle_next(&ids, "a").as_deref(), Some("b"));
+        assert_eq!(cycle_next(&ids, "c").as_deref(), Some("a"));
+        assert_eq!(cycle_next(&ids, "inventado").as_deref(), Some("a"));
+        assert_eq!(cycle_next(&[], "a"), None);
     }
 
     #[test]

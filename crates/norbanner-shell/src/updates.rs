@@ -1,4 +1,4 @@
-//! When Norbanner last looked for an update. Kept in `HKCU\Software\Norbanner`
+//! When Norbanner last looked for an update. Kept in `HKCU\Software\NovannerByTonyMorony`
 //! (which the uninstaller removes), so it looks once a day however often the
 //! computer is restarted or the dock relaunched.
 

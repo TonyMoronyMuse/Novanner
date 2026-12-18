@@ -48,7 +48,7 @@ fn preview() -> Result<()> {
     let mut state = SystemState {
         clock: Clock::now(),
         apps: Arc::new(apps),
-        user_name: "Norbanner".into(),
+        user_name: "Novanner".into(),
         wallpaper: Some((1, Arc::new(wall))),
         active: Some(ActiveWindow {
             hwnd: 0,
@@ -404,7 +404,7 @@ fn control_centre() -> Result<()> {
     let monitor = 1;
     let mut state = SystemState {
         clock: Clock::now(),
-        user_name: "Norbanner".into(),
+        user_name: "Novanner".into(),
         avatar: cover,
         wallpaper: Some((1, Arc::new(wall))),
         network: Some(norbanner_shell::status::Network::Wifi {

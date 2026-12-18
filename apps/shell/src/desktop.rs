@@ -123,7 +123,7 @@ impl DesktopLayer {
                     | WS_EX_LAYERED
                     | WS_EX_TRANSPARENT,
                 crate::screen::CLASS,
-                w!("Norbanner Desktop"),
+                w!("Novanner Desktop"),
                 WS_POPUP,
                 rect.left,
                 rect.top,

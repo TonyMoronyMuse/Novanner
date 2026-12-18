@@ -948,9 +948,98 @@ section!(
     }
 );
 
+/// `glow` acepta número (radio en px) o booleano de clientes viejos
+/// (`true` = halo de 6 px), para que un JSON ajeno no tumbe la config.
+fn de_glow<'de, D>(deserializer: D) -> Result<f32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Glow {
+        Px(f32),
+        On(bool),
+    }
+    Ok(match Glow::deserialize(deserializer)? {
+        Glow::Px(px) => px,
+        Glow::On(true) => 6.0,
+        Glow::On(false) => 0.0,
+    })
+}
+
+section!(
+    /// Novanner 0.4.0: una capa del diseñador de miras. Origen en el
+    /// centro de la mira, píxeles lógicos; `rotation` en grados horario.
+    /// `kind`: line|rect|triangle|chevron|arc|circle|dot|tshape|text|image.
+    /// En `arc`, `gap` es el barrido en grados (90 si es 0).
+    CrosshairLayer {
+        id: String = String::new(),
+        name: String = String::new(),
+        kind: String = "line".into(),
+        visible: bool = true,
+        x: f32 = 0.0,
+        y: f32 = 0.0,
+        rotation: f32 = 0.0,
+        scale: f32 = 1.0,
+        opacity: f32 = 1.0,
+        /// `#rrggbb`.
+        color: String = "#00FF66".into(),
+        /// `#rrggbb`.
+        outline_color: String = "#000000".into(),
+        outline_width: f32 = 1.0,
+        /// Radio del halo translúcido en px; 0 = sin halo.
+        #[serde(deserialize_with = "de_glow")]
+        glow: f32 = 0.0,
+        width: f32 = 16.0,
+        height: f32 = 16.0,
+        thickness: f32 = 2.0,
+        gap: f32 = 4.0,
+        text: String = String::new(),
+        font_size: f32 = 24.0,
+        asset_name: String = String::new(),
+        /// Data URL `data:image/png|gif;base64,…` (solo capas image).
+        asset_data: String = String::new(),
+    }
+);
+
+section!(
+    /// Un diseño de mira por capas; también es la forma de un preset
+    /// del usuario en `crosshair.presets`.
+    CrosshairDesign {
+        id: String = String::new(),
+        name: String = String::new(),
+        layers: Vec<CrosshairLayer> = Vec::new(),
+    }
+);
+
+section!(
+    /// Animación de la mira al clic: expansión breve al pulsar el botón.
+    CrosshairAnimation {
+        enabled: bool = false,
+        /// "left" | "right" | "middle".
+        button: String = "left".into(),
+        /// Píxeles que se expande la mira en el pico (0–40).
+        expand: f32 = 6.0,
+        /// Sube y baja (y se repite mientras se mantiene el botón).
+        pulse: bool = false,
+        duration_ms: u32 = 160,
+    }
+);
+
+section!(
+    /// Preset automático para un ejecutable en primer plano.
+    CrosshairPerGame {
+        /// Nombre del ejecutable, p. ej. "valorant.exe".
+        exe: String = String::new(),
+        preset_id: String = String::new(),
+    }
+);
+
 section!(
     /// Novanner 0.3.0: crosshair overlay drawn by the shell (GDI,
-    /// click-through, no focus). Off by default.
+    /// click-through, no focus). Off by default. Los campos legacy
+    /// (style/color/size/…) se conservan: alimentan la migración a
+    /// capas y siguen siendo el estilo simple.
     Crosshair {
         enabled: bool = false,
         /// "dot" | "cross" | "circle".
@@ -972,6 +1061,18 @@ section!(
         fullscreen_only: bool = true,
         /// Show/hide hotkey, e.g. "ctrl+alt+c"; empty = none.
         hotkey: String = "ctrl+alt+c".into(),
+        /// Novanner 0.4.0: diseño por capas activo (el que se edita).
+        design: CrosshairDesign = CrosshairDesign::default(),
+        /// Presets guardados por el usuario (los integrados viven en
+        /// norbanner-core, ids `builtin-*`).
+        presets: Vec<CrosshairDesign> = Vec::new(),
+        /// Preset activo: `builtin-*`, id de `presets`, "legacy" (el
+        /// estilo simple anterior) o el id del diseño editado.
+        active_preset_id: String = String::new(),
+        /// Tecla para ciclar presets; vacía = ninguna.
+        cycle_hotkey: String = "ctrl+alt+shift+c".into(),
+        animation: CrosshairAnimation = CrosshairAnimation::default(),
+        per_game: Vec<CrosshairPerGame> = Vec::new(),
     }
 );
 
@@ -979,8 +1080,19 @@ section!(
 /// (Resumen … Ajustes al final). La última abierta se recuerda en
 /// `gaming.lastTab` si `gaming.rememberTab` está activo.
 pub const GAMING_TABS: &[&str] = &[
-    "resumen", "optimizar", "juegos", "fps", "mira", "red", "limpieza",
-    "memoria", "inicio", "procesos", "mipc", "restaurar", "ajustes",
+    "resumen",
+    "optimizar",
+    "juegos",
+    "fps",
+    "mira",
+    "red",
+    "limpieza",
+    "memoria",
+    "inicio",
+    "procesos",
+    "mipc",
+    "restaurar",
+    "ajustes",
 ];
 
 section!(
@@ -1020,6 +1132,179 @@ section!(
     }
 );
 
+/// Clamp que además domestica NaN/infinitos (un JSON editado a mano o un
+/// cliente con un bug no debe propagar NaN al render).
+fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+fn bounded_text(text: &str, max_chars: usize) -> String {
+    text.trim().chars().take(max_chars).collect()
+}
+
+/// `#rrggbb` válido (con o sin `#`, se normaliza con `#`); si no, el
+/// color por defecto de ese campo.
+fn sane_color(text: &str, fallback: &str) -> String {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        format!("#{hex}")
+    } else {
+        fallback.to_string()
+    }
+}
+
+/// Data URL de imagen aceptable: PNG o GIF en base64, acotado a
+/// ~2.8 M caracteres (≈2 MB binarios). Cualquier otra cosa se vacía:
+/// ni SVG (script), ni URLs remotas, ni base64 roto.
+fn sane_asset_data(text: &str) -> String {
+    const MAX_CHARS: usize = 2_800_000;
+    let text = text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let Some(payload) = text
+        .strip_prefix("data:image/png;base64,")
+        .or_else(|| text.strip_prefix("data:image/gif;base64,"))
+    else {
+        return String::new();
+    };
+    if text.len() > MAX_CHARS || payload.is_empty() || payload.len() % 4 != 0 {
+        return String::new();
+    }
+    let padding = payload.bytes().rev().take_while(|b| *b == b'=').count();
+    let body_ok = padding <= 2
+        && payload[..payload.len() - padding]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    if body_ok {
+        text.to_string()
+    } else {
+        String::new()
+    }
+}
+
+const CROSSHAIR_KINDS: &[&str] = &[
+    "line", "rect", "triangle", "chevron", "arc", "circle", "dot", "tshape", "text", "image",
+];
+
+fn sanitize_crosshair_layer(layer: &mut CrosshairLayer, index: usize) {
+    layer.id = bounded_text(&layer.id, 64);
+    if layer.id.is_empty() {
+        layer.id = format!("capa-{}", index + 1);
+    }
+    layer.name = bounded_text(&layer.name, 80);
+    if layer.name.is_empty() {
+        layer.name = format!("Capa {}", index + 1);
+    }
+    layer.kind = layer.kind.trim().to_lowercase();
+    if !CROSSHAIR_KINDS.contains(&layer.kind.as_str()) {
+        layer.kind = "line".into();
+    }
+    layer.x = clamp_finite(layer.x, -512.0, 512.0, 0.0);
+    layer.y = clamp_finite(layer.y, -512.0, 512.0, 0.0);
+    layer.rotation = if layer.rotation.is_finite() {
+        layer.rotation.rem_euclid(360.0)
+    } else {
+        0.0
+    };
+    layer.scale = clamp_finite(layer.scale, 0.1, 8.0, 1.0);
+    layer.opacity = clamp_finite(layer.opacity, 0.0, 1.0, 1.0);
+    layer.color = sane_color(&layer.color, "#00FF66");
+    layer.outline_color = sane_color(&layer.outline_color, "#000000");
+    layer.outline_width = clamp_finite(layer.outline_width, 0.0, 16.0, 1.0);
+    layer.glow = clamp_finite(layer.glow, 0.0, 32.0, 0.0);
+    layer.width = clamp_finite(layer.width, 0.0, 512.0, 16.0);
+    layer.height = clamp_finite(layer.height, 0.0, 512.0, 16.0);
+    layer.thickness = clamp_finite(layer.thickness, 0.0, 64.0, 2.0);
+    layer.gap = clamp_finite(layer.gap, 0.0, 350.0, 4.0);
+    layer.text = layer
+        .text
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    layer.font_size = clamp_finite(layer.font_size, 6.0, 128.0, 24.0);
+    // Solo el nombre, nunca una ruta: el asset vive en assetData.
+    layer.asset_name = bounded_text(
+        layer
+            .asset_name
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or_default(),
+        128,
+    );
+    layer.asset_data = sane_asset_data(&layer.asset_data);
+}
+
+fn sanitize_crosshair_design(design: &mut CrosshairDesign) {
+    design.id = bounded_text(&design.id, 64);
+    design.name = bounded_text(&design.name, 80);
+    design.layers.truncate(64);
+    let mut seen: Vec<String> = Vec::new();
+    for (index, layer) in design.layers.iter_mut().enumerate() {
+        sanitize_crosshair_layer(layer, index);
+        if seen.contains(&layer.id) {
+            let mut suffix = 2;
+            while seen.contains(&format!("{}-{suffix}", layer.id)) {
+                suffix += 1;
+            }
+            layer.id = format!("{}-{suffix}", layer.id);
+        }
+        seen.push(layer.id.clone());
+    }
+}
+
+/// Capas equivalentes al estilo legacy (cross/dot/circle), para migrar
+/// configs anteriores al diseñador sin cambiar lo que se ve. La
+/// opacidad legacy pasa a las capas (el render por capas no vuelve a
+/// multiplicarla).
+fn legacy_crosshair_layers(cross: &Crosshair) -> Vec<CrosshairLayer> {
+    let base = CrosshairLayer {
+        color: cross.color.clone(),
+        opacity: cross.opacity,
+        outline_width: if cross.outline { 1.0 } else { 0.0 },
+        thickness: cross.thickness,
+        ..CrosshairLayer::default()
+    };
+    match cross.style.as_str() {
+        "dot" => vec![CrosshairLayer {
+            id: "punto".into(),
+            name: "Punto".into(),
+            kind: "dot".into(),
+            width: cross.size,
+            height: cross.size,
+            ..base
+        }],
+        "circle" => vec![CrosshairLayer {
+            id: "circulo".into(),
+            name: "Círculo".into(),
+            kind: "circle".into(),
+            width: cross.size,
+            height: cross.size,
+            ..base
+        }],
+        _ => {
+            let length = (cross.size / 2.0 - cross.gap).max(1.0);
+            (0..4)
+                .map(|i| CrosshairLayer {
+                    id: format!("brazo-{}", i + 1),
+                    name: format!("Brazo {}", i + 1),
+                    kind: "line".into(),
+                    rotation: 90.0 * i as f32,
+                    width: length,
+                    height: cross.thickness,
+                    gap: cross.gap,
+                    ..base.clone()
+                })
+                .collect()
+        }
+    }
+}
+
 impl Config {
     /// Whether the bar shows the keyboard language, and so the shell (not
     /// Windows) answers Win+Space.
@@ -1056,7 +1341,10 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
-        if !matches!(self.bar.window_preview.as_str(), "ambas" | "texto" | "miniatura") {
+        if !matches!(
+            self.bar.window_preview.as_str(),
+            "ambas" | "texto" | "miniatura"
+        ) {
             self.bar.window_preview = "ambas".into();
         }
         let fps = &mut self.gaming.fps;
@@ -1074,12 +1362,65 @@ impl Config {
         if !matches!(cross.style.as_str(), "dot" | "cross" | "circle") {
             cross.style = "cross".into();
         }
-        cross.size = cross.size.clamp(6.0, 128.0);
-        cross.thickness = cross.thickness.clamp(1.0, 8.0);
-        cross.gap = cross.gap.clamp(0.0, 24.0);
-        cross.opacity = cross.opacity.clamp(0.2, 1.0);
-        cross.offset_x = cross.offset_x.clamp(-60.0, 60.0);
-        cross.offset_y = cross.offset_y.clamp(-60.0, 60.0);
+        cross.color = sane_color(&cross.color, "#00FF66");
+        cross.size = clamp_finite(cross.size, 6.0, 128.0, 24.0);
+        cross.thickness = clamp_finite(cross.thickness, 1.0, 8.0, 2.0);
+        cross.gap = clamp_finite(cross.gap, 0.0, 24.0, 4.0);
+        cross.opacity = clamp_finite(cross.opacity, 0.2, 1.0, 0.9);
+        cross.offset_x = clamp_finite(cross.offset_x, -200.0, 200.0, 0.0);
+        cross.offset_y = clamp_finite(cross.offset_y, -200.0, 200.0, 0.0);
+        cross.hotkey = bounded_text(&cross.hotkey, 64);
+        cross.cycle_hotkey = bounded_text(&cross.cycle_hotkey, 64);
+        cross.active_preset_id = bounded_text(&cross.active_preset_id, 64);
+        // Animación al clic.
+        cross.animation.button = cross.animation.button.trim().to_lowercase();
+        if !matches!(cross.animation.button.as_str(), "left" | "right" | "middle") {
+            cross.animation.button = "left".into();
+        }
+        cross.animation.expand = clamp_finite(cross.animation.expand, 0.0, 40.0, 6.0);
+        cross.animation.duration_ms = cross.animation.duration_ms.clamp(16, 2000);
+        // Presets del usuario: acotados, sin ids vacíos ni repetidos.
+        cross.presets.truncate(64);
+        let mut preset_ids: Vec<String> = Vec::new();
+        cross.presets.retain_mut(|preset| {
+            sanitize_crosshair_design(preset);
+            if preset.id.is_empty() || preset_ids.contains(&preset.id) {
+                return false;
+            }
+            preset_ids.push(preset.id.clone());
+            true
+        });
+        // Mira por juego: acotada, exe sin carpeta, sin repetidos.
+        cross.per_game.truncate(32);
+        let mut game_exes: Vec<String> = Vec::new();
+        cross.per_game.retain_mut(|entry| {
+            entry.exe = bounded_text(
+                entry.exe.rsplit(['\\', '/']).next().unwrap_or_default(),
+                128,
+            );
+            entry.preset_id = bounded_text(&entry.preset_id, 64);
+            let key = entry.exe.to_lowercase();
+            if entry.exe.is_empty() || entry.preset_id.is_empty() || game_exes.contains(&key) {
+                return false;
+            }
+            game_exes.push(key);
+            true
+        });
+        // Diseño por capas; si viene vacío (config anterior al
+        // diseñador) se deriva del estilo legacy, sin cambiar la mira.
+        if cross.design.layers.is_empty() {
+            cross.design.layers = legacy_crosshair_layers(cross);
+            if cross.design.id.is_empty() {
+                cross.design.id = "design-legacy".into();
+            }
+            if cross.design.name.is_empty() {
+                cross.design.name = "Mira clásica (migrada)".into();
+            }
+        }
+        sanitize_crosshair_design(&mut cross.design);
+        if cross.active_preset_id.is_empty() {
+            cross.active_preset_id = "legacy".into();
+        }
         if !GAMING_TABS.contains(&self.gaming.last_tab.as_str()) {
             self.gaming.last_tab = "resumen".into();
         }
@@ -1284,14 +1625,14 @@ fn local_dir(name: &str) -> PathBuf {
 pub fn migrate_legacy_if_needed() {
     let pairs = [
         (legacy_data_dir(), data_dir()),
-        (
-            local_dir("NorbannerFtTonyMorony"),
-            local_dir("Novanner"),
-        ),
+        (local_dir("NorbannerFtTonyMorony"), local_dir("Novanner")),
     ];
     for (legacy, dest) in pairs {
         if let Err(error) = migrate_dir(&legacy, &dest) {
-            eprintln!("novanner: migración desde {} pendiente: {error}", legacy.display());
+            eprintln!(
+                "novanner: migración desde {} pendiente: {error}",
+                legacy.display()
+            );
         }
     }
 }
@@ -1335,7 +1676,13 @@ fn backup_critical(legacy: &Path, dest: &Path) -> io::Result<()> {
             }
             let instances = entry.path().join("instancias");
             if instances.is_dir() {
-                copy_missing(&instances, &backup.join("plugins").join(entry.file_name()).join("instancias"))?;
+                copy_missing(
+                    &instances,
+                    &backup
+                        .join("plugins")
+                        .join(entry.file_name())
+                        .join("instancias"),
+                )?;
             }
         }
     }
@@ -1500,7 +1847,7 @@ fn lock_for_write(path: &Path) -> Result<File, ConfigError> {
             Err(TryLockError::WouldBlock) => {
                 return Err(io_error(io::Error::new(
                     io::ErrorKind::WouldBlock,
-                    "another Norbanner process is saving the configuration",
+                    "another Novanner process is saving the configuration",
                 )));
             }
             Err(TryLockError::Error(error)) => return Err(io_error(error)),
@@ -1793,6 +2140,137 @@ mod tests {
     }
 
     #[test]
+    fn old_crosshair_config_without_new_fields_migrates_to_layers() -> Result<(), serde_json::Error>
+    {
+        // shell.json anterior al diseñador: solo campos legacy.
+        let config: Config = serde_json::from_str(
+            r##"{"gaming":{"crosshair":{"enabled":true,"style":"cross","color":"#FF0000",
+                "size":32,"thickness":3,"gap":6,"opacity":0.8,"outline":false}}}"##,
+        )?;
+        let cross = config.sanitized().gaming.crosshair;
+        assert_eq!(cross.active_preset_id, "legacy");
+        assert_eq!(cross.cycle_hotkey, "ctrl+alt+shift+c");
+        assert_eq!(cross.design.id, "design-legacy");
+        assert_eq!(cross.design.layers.len(), 4);
+        assert!(cross.design.layers.iter().all(|l| {
+            l.kind == "line"
+                && l.color == "#FF0000"
+                && l.thickness == 3.0
+                && l.outline_width == 0.0
+                && l.opacity == 0.8
+        }));
+        // Brazo derecho: desde el origen, hueco 6, largo 16-6=10.
+        let right = &cross.design.layers[0];
+        assert_eq!(
+            (right.x, right.y, right.rotation, right.width, right.gap),
+            (0.0, 0.0, 0.0, 10.0, 6.0)
+        );
+        assert!(!cross.animation.enabled);
+        assert_eq!(cross.animation.button, "left");
+        assert!(cross.presets.is_empty() && cross.per_game.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_dot_and_circle_migrate_to_single_layers() -> Result<(), serde_json::Error> {
+        for (style, kind) in [("dot", "dot"), ("circle", "circle")] {
+            let json = format!(
+                r##"{{"gaming":{{"crosshair":{{"style":"{style}","size":30,"color":"#00BFFF"}}}}}}"##
+            );
+            let config: Config = serde_json::from_str(&json)?;
+            let layers = config.sanitized().gaming.crosshair.design.layers;
+            assert_eq!(layers.len(), 1, "{style}");
+            assert_eq!(layers[0].kind, kind);
+            assert_eq!(layers[0].color, "#00BFFF");
+            assert_eq!(layers[0].outline_width, 1.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn crosshair_layers_presets_and_games_are_clamped() -> Result<(), serde_json::Error> {
+        let layer = serde_json::json!({
+            "id": "x", "kind": "inventada", "x": 99999, "y": -99999,
+            "rotation": 725, "scale": 99, "opacity": 7, "color": "rojo",
+            "outlineColor": "#12345", "outlineWidth": 99, "glow": true,
+            "width": 99999, "height": -5, "thickness": 999, "gap": 9999,
+            "text": "hola", "fontSize": 9999
+        });
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "gaming": {"crosshair": {
+                "design": {"id": "mio", "name": "Mío", "layers": [layer.clone(), layer]},
+                "presets": [
+                    {"id": "p1", "name": "Uno", "layers": []},
+                    {"id": "p1", "name": "Repetido", "layers": []},
+                    {"id": "", "name": "Sin id", "layers": []}
+                ],
+                "activePresetId": "p1",
+                "animation": {"enabled": true, "button": "pie", "expand": 99,
+                              "pulse": true, "durationMs": 99999},
+                "perGame": [
+                    {"exe": "C:\\Juegos\\Valorant.exe", "presetId": "builtin-punto"},
+                    {"exe": "valorant.exe", "presetId": "builtin-t"},
+                    {"exe": "", "presetId": "builtin-t"}
+                ]
+            }}
+        }))?;
+        let cross = config.sanitized().gaming.crosshair;
+        assert_eq!(cross.design.layers.len(), 2);
+        let first = &cross.design.layers[0];
+        assert_eq!(first.kind, "line");
+        assert_eq!((first.x, first.y), (512.0, -512.0));
+        assert_eq!(first.rotation, 5.0);
+        assert_eq!((first.scale, first.opacity), (8.0, 1.0));
+        assert_eq!(first.color, "#00FF66");
+        assert_eq!(first.outline_color, "#000000");
+        assert_eq!(first.outline_width, 16.0);
+        assert_eq!(first.glow, 6.0); // booleano viejo -> halo de 6 px
+        assert_eq!(
+            (first.width, first.height, first.thickness),
+            (512.0, 0.0, 64.0)
+        );
+        assert_eq!(first.gap, 350.0);
+        assert_eq!(first.font_size, 128.0);
+        // Ids de capa repetidos se desambiguan, no se pierden capas.
+        assert_ne!(cross.design.layers[0].id, cross.design.layers[1].id);
+        assert_eq!(cross.presets.len(), 1);
+        assert_eq!(cross.animation.button, "left");
+        assert_eq!(cross.animation.expand, 40.0);
+        assert_eq!(cross.animation.duration_ms, 2000);
+        assert_eq!(cross.per_game.len(), 1);
+        assert_eq!(cross.per_game[0].exe, "Valorant.exe");
+        assert_eq!(cross.active_preset_id, "p1");
+        Ok(())
+    }
+
+    #[test]
+    fn crosshair_asset_data_only_accepts_bounded_png_or_gif() -> Result<(), serde_json::Error> {
+        let with_asset = |asset: String| -> Result<String, serde_json::Error> {
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "gaming": {"crosshair": {"design": {"id": "mio", "layers": [
+                    {"id": "img", "kind": "image", "assetName": "..\\..\\foto.png",
+                     "assetData": asset}
+                ]}}}
+            }))?;
+            let layer = &config.sanitized().gaming.crosshair.design.layers[0];
+            assert_eq!(layer.asset_name, "foto.png");
+            Ok(layer.asset_data.clone())
+        };
+        let png = "data:image/png;base64,iVBORw0KGgo=".to_string();
+        assert_eq!(with_asset(png.clone())?, png);
+        let gif = "data:image/gif;base64,R0lGODlh".to_string();
+        assert_eq!(with_asset(gif.clone())?, gif);
+        // SVG, URL remota, base64 roto y exceso de tamaño se vacían.
+        assert_eq!(with_asset("data:image/svg+xml;base64,PHN2Zz4=".into())?, "");
+        assert_eq!(with_asset("https://ejemplo.com/x.png".into())?, "");
+        assert_eq!(with_asset("data:image/png;base64,@@@=".into())?, "");
+        assert_eq!(with_asset("data:image/png;base64,abc".into())?, "");
+        let huge = format!("data:image/png;base64,{}", "A".repeat(2_800_004));
+        assert_eq!(with_asset(huge)?, "");
+        Ok(())
+    }
+
+    #[test]
     fn gaming_last_tab_persists_and_unknown_tabs_fall_back() -> Result<(), serde_json::Error> {
         // Sin campo (shell.json anterior a las subpestañas): Resumen.
         let config: Config = serde_json::from_str(r#"{"gaming":{}}"#)?;
@@ -1828,15 +2306,24 @@ mod tests {
         let legacy = base.join("NorbannerFtTonyMorony");
         let dest = base.join("Novanner");
         fs::create_dir_all(legacy.join("plugins/pagina-web/instancias"))?;
-        fs::write(legacy.join("shell.json"), r#"{"ruta":"%APPDATA%\\NorbannerFtTonyMorony","exe":"norbanner-ft.exe"}"#)?;
+        fs::write(
+            legacy.join("shell.json"),
+            r#"{"ruta":"%APPDATA%\\NorbannerFtTonyMorony","exe":"norbanner-ft.exe"}"#,
+        )?;
         fs::write(legacy.join("plugins/pagina-web/config.json"), "{}")?;
-        fs::write(legacy.join("plugins/pagina-web/instancias/principal.json"), "{}")?;
+        fs::write(
+            legacy.join("plugins/pagina-web/instancias/principal.json"),
+            "{}",
+        )?;
         migrate_dir(&legacy, &dest)?;
         let shell = fs::read_to_string(dest.join("shell.json"))?;
         assert!(shell.contains("Novanner") && shell.contains("novanner.exe"));
         assert!(!shell.contains("NorbannerFtTonyMorony"));
         assert!(dest.join("respaldo-migracion-ft/shell.json").is_file());
-        assert!(dest.join("plugins/pagina-web/instancias/principal.json").is_file());
+        assert!(
+            dest.join("plugins/pagina-web/instancias/principal.json")
+                .is_file()
+        );
         // A live Novanner config is never overwritten by a second run.
         fs::write(dest.join("shell.json"), "vivo")?;
         migrate_dir(&legacy, &dest)?;

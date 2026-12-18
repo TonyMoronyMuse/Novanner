@@ -1,4 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { CrosshairConfig } from "./crosshair/model";
+
+export type {
+  CrosshairAnimation, CrosshairConfig, CrosshairDesign, CrosshairLayer,
+  CrosshairPerGame, LayerKind,
+} from "./crosshair/model";
 
 export type Language = "system" | "en" | "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn";
 export type Mode = "dark" | "light" | "system";
@@ -131,11 +137,10 @@ export interface Config {
       size: number; color: string; opacity: number; target: string;
       hotkey: string; showFrameTime: boolean; showLow1: boolean;
     };
-    crosshair: {
-      enabled: boolean; style: string; color: string; size: number;
-      thickness: number; gap: number; opacity: number; outline: boolean;
-      offsetX: number; offsetY: number; fullscreenOnly: boolean; hotkey: string;
-    };
+    /** Mira por capas (crosshair/model.ts); los campos legacy de la
+     *  mira simple se conservan y el diseño se deriva de ellos si
+     *  aún no hay diseño guardado. Apagada por defecto. */
+    crosshair: CrosshairConfig;
     /** Última subpestaña de Rendimiento/Gaming abierta. */
     lastTab?: string;
     /** Recordar la última subpestaña entre visitas. */

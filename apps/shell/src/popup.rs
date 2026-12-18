@@ -262,7 +262,7 @@ impl Menu<'_> {
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
                 CLASS,
-                w!("Norbanner menu"),
+                w!("Novanner menu"),
                 WS_POPUP,
                 left - margin,
                 top - margin,

@@ -1063,7 +1063,7 @@ fn active_label(ui: &Ui) -> String {
         .map_or_else(|| DESKTOP_LABEL.to_string(), |active| app_label(ui, active))
 }
 
-const DESKTOP_LABEL: &str = "Norbanner";
+const DESKTOP_LABEL: &str = "Novanner";
 
 fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     let active = ui.state.active.clone();
