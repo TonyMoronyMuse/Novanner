@@ -964,7 +964,7 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32, bounds: Rect) {
     } else {
         match ui.state.icons.get(&icon.id) {
             Some(image) => {
-                ui.p.image_fit(state::image_key(&icon.id), &image, image_rect)
+                ui.p.image_fit(ui.state.icons.key(&icon.id), &image, image_rect)
             }
             None => ui.p.rect(
                 image_rect.inset(6.0 * scale),
@@ -2929,7 +2929,7 @@ fn music_wave(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
         .flatten()
     {
         Some(icon) => {
-            ui.p.image_fit(state::image_key(&app_id), &icon, b.inset(4.0))
+            ui.p.image_fit(ui.state.icons.key(&app_id), &icon, b.inset(4.0))
         }
         None => ui.p.icon(
             icons::MUSIC_NOTE,

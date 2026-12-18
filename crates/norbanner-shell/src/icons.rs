@@ -63,6 +63,16 @@ impl Drop for OwnedIcon {
 }
 
 pub fn load_icon(parsing_name: &str, size: u32) -> Result<IconImage, IconError> {
+    // The Recycle Bin's generic item icon is always the full artwork
+    // (see `recycle_bin_icon`); whoever asks for the bin gets the icon
+    // of the state it is in right now.
+    if parsing_name == crate::desktop_items::RECYCLE_BIN {
+        let query = crate::desktop_items::recycle_bin_query();
+        let variant = norbanner_core::recycle::Variant::from_items(query.items);
+        return recycle_bin_icon(variant, size)
+            .map(|(icon, _source)| icon)
+            .ok_or_else(|| IconError::Pixels(parsing_name.to_owned()));
+    }
     // A program's icon comes from its own resources, as on the taskbar. The
     // shell's image factory gives a blank page instead for some valid icons:
     // one whose small sizes are PNG images, as some Electron tools write.
@@ -137,6 +147,167 @@ fn program_icon(path: &str, size: u32) -> Option<IconImage> {
 /// at `size` pixels. A negative `index` is a resource id, as in `DefaultIcon`.
 pub fn load_icon_at(path: &str, index: i32, size: u32) -> Result<IconImage, IconError> {
     icon_at(path, index, size).ok_or_else(|| IconError::Pixels(format!("{path},{index}")))
+}
+
+/// The Recycle Bin icon for one explicit state, and where it came from
+/// (for the diagnostic log). Never the bin item's generic shell icon:
+/// `IShellItemImageFactory` on `::{645FF040-…}` resolves through the
+/// `DefaultIcon` default value, which is the FULL bin, so it returns
+/// the full artwork whatever the state — the 0.3.0 icon stayed full
+/// after emptying even with every cache layer invalidated, because the
+/// freshly loaded pixels were already the wrong variant. Instead, in
+/// order: the user's own `Empty`/`Full` `DefaultIcon` values (a theme's
+/// custom artwork), the system ones, then the stock icons
+/// `SIID_RECYCLER` (empty) / `SIID_RECYCLERFULL` (full).
+#[must_use]
+pub fn recycle_bin_icon(
+    variant: norbanner_core::recycle::Variant,
+    size: u32,
+) -> Option<(IconImage, &'static str)> {
+    let value = if variant.is_empty() { "Empty" } else { "Full" };
+    // A theme writes the user's pair under Explorer\CLSID; the system
+    // pair lives under CLSID itself. A value whose file is gone falls
+    // through to the next source instead of painting nothing.
+    for (root, key, source) in [
+        (
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon",
+            "hkcu-defaulticon",
+        ),
+        (
+            windows::Win32::System::Registry::HKEY_CLASSES_ROOT,
+            r"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon",
+            "hkcr-defaulticon",
+        ),
+    ] {
+        if let Some(location) = registry_string(root, key, value)
+            && let Some((path, index)) = norbanner_core::recycle::parse_icon_location(&location)
+            && let Ok(icon) = load_icon_at(&expand_env(&path), index, size)
+        {
+            return Some((icon, source));
+        }
+    }
+    stock_recycle_icon(variant, size)
+}
+
+/// The stock empty/full bin icon: its location first (extracted at the
+/// exact size asked for), then the `HICON` itself.
+fn stock_recycle_icon(
+    variant: norbanner_core::recycle::Variant,
+    size: u32,
+) -> Option<(IconImage, &'static str)> {
+    use windows::Win32::UI::Shell::{
+        SHGSI_ICON, SHGSI_ICONLOCATION, SHGSI_LARGEICON, SHGetStockIconInfo, SHSTOCKICONINFO,
+        SIID_RECYCLER, SIID_RECYCLERFULL,
+    };
+    let id = if variant.is_empty() {
+        SIID_RECYCLER
+    } else {
+        SIID_RECYCLERFULL
+    };
+    let mut info = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: info is ours and sized as documented; the location form
+    // writes only szPath/iIcon, no handle to free.
+    if unsafe { SHGetStockIconInfo(id, SHGSI_ICONLOCATION, &raw mut info) }.is_ok() {
+        let len = info.szPath.iter().position(|&c| c == 0).unwrap_or(0);
+        let path = String::from_utf16_lossy(&info.szPath[..len]);
+        if !path.is_empty()
+            && let Ok(icon) = load_icon_at(&expand_env(&path), info.iIcon, size)
+        {
+            return Some((icon, "stock-location"));
+        }
+    }
+    let mut info = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: as above; with SHGSI_ICON the returned hIcon is ours.
+    unsafe { SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON, &raw mut info) }.ok()?;
+    if info.hIcon.is_invalid() {
+        return None;
+    }
+    let icon = OwnedIcon(info.hIcon);
+    icon_image(icon.0).map(|image| (image, "stock-icon"))
+}
+
+/// One registry string value, or `None`. Long paths included: the
+/// buffer is sized by a first measuring call.
+fn registry_string(
+    root: windows::Win32::System::Registry::HKEY,
+    key: &str,
+    value: &str,
+) -> Option<String> {
+    use windows::{
+        Win32::System::Registry::{RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW},
+        core::HSTRING,
+    };
+    let key = HSTRING::from(key);
+    let value = HSTRING::from(value);
+    let mut size = 0u32;
+    // SAFETY: First call only measures; second fills a buffer of that
+    // size. Expandable strings are accepted too; expansion is ours.
+    unsafe {
+        RegGetValueW(
+            root,
+            &key,
+            &value,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        RegGetValueW(
+            root,
+            &key,
+            &value,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        let text = String::from_utf16_lossy(&buffer[..len]);
+        (!text.trim().is_empty()).then_some(text)
+    }
+}
+
+/// `%SystemRoot%`-style variables in an icon path, expanded from this
+/// process's environment; an unknown variable is left as written.
+fn expand_env(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start + 1..];
+        match tail.find('%') {
+            Some(end) if end > 0 => {
+                let name = &tail[..end];
+                match std::env::var(name) {
+                    Ok(value) => out.push_str(&value),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &tail[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn icon_at(path: &str, index: i32, size: u32) -> Option<IconImage> {

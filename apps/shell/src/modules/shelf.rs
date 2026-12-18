@@ -90,7 +90,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         if let Some(image) = shelf.thumbs.get(path) {
             ui.p.image_fit(image_key(&format!("shelf:{id}")), image, picture);
         } else if let Some(image) = state.icons.get(&id) {
-            ui.p.image_fit(image_key(&id), &image, picture);
+            ui.p.image_fit(state.icons.key(&id), &image, picture);
         } else {
             let (cx, cy) = picture.center();
             ui.p.icon(icons::FOLDER, cx, cy, t.icon.medium, 0.0, pal.outline);

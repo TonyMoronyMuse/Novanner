@@ -880,7 +880,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         };
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             ui.p.faded(opacity, |p| {
-                p.image_fit(image_key(&app.app_id), &image, icon);
+                p.image_fit(ui.state.icons.key(&app.app_id), &image, icon);
             });
         } else {
             let (tx, ty) = tile.center();
@@ -1030,7 +1030,7 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
                 continue;
             };
             if let Some(image) = ui.state.icons.get(id) {
-                ui.p.image_fit(image_key(id), &image, at);
+                ui.p.image_fit(ui.state.icons.key(id), &image, at);
             } else {
                 let (x, y) = at.center();
                 ui.p.circle(x, y, mini / 3.0, pal.outline);

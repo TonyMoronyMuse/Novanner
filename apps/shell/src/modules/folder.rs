@@ -8,7 +8,6 @@ use crate::{
     actions::Action,
     icons,
     render::paint::TextStyle,
-    state::image_key,
     strings::word,
     ui::{Ctx, Ui},
 };
@@ -152,7 +151,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
                 icon_side,
                 icon_side,
             );
-            ui.p.image_fit(image_key(id), &image, icon);
+            ui.p.image_fit(ui.state.icons.key(id), &image, icon);
         } else {
             ui.p.icon(icons::APPS, cx, cy, icon_side * 0.8, 0.0, pal.outline);
         }

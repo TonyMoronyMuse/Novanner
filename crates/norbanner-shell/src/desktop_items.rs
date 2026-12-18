@@ -153,13 +153,31 @@ pub fn stamp() -> Vec<Option<SystemTime>> {
         .collect()
 }
 
-/// Whether the Recycle Bin (all drives) is empty right now. The
-/// desktop icon depends on it — empty and full are different icons —
-/// and nothing else reports the change, so the shell polls this once
-/// a second and swaps the icon variant when it flips (ft.11: the icon
-/// used to stay "full" after emptying, cached for the whole day).
+/// One `SHQueryRecycleBinW` answer (all drives): the HRESULT and, when
+/// it succeeded, how many items the bin holds and their total size.
+/// Kept whole so the diagnostic log can show exactly what the state
+/// decision was based on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecycleBinQuery {
+    pub hr: i32,
+    pub items: i64,
+    pub size: i64,
+}
+
+impl RecycleBinQuery {
+    #[must_use]
+    pub fn ok(self) -> bool {
+        self.hr >= 0
+    }
+}
+
+/// The Recycle Bin's state right now. The desktop icon depends on it —
+/// empty and full are different icons — and nothing else reports the
+/// change, so the shell polls this once a second and swaps the icon
+/// variant when it flips (ft.11: the icon used to stay "full" after
+/// emptying, cached for the whole day).
 #[must_use]
-pub fn recycle_bin_empty() -> Option<bool> {
+pub fn recycle_bin_query() -> RecycleBinQuery {
     use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
     let mut info = SHQUERYRBINFO {
         cbSize: size_of::<SHQUERYRBINFO>() as u32,
@@ -167,9 +185,27 @@ pub fn recycle_bin_empty() -> Option<bool> {
     };
     // SAFETY: plain query; info is ours and sized as documented. A
     // null root path means every drive's bin together.
-    unsafe { SHQueryRecycleBinW(PCWSTR::null(), &raw mut info) }
-        .ok()
-        .map(|()| info.i64NumItems <= 0)
+    let result = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &raw mut info) };
+    match result {
+        Ok(()) => RecycleBinQuery {
+            hr: 0,
+            items: info.i64NumItems,
+            size: info.i64Size,
+        },
+        Err(error) => RecycleBinQuery {
+            hr: error.code().0,
+            items: 0,
+            size: 0,
+        },
+    }
+}
+
+/// Whether the Recycle Bin (all drives) is empty right now; `None`
+/// when the query failed.
+#[must_use]
+pub fn recycle_bin_empty() -> Option<bool> {
+    let query = recycle_bin_query();
+    query.ok().then_some(query.items <= 0)
 }
 
 /// Empties the Recycle Bin (all drives) with SHEmptyRecycleBinW: our own
@@ -180,16 +216,20 @@ pub fn recycle_bin_empty() -> Option<bool> {
 /// visible (no SHERB_NOPROGRESSUI). Owner is None, never the desktop
 /// layer. Blocks: call it on a worker thread. Returns the HRESULT.
 pub fn empty_recycle_bin() -> i32 {
-    use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION};
+    use windows::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHEmptyRecycleBinW};
+    let before = recycle_bin_query();
     // SAFETY: documented shell call; null root = every drive's bin.
-    let result = unsafe {
-        SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION)
-    };
+    let result = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION) };
     let hr = match &result {
         Ok(()) => 0,
         Err(e) => e.code().0,
     };
-    crate::log::line(&format!("empty recycle bin: HRESULT {hr:#010x}"));
+    let after = recycle_bin_query();
+    crate::log::line(&format!(
+        "recycle-bin: empty requested items={} size={}; HRESULT {hr:#010x}; \
+         after items={} size={} query_hr={:#010x}",
+        before.items, before.size, after.items, after.size, after.hr
+    ));
     hr
 }
 

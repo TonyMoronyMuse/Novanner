@@ -973,3 +973,100 @@ page::before {
 .gaming-detail { margin: 4px 0 8px; }
 .gaming-detail summary { cursor: pointer; color: var(--m3-on-surface-variant); font-size: 13px; }
 .gaming-source { opacity: 0.65; font-size: 11px; word-break: break-all; }
+
+/* Rendimiento / Gaming: subpestañas Bear (barra fija, scroll por panel) */
+.gaming-shell {
+  display: flex; flex-direction: column; gap: 14px;
+  height: 100%; min-height: 0;
+}
+.gaming-tabs {
+  flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px;
+  border-radius: 18px; scrollbar-width: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 70%, transparent), var(--pane));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 0 var(--pane-light), 0 18px 40px -28px rgba(0, 0, 0, 0.9);
+}
+.gaming-tab {
+  flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  gap: 7px; padding: 9px 12px; border-radius: 13px; white-space: nowrap;
+  border: 1px solid transparent; background: none; cursor: pointer;
+  color: var(--m3-on-surface-variant); font: inherit; font-size: 13px; font-weight: 600;
+  transition: background-color 180ms, color 180ms, box-shadow 180ms;
+}
+.gaming-tab:hover { color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.gaming-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gaming-tab[aria-selected="true"] {
+  color: var(--m3-on-surface);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 12%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 22px -3px var(--accent-glow), inset 0 1px 0 var(--pane-light);
+}
+.gaming-tab-icon { width: 17px; height: 17px; flex: none; }
+.gaming-tab[aria-selected="true"] .gaming-tab-icon {
+  color: var(--accent); filter: drop-shadow(0 0 5px var(--accent-glow));
+}
+.gaming-message {
+  flex: none; margin: 0; padding: 10px 14px; border-radius: var(--radius-m, 14px);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  font-size: 13px;
+}
+.gaming-panel {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 22px;
+  padding: 2px 4px 8px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--m3-outline-variant) 80%, transparent) transparent;
+}
+.gaming-panel[hidden] { display: none; }
+.gaming-panel > * { flex: none; }
+.gaming-panel::-webkit-scrollbar { width: 8px; }
+.gaming-panel::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--m3-outline-variant) 80%, transparent);
+}
+.gaming-panel::-webkit-scrollbar-track { background: transparent; }
+.gaming-mem-stack {
+  display: flex; height: 18px; border-radius: 9px; overflow: hidden;
+  border: 1px solid var(--pane-edge); margin: 4px 0 10px;
+}
+.gaming-mem-stack i { display: block; height: 100%; transition: width 400ms ease; }
+.gaming-mem-legend {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px;
+  color: var(--m3-on-surface-variant);
+}
+.gaming-mem-legend b {
+  display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+  margin-right: 6px;
+}
+.gaming-table-wrap { overflow-x: auto; margin-top: 10px; }
+.gaming-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gaming-table th, .gaming-table td {
+  text-align: left; padding: 7px 10px; white-space: nowrap;
+  border-bottom: 1px solid color-mix(in srgb, var(--m3-on-surface) 7%, transparent);
+}
+.gaming-table th { color: var(--m3-on-surface-variant); font-weight: 650; }
+.gaming-sort {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  color: inherit; font: inherit; font-weight: 650;
+}
+.gaming-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gaming-kv { margin: 6px 0; }
+.gaming-kv-row {
+  display: flex; gap: 16px; padding: 7px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--m3-on-surface) 6%, transparent);
+}
+.gaming-kv-row dt {
+  flex: 0 0 150px; color: var(--m3-on-surface-variant);
+  font-size: 13px; font-weight: 650;
+}
+.gaming-kv-row dd { margin: 0; font-size: 13px; }
+.gaming-bar {
+  width: 220px; max-width: 100%; height: 8px; border-radius: 999px;
+  background: var(--well); border: 1px solid var(--pane-edge); overflow: hidden;
+}
+.gaming-bar i {
+  display: block; height: 100%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent));
+  box-shadow: 0 0 10px var(--accent-glow);
+}

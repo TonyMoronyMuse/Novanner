@@ -696,11 +696,9 @@ impl App {
         if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
             self.request_desk_items();
         }
-        // Fork ft.11: the Recycle Bin icon follows empty vs full live
-        // (checked once a second here; only that icon is invalidated).
-        if self.config.desktop.icons {
-            self.state.icons.refresh_recycle_bin();
-        }
+        // The Recycle Bin's empty/full poll lives in `second` (app.rs),
+        // unconditionally: the bin can also show in the bar/launcher
+        // with the desktop layer off.
         // Claude Code's tokens: every half minute while a widget shows them.
         let claude_shown = self
             .config

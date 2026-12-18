@@ -136,6 +136,10 @@ export interface Config {
       thickness: number; gap: number; opacity: number; outline: boolean;
       offsetX: number; offsetY: number; fullscreenOnly: boolean; hotkey: string;
     };
+    /** Última subpestaña de Rendimiento/Gaming abierta. */
+    lastTab?: string;
+    /** Recordar la última subpestaña entre visitas. */
+    rememberTab?: boolean;
   };
   /** Fork: plugin ids switched off in Settings → Plugins. */
   pluginsDesactivados?: string[];
@@ -352,3 +356,42 @@ export const performanceSetPref = (name: string, value: boolean) =>
   invoke<{ gameDscp: boolean }>("performance_set_pref", { name, value });
 export const performanceFpsStop = () => invoke<void>("performance_fps_stop");
 export const performanceFpsTouch = () => invoke<void>("performance_fps_touch");
+
+/** Subpestañas Bear de solo lectura; la UI solo pide la visible. */
+export interface PerfMemory {
+  total: number; available: number; load: number;
+  free: number | null; standby: number | null; modified: number | null;
+  listsAvailable: boolean;
+}
+export interface PerfStartupEntry {
+  id: string; name: string; command: string; scope: string; enabled: boolean;
+}
+export interface PerfProcessRow {
+  pid: number; name: string; path: string | null; cpu: number | null;
+  memBytes: number; priority: number | null;
+  class: "critical" | "helper" | "own" | "normal";
+}
+export interface PerfSystem {
+  cpuModel: string; cores: number; ramBytes: number; windowsBuild: number;
+  gpus: { Name: string; DriverVersion: string }[] | { Name: string; DriverVersion: string };
+  volumes: { DeviceID: string; Size: number; FreeSpace: number }[];
+  system: { Caption: string; Version: string; BuildNumber: string; OSArchitecture?: string }[];
+  boards: { Manufacturer: string; Product: string }[];
+  bios: { Manufacturer: string; SMBIOSBIOSVersion: string }[];
+  memory: { Manufacturer: string; Capacity: number; ConfiguredClockSpeed: number }[];
+  disks: { FriendlyName: string; MediaType: string; Size: number; HealthStatus: string }[];
+  issues: { Name: string; PNPClass: string; ConfigManagerErrorCode: number }[];
+  battery: { hasBattery: boolean; ac: boolean | null; percent: number | null; charging: boolean };
+}
+export interface PerfNetwork {
+  adapters: {
+    index: number; name: string; description: string; status: string;
+    linkSpeed: string; dns: string[]; gateway: string | null;
+  }[];
+  gateway: string | null;
+}
+export interface PerfPing { target: string; host: string | null; sent: number; latency: number[] }
+export const performancePanel = <T,>(kind: "memory" | "startup" | "processes" | "system" | "network") =>
+  invoke<T>("performance_panel", { kind });
+export const performancePing = (target: "gateway" | "cloudflare" | "google") =>
+  invoke<PerfPing>("performance_ping", { target });

@@ -6,6 +6,21 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.3.1] — Novanner by TonyMorony
+
+### Español
+
+- **Subpestañas Bear en Rendimiento/Gaming**, en el orden del original:
+  Resumen, Optimizar, Juegos, FPS, Mira, Red, Limpieza, Memoria,
+  Inicio, Procesos, Mi PC, Restaurar y Ajustes. Barra fija, scroll
+  corto por subpestaña y recuerda la última abierta. Memoria, Inicio
+  (reversible, con historial), Procesos, Mi PC y Red completa
+  integrados desde Bear Performance (MIT); sin red automática.
+- **Icono de la Papelera**: ahora se carga la variante explícita
+  vacía/llena (antes el icono genérico del shell siempre traía la
+  llena); pasa a vacía en ~1 s tras vaciar y a llena al borrar, en
+  escritorio y barra, con diagnóstico en el log local.
+
 ## [0.3.0] — Novanner by TonyMorony
 
 ### Español

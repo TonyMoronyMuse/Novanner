@@ -1466,7 +1466,7 @@ impl Screen {
                 let side = 44.0;
                 let rect = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
                 ui.p.faded(0.85, |p| {
-                    p.image_fit(crate::state::image_key(app_id), &image, rect);
+                    p.image_fit(ui.state.icons.key(app_id), &image, rect);
                 });
             }
             // The intro or the Game Over, over everything.

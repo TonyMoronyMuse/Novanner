@@ -6798,6 +6798,14 @@ impl App {
             }
         }
         self.state.clock = clock;
+        // The Recycle Bin icon follows empty vs full live, wherever it
+        // shows (desktop, bar, launcher): polled here once a second
+        // unconditionally — desk_second alone missed it when the
+        // desktop layer was off — and a flip repaints every surface
+        // at once, not only when the new icon lands.
+        if self.state.icons.refresh_recycle_bin() {
+            self.mark_all_dirty();
+        }
         self.desk_second(minute_changed);
         let battery = system::battery();
         if battery != self.state.battery {

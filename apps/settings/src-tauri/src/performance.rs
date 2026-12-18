@@ -2,7 +2,7 @@
 //! operaciones elevadas solo a través del helper con lista cerrada
 //! (`novanner-performance-helper.exe`, UAC bajo demanda).
 
-use novanner_performance::{boost, fps, games, native, parse_helper_request, store};
+use novanner_performance::{boost, fps, games, native, network, panels, parse_helper_request, store};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -156,6 +156,24 @@ pub fn performance_fps_touch() -> Result<(), String> {
     let d = dir();
     std::fs::create_dir_all(d.join("ipc")).map_err(|e| e.to_string())?;
     std::fs::write(fps::touch_path(&d), "touch").map_err(|e| e.to_string())
+}
+
+/// Subpestañas Bear de solo lectura (Memoria/Inicio/Procesos/Mi PC/Red):
+/// lista cerrada de paneles en el crate; la UI solo pide el visible.
+#[tauri::command]
+pub async fn performance_panel(kind: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || panels::snapshot(&kind))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Ping solo al pulsar, a un host de la lista cerrada del crate
+/// (router / 1.1.1.1 / 8.8.8.8), anunciado en el botón antes.
+#[tauri::command]
+pub async fn performance_ping(target: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || network::ping(&target))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub fn _unused() -> Value {

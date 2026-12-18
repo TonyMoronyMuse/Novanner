@@ -874,7 +874,9 @@ fn main() {
             performance::performance_running_apps,
             performance::performance_set_pref,
             performance::performance_fps_stop,
-            performance::performance_fps_touch
+            performance::performance_fps_touch,
+            performance::performance_panel,
+            performance::performance_ping
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

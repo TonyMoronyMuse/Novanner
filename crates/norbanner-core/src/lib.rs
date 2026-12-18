@@ -9,5 +9,6 @@ pub mod fuzzy;
 pub mod gaming;
 pub mod geom;
 pub mod lyrics;
+pub mod recycle;
 pub mod sdf;
 pub mod spring;

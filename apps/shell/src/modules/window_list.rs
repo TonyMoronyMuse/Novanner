@@ -13,7 +13,7 @@ use crate::{
     icons,
     media::Track,
     render::paint::TextStyle,
-    state::{DesktopApp, SystemState, image_key},
+    state::{DesktopApp, SystemState},
     ui::{Ctx, Ui},
 };
 
@@ -124,7 +124,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
         icon_side,
     );
     if let Some(image) = ui.state.icons.get(&app.app_id) {
-        ui.p.image_fit(image_key(&app.app_id), &image, icon);
+        ui.p.image_fit(ui.state.icons.key(&app.app_id), &image, icon);
     }
     let name = ui.state.icons.name(&app.app_id).unwrap_or_else(|| {
         app.app_id
@@ -233,7 +233,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
                     let side = th * 0.45;
                     let (cx, cy) = thumb.center();
                     ui.p.image_fit(
-                        image_key(&app.app_id),
+                        ui.state.icons.key(&app.app_id),
                         &image,
                         Rect::new(cx - side / 2.0, cy - side / 2.0, side, side),
                     );

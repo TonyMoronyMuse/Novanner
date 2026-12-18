@@ -50,6 +50,7 @@ unsafe extern "system" {
     fn GetCurrentProcess() -> HANDLE;
     fn CloseHandle(h: HANDLE) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> HANDLE;
+    fn TerminateProcess(h: HANDLE, exit_code: u32) -> i32;
     fn GetPriorityClass(h: HANDLE) -> u32;
     fn SetPriorityClass(h: HANDLE, class: u32) -> i32;
     fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE;
@@ -384,6 +385,70 @@ pub fn ram_bytes() -> u64 {
     #[cfg(not(windows))]
     {
         0
+    }
+}
+
+/// (total, disponible, carga %) de la RAM física
+/// (GlobalMemoryStatusEx); ceros si no se sabe.
+pub fn memory_status() -> (u64, u64, u32) {
+    #[cfg(windows)]
+    {
+        let mut status = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, ..Default::default() };
+        // SAFETY: length set as documented.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+            return (status.total_phys, status.avail_phys, status.memory_load);
+        }
+        (0, 0, 0)
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0, 0)
+    }
+}
+
+/// Energía: (¿enchufado?, % de batería, ¿cargando?, ¿hay batería?).
+/// `None` cuando Windows no lo sabe (255) o no hay batería (128).
+pub fn power_status() -> (Option<bool>, Option<u8>, bool, bool) {
+    #[cfg(windows)]
+    {
+        let mut status = SystemPowerStatus::default();
+        // SAFETY: struct sized as documented.
+        if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+            return (None, None, false, false);
+        }
+        let has_battery = status.battery_flag != 128 && status.battery_flag != 255;
+        let ac = match status.ac_line {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let percent = (has_battery && status.battery_percent != 255).then_some(status.battery_percent);
+        (ac, percent, status.battery_flag & 8 != 0, has_battery)
+    }
+    #[cfg(not(windows))]
+    {
+        (None, None, false, false)
+    }
+}
+
+/// Termina un proceso (TerminateProcess). La validación de qué se puede
+/// terminar vive en `panels::validate_kill`, no aquí.
+pub fn terminate(pid: u32) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        const PROCESS_TERMINATE: u32 = 0x0001;
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(h, 1) != 0;
+        CloseHandle(h);
+        ok
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
     }
 }
 

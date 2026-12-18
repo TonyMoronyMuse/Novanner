@@ -399,12 +399,16 @@ export function App() {
   }, [t]);
 
   const jumpTo = useCallback((next: Section, target?: string) => {
+    // A Gaming sub-tab search result opens that sub-tab, not just the page.
+    if (next === "gaming" && target?.startsWith("gaming-tab-")) {
+      change({ gaming: { lastTab: target.slice("gaming-tab-".length) } });
+    }
     setSearchOpen(false);
     setSearch("");
     setSearchIndex(0);
     setJump({ section: next, target });
     setSection(next);
-  }, []);
+  }, [change]);
 
   const reset = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -517,6 +521,26 @@ export function App() {
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
     { section: "gaming", label: t.navGaming, target: "gaming", keywords: "gaming rendimiento tweaks boost fps juego bear optimizacion" },
+    ...([
+      ["resumen", "Resumen", "Overview", "resumen overview analisis perfil recomendado apagar gaming"],
+      ["optimizar", "Optimizar", "Optimize", "optimizar optimize tweaks perfiles presets candados"],
+      ["juegos", "Juegos", "Games", "juegos games biblioteca game boost"],
+      ["fps", "FPS", "FPS", "fps medidor frame time overlay etw"],
+      ["mira", "Mira", "Crosshair", "mira crosshair reticle overlay"],
+      ["red", "Red", "Network", "red network dns ping adaptadores dscp"],
+      ["limpieza", "Limpieza", "Cleanup", "limpieza cleaner cleanup temporales cache papelera"],
+      ["memoria", "Memoria", "Memory", "memoria memory ram standby purgar"],
+      ["inicio", "Inicio", "Startup", "inicio startup arranque programas"],
+      ["procesos", "Procesos", "Processes", "procesos processes cpu ram terminar"],
+      ["mipc", "Mi PC", "My PC", "mi pc my pc hardware sistema cpu gpu discos bateria"],
+      ["restaurar", "Restaurar", "Restore", "restaurar restore historial punto restauracion deshacer"],
+      ["ajustes", "Ajustes", "Settings", "ajustes settings atajos gaming recordar pestana"],
+    ] as const).map(([id, esLabel, enLabel, keywords]) => ({
+      section: "gaming" as Section,
+      label: `${t.navGaming} · ${resolveLanguage(config.general.language, navigator.language) === "es" ? esLabel : enLabel}`,
+      target: `gaming-tab-${id}`,
+      keywords: `gaming bear ${keywords}`,
+    })),
     { section: "plugins", label: t.pluginsAdd, hint: t.pluginsFtHint, target: "plugins-add", keywords: "plugins github repository repositorio aplicacion extension" },
     { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados" },
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },

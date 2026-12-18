@@ -975,11 +975,24 @@ section!(
     }
 );
 
+/// Subpestañas de Rendimiento/Gaming, en el orden del Bear original
+/// (Resumen … Ajustes al final). La última abierta se recuerda en
+/// `gaming.lastTab` si `gaming.rememberTab` está activo.
+pub const GAMING_TABS: &[&str] = &[
+    "resumen", "optimizar", "juegos", "fps", "mira", "red", "limpieza",
+    "memoria", "inicio", "procesos", "mipc", "restaurar", "ajustes",
+];
+
 section!(
     /// Rendimiento/Gaming overlays (Novanner).
     Gaming {
         fps: FpsOverlay = FpsOverlay::default(),
         crosshair: Crosshair = Crosshair::default(),
+        /// Última subpestaña de Rendimiento/Gaming abierta (una de
+        /// `GAMING_TABS`); cualquier otro valor vuelve a "resumen".
+        last_tab: String = "resumen".into(),
+        /// Recordar la última subpestaña entre visitas a Configuración.
+        remember_tab: bool = true,
     }
 );
 
@@ -1067,6 +1080,9 @@ impl Config {
         cross.opacity = cross.opacity.clamp(0.2, 1.0);
         cross.offset_x = cross.offset_x.clamp(-60.0, 60.0);
         cross.offset_y = cross.offset_y.clamp(-60.0, 60.0);
+        if !GAMING_TABS.contains(&self.gaming.last_tab.as_str()) {
+            self.gaming.last_tab = "resumen".into();
+        }
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -1773,6 +1789,29 @@ mod tests {
         assert_eq!(config.bar.side, Side::Bottom);
         assert!(config.bar.persistent);
         let _ = fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn gaming_last_tab_persists_and_unknown_tabs_fall_back() -> Result<(), serde_json::Error> {
+        // Sin campo (shell.json anterior a las subpestañas): Resumen.
+        let config: Config = serde_json::from_str(r#"{"gaming":{}}"#)?;
+        assert_eq!(config.gaming.last_tab, "resumen");
+        assert!(config.gaming.remember_tab);
+        // La última subpestaña sobrevive al viaje JSON de shell.json.
+        let config: Config =
+            serde_json::from_str(r#"{"gaming":{"lastTab":"memoria","rememberTab":false}}"#)?;
+        let config = config.sanitized();
+        assert_eq!(config.gaming.last_tab, "memoria");
+        assert!(!config.gaming.remember_tab);
+        let json = serde_json::to_string(&config)?;
+        assert!(json.contains(r#""lastTab":"memoria""#), "{json}");
+        // Una pestaña inventada no deja la página en blanco.
+        let config: Config = serde_json::from_str(r#"{"gaming":{"lastTab":"inventada"}}"#)?;
+        assert_eq!(config.sanitized().gaming.last_tab, "resumen");
+        assert_eq!(GAMING_TABS.len(), 13);
+        assert_eq!(GAMING_TABS[0], "resumen");
+        assert_eq!(GAMING_TABS[12], "ajustes");
         Ok(())
     }
 

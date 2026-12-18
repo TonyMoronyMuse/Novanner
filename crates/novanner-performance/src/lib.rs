@@ -19,6 +19,7 @@ pub mod fps;
 pub mod games;
 pub mod native;
 pub mod network;
+pub mod panels;
 pub mod profiles;
 pub mod store;
 pub mod sys;
@@ -53,6 +54,12 @@ pub enum HelperCommand {
     FpsMeasure { pid: u32, seconds: u64 },
     /// Optimizar un juego de la biblioteca (game_ops condicional).
     ApplyGame { path: String, dscp: bool },
+    /// Activar/desactivar un programa de inicio (bandera
+    /// StartupApproved por el motor; la entrada nunca se borra).
+    StartupToggle { id: String, enabled: bool },
+    /// Terminar un proceso nombrado; el helper revalida que el PID
+    /// sigue siendo ese proceso y que no es crítico ni el helper.
+    KillProcess { pid: u32, name: String, confirm_own: bool },
 }
 
 fn string_list(v: &Value, max: usize) -> Res<Vec<String>> {
@@ -79,8 +86,12 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
         }
         "restore-tweak" => {
             let id = req["id"].as_str().ok_or("invalid-request")?;
-            // También ids de historial ad-hoc conocidos: dns y game:<ruta>.
-            if !(known_tweak(id) || id == "dns" || id.starts_with("game:")) {
+            // También ids de historial ad-hoc conocidos: dns, game:<ruta>
+            // y startup:<ámbito>:<nombre> (validado contra la lista cerrada).
+            let startup_ok = id
+                .strip_prefix("startup:")
+                .is_some_and(|rest| panels::parse_startup_id(rest).is_some());
+            if !(known_tweak(id) || id == "dns" || id.starts_with("game:") || startup_ok) {
                 return Err("unknown-tweak".into());
             }
             Ok(HelperCommand::RestoreTweak { id: id.into() })
@@ -180,6 +191,37 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
                 dscp: req["dscp"].as_bool().unwrap_or(false),
             })
         }
+        "startup-toggle" => {
+            let id = req["id"].as_str().ok_or("invalid-request")?;
+            if panels::parse_startup_id(id).is_none() {
+                return Err("unknown-startup".into());
+            }
+            let enabled = req["enabled"].as_bool().ok_or("invalid-request")?;
+            Ok(HelperCommand::StartupToggle { id: id.into(), enabled })
+        }
+        "kill-process" => {
+            let pid = req["pid"].as_u64().ok_or("invalid-request")? as u32;
+            let name = req["name"].as_str().ok_or("invalid-request")?;
+            if pid <= 4
+                || name.is_empty()
+                || name.len() > 260
+                || name.chars().any(|c| c.is_control() || c == '\\' || c == '/')
+            {
+                return Err("invalid-request".into());
+            }
+            // Críticos y el helper se rechazan ya al validar (en
+            // Configuración y otra vez en el helper), antes de pedir UAC.
+            match panels::classify_process(name, pid) {
+                panels::ProcessClass::Critical => return Err("critical-process".into()),
+                panels::ProcessClass::Helper => return Err("helper-process".into()),
+                _ => {}
+            }
+            Ok(HelperCommand::KillProcess {
+                pid,
+                name: name.into(),
+                confirm_own: req["confirmOwn"].as_bool().unwrap_or(false),
+            })
+        }
         _ => Err("unknown-command".into()),
     }
 }
@@ -247,6 +289,12 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
             engine
                 .apply_custom(&format!("game:{path}"), &ops, "none")
                 .map(|done| json!({ "applied": done, "antiCheat": !ifeo }))
+        }
+        HelperCommand::StartupToggle { id, enabled } => {
+            panels::startup_toggle(&engine, id, *enabled)
+        }
+        HelperCommand::KillProcess { pid, name, confirm_own } => {
+            panels::kill_process(&engine, *pid, name, *confirm_own)
         }
     }
 }
@@ -498,6 +546,27 @@ mod tests {
         assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 0, "seconds": 30 })).is_err());
         assert!(parse_helper_request(&json!({ "command": "apply-game", "path": "C:\\G\\cs2.exe" })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "apply-game", "path": "C:\\G\\cs2.dll" })).is_err());
+    }
+
+    #[test]
+    fn helper_validates_startup_and_kill_commands() {
+        // Inicio: ámbito de la lista cerrada y enabled obligatorio.
+        assert!(parse_helper_request(&json!({ "command": "startup-toggle", "id": "HKCU:Discord", "enabled": false })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "startup-toggle", "id": "all-folder:Mi App.lnk", "enabled": true })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "startup-toggle", "id": "HKCR:Discord", "enabled": false })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "startup-toggle", "id": "HKCU:Discord" })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "startup-toggle", "id": "HKCU:..\\evil", "enabled": false })).is_err());
+        // Restaurar el historial de Inicio también valida el id.
+        assert!(parse_helper_request(&json!({ "command": "restore-tweak", "id": "startup:HKCU:Discord" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "restore-tweak", "id": "startup:HKCR:Discord" })).is_err());
+        // Terminar: nunca críticos, nunca el helper, nunca PID del sistema.
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003, "name": "cs2.exe" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5001, "name": "novanner.exe", "confirmOwn": true })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 900, "name": "lsass.exe" })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5000, "name": "novanner-performance-helper.exe" })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 4, "name": "System" })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003, "name": "C:\\\\cs2.exe" })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003 })).is_err());
     }
 
     #[test]

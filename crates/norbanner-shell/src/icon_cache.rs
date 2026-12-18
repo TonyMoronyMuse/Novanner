@@ -65,6 +65,22 @@ impl IconCache {
     /// Like [`get`](Self::get), but stores each `variant` separately for items
     /// whose icon depends on their state, such as an empty or full recycle bin.
     pub fn get_variant(&self, id: &str, variant: &str, size: u32) -> Result<AppVisual, IconError> {
+        // The Recycle Bin is never disk-cached and never loaded through
+        // the generic item icon (always the full artwork): the explicit
+        // empty/full icon for the variant asked for, or for the state
+        // right now when no variant was named.
+        if id == crate::desktop_items::RECYCLE_BIN {
+            let variant = norbanner_core::recycle::Variant::parse(variant).unwrap_or_else(|| {
+                let query = crate::desktop_items::recycle_bin_query();
+                norbanner_core::recycle::Variant::from_items(query.items)
+            });
+            let (icon, _source) = crate::icons::recycle_bin_icon(variant, size)
+                .ok_or_else(|| IconError::Pixels(id.to_owned()))?;
+            return Ok(AppVisual {
+                name: display_name(id),
+                icon,
+            });
+        }
         let source = id;
         let path = self.entry_path(&format!("{source}|{variant}"), size);
         let stamp = stamp_of(source);

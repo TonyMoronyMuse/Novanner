@@ -1261,7 +1261,7 @@ fn item_icon(ui: &mut Ui, item: &Item, rect: Rect) {
     if let Kind::App(id) = &item.kind
         && let Some(image) = ui.state.icons.get(id)
     {
-        ui.p.image_fit(state::image_key(id), &image, rect);
+        ui.p.image_fit(ui.state.icons.key(id), &image, rect);
         return;
     }
     let (cx, cy) = rect.center();

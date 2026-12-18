@@ -63,7 +63,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         // The program's own icon (sharp at any size); until it loads, the
         // picture Windows keeps of its tray icon.
         if let Some(icon) = ui.state.icons.get(&app.path) {
-            ui.p.image_fit(crate::state::image_key(&app.path), &icon, icon_rect);
+            ui.p.image_fit(ui.state.icons.key(&app.path), &icon, icon_rect);
         } else if let Some(icon) = &app.icon {
             ui.p.image_fit(app.key, icon, icon_rect);
         } else {

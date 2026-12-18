@@ -424,9 +424,10 @@ pub struct LyricsView {
 }
 
 /// What the icon worker sends back: the app id, the icon variant it
-/// was asked for ("" normally; Recycle Bin empty/full), and, if
-/// found, its icon and display name.
-type Loaded = (String, String, Option<(IconImage, String)>);
+/// loaded ("" normally; the Recycle Bin's "vacia"/"llena"), where the
+/// pixels came from (the bin's diagnostic log), and, if found, its
+/// icon and display name.
+type Loaded = (String, String, &'static str, Option<(IconImage, String)>);
 
 /// App icons, loaded off the UI thread (the shell can take a quarter of a
 /// second per app the first time).
@@ -437,12 +438,19 @@ pub struct Icons {
     requested: RefCell<HashSet<String>>,
     tx: Option<Sender<String>>,
     rx: Option<Receiver<Loaded>>,
-    /// Fork ft.11: which Recycle Bin icon variant ("vacia"/"llena")
-    /// is loaded, and when its state was last checked. The bin's icon
-    /// depends on empty vs full; without this it was cached (memory
-    /// forever, disk for the day) and never updated after emptying.
-    recycle_variant: RefCell<Option<&'static str>>,
+    /// Fork ft.11: which Recycle Bin variant is current, and when its
+    /// state was last checked. The bin's icon depends on empty vs
+    /// full; without this it was cached (memory forever, disk for the
+    /// day) and never updated after emptying. 0.3.1: the variant now
+    /// also decides which pixels are loaded (explicit empty/full icon,
+    /// never the generic item icon, which is always the full artwork)
+    /// and which GPU cache key they paint under.
+    recycle_variant: RefCell<Option<norbanner_core::recycle::Variant>>,
     recycle_checked: RefCell<Option<Instant>>,
+    /// A failed bin query/load is logged once per streak, and a failed
+    /// load is retried after a pause instead of every second.
+    recycle_query_failed: RefCell<bool>,
+    recycle_retry_at: RefCell<Option<Instant>>,
 }
 
 /// Message the icon worker posts to the control window when icons arrive.
@@ -465,22 +473,41 @@ impl Icons {
                     Some((id, variant)) => (id.to_string(), variant.to_string()),
                     None => (request, String::new()),
                 };
-                // The Recycle Bin is never disk-cached: its icon depends
-                // on empty/full, and a state flip between reading the
-                // shell and writing the cache would poison that variant
-                // for the whole day. Load it straight from the shell.
-                let icon = if id == norbanner_shell::desktop_items::RECYCLE_BIN {
-                    norbanner_shell::icons::load_icon(&id, 64).ok().map(|mut icon| {
-                        norbanner_shell::icons::tidy(&mut icon);
-                        (icon, norbanner_shell::names::display_name(&id))
-                    })
+                // The Recycle Bin is never disk-cached and never loaded
+                // as the generic item icon: that artwork is always the
+                // full bin (the DefaultIcon default value), whatever
+                // the state, which is why 0.3.0 still showed full
+                // after emptying with every cache invalidated. Load
+                // the explicit empty/full icon for the variant asked
+                // for; a variant-less request (raced ahead of the
+                // first state query) resolves the state here and
+                // answers with the variant it actually loaded.
+                let (variant, source, icon) = if id == norbanner_shell::desktop_items::RECYCLE_BIN {
+                    let variant =
+                        norbanner_core::recycle::Variant::parse(&variant).unwrap_or_else(|| {
+                            let query = norbanner_shell::desktop_items::recycle_bin_query();
+                            norbanner_core::recycle::Variant::from_items(query.items)
+                        });
+                    let loaded = norbanner_shell::icons::recycle_bin_icon(variant, 64);
+                    let (source, icon) = match loaded {
+                        Some((mut icon, source)) => {
+                            norbanner_shell::icons::tidy(&mut icon);
+                            (
+                                source,
+                                Some((icon, norbanner_shell::names::display_name(&id))),
+                            )
+                        }
+                        None => ("none", None),
+                    };
+                    (variant.as_str().to_string(), source, icon)
                 } else {
-                    cache.get_variant(&id, &variant, 64).ok().map(|mut visual| {
+                    let icon = cache.get_variant(&id, &variant, 64).ok().map(|mut visual| {
                         norbanner_shell::icons::tidy(&mut visual.icon);
                         (visual.icon, visual.name)
-                    })
+                    });
+                    (variant, "", icon)
                 };
-                if worker_tx.send((id, variant, icon)).is_err() {
+                if worker_tx.send((id, variant, source, icon)).is_err() {
                     break;
                 }
                 // SAFETY: Posting to a window handle is safe even if it
@@ -497,11 +524,45 @@ impl Icons {
         }
     }
 
+    /// The GPU image-cache key `app_id`'s icon paints under: the plain
+    /// key, except the Recycle Bin, whose empty and full variants get
+    /// different keys so no surface (desktop, bar, launcher, shelf,
+    /// folder, window list) can repaint the other variant's bitmap.
+    pub fn key(&self, app_id: &str) -> u64 {
+        if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
+            norbanner_core::recycle::image_key(app_id, *self.recycle_variant.borrow())
+        } else {
+            image_key(app_id)
+        }
+    }
+
+    /// Asks the worker for `app_id`'s icon unless it is loaded or
+    /// already on its way. The bin is always asked for by variant.
+    fn request(&self, app_id: &str) {
+        if self.loaded.borrow().contains_key(app_id)
+            || !self.requested.borrow_mut().insert(app_id.to_string())
+        {
+            return;
+        }
+        if let Some(tx) = &self.tx {
+            let request = if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
+                match *self.recycle_variant.borrow() {
+                    Some(variant) => format!("{app_id}\u{1}{}", variant.as_str()),
+                    None => app_id.to_string(),
+                }
+            } else {
+                app_id.to_string()
+            };
+            let _ = tx.send(request);
+        }
+    }
+
     /// The icon of `app_id`, asking the worker for it the first time.
     pub fn get(&self, app_id: &str) -> Option<Arc<IconImage>> {
         if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
-            // At most one state query a second from the draw path;
-            // desk_second also refreshes it once a second.
+            // At most one state query a second from the draw path; the
+            // once-a-second tick also refreshes it (see `second`),
+            // so the flip is seen even when nothing is being drawn.
             let stale = self
                 .recycle_checked
                 .borrow()
@@ -513,63 +574,75 @@ impl Icons {
         if let Some(icon) = self.loaded.borrow().get(app_id) {
             return Some(icon.clone());
         }
-        if self.requested.borrow_mut().insert(app_id.to_string())
-            && let Some(tx) = &self.tx
-        {
-            let request = if app_id == norbanner_shell::desktop_items::RECYCLE_BIN {
-                match *self.recycle_variant.borrow() {
-                    Some(variant) => format!("{app_id}\u{1}{variant}"),
-                    None => app_id.to_string(),
-                }
-            } else {
-                app_id.to_string()
-            };
-            let _ = tx.send(request);
-        }
+        self.request(app_id);
         None
     }
 
-    /// Fork ft.11: re-checks empty vs full and, when it flipped,
-    /// invalidates only the Recycle Bin icon and re-requests the
-    /// other variant (each variant is disk-cached separately, so the
-    /// swap is instant after the first time). Returns whether the
-    /// state changed. Called once a second from `desk_second`, so
-    /// deleting a file or emptying the bin updates the desktop icon
-    /// live, without restarting the shell.
+    /// Re-checks empty vs full (all drives) and, when it flipped —
+    /// including the first known state — drops the old variant's
+    /// pixels and GPU bitmaps, requests the explicit icon of the new
+    /// variant, and logs the transition. Returns whether the state
+    /// changed; the caller then marks every surface dirty so the cell
+    /// repaints at once (placeholder for a frame, then the worker's
+    /// answer repaints again through WM_ICONS). Called once a second
+    /// from the second tick whether or not the desktop layer exists,
+    /// so emptying from Novanner or Explorer, or deleting a file,
+    /// flips the icon everywhere within about a second.
     pub fn refresh_recycle_bin(&self) -> bool {
         *self.recycle_checked.borrow_mut() = Some(Instant::now());
-        let Some(empty) = norbanner_shell::desktop_items::recycle_bin_empty() else {
-            return false;
-        };
-        let variant = if empty { "vacia" } else { "llena" };
-        if *self.recycle_variant.borrow() == Some(variant) {
-            return false;
-        }
-        let first = self.recycle_variant.borrow().is_none();
-        *self.recycle_variant.borrow_mut() = Some(variant);
         let id = norbanner_shell::desktop_items::RECYCLE_BIN;
-        if first
-            && !self.loaded.borrow().contains_key(id)
-            && !self.requested.borrow().contains(id)
-        {
-            // Nothing loaded yet under a wrong variant; get() will
-            // ask for this one. (If something IS loaded/requested —
-            // e.g. the first SHQueryRecycleBinW failed and a plain
-            // icon was fetched — fall through and treat it as a
-            // change, or that icon would stay frozen forever.)
+        let query = norbanner_shell::desktop_items::recycle_bin_query();
+        if !query.ok() {
+            if !*self.recycle_query_failed.borrow() {
+                *self.recycle_query_failed.borrow_mut() = true;
+                norbanner_shell::log::line(&format!(
+                    "recycle-bin: query failed hr={:#010x}; keeping variant={}",
+                    query.hr,
+                    self.recycle_variant
+                        .borrow()
+                        .map_or("none", |variant| variant.as_str())
+                ));
+            }
             return false;
         }
+        *self.recycle_query_failed.borrow_mut() = false;
+        let variant = norbanner_core::recycle::Variant::from_items(query.items);
+        let current = *self.recycle_variant.borrow();
+        if !norbanner_core::recycle::changed(current, variant) {
+            // Same state: self-heal if the icon never arrived (a failed
+            // load, a discarded stale answer) and no surface is drawing
+            // to ask again, with a pause between retries.
+            let retry_due = self
+                .recycle_retry_at
+                .borrow()
+                .is_none_or(|at| Instant::now() >= at);
+            if retry_due {
+                self.request(id);
+            }
+            return false;
+        }
+        *self.recycle_variant.borrow_mut() = Some(variant);
         self.loaded.borrow_mut().remove(id);
         self.requested.borrow_mut().remove(id);
-        // The third cache: the GPU bitmap under image_key(id) is the
-        // same key empty or full, and Painter::bitmap returns the old
-        // bitmap ignoring new pixels. Forget it so the new variant
-        // actually paints (desktop, bar and launcher share the key).
+        *self.recycle_retry_at.borrow_mut() = None;
+        // Every GPU key the bin could have painted under: plain (old
+        // surfaces) and both variants. With per-variant keys a repaint
+        // cannot reuse the old bitmap anyway; forgetting also frees it.
         crate::render::paint::forget_image(image_key(id));
+        for other in [
+            norbanner_core::recycle::Variant::Empty,
+            norbanner_core::recycle::Variant::Full,
+        ] {
+            crate::render::paint::forget_image(norbanner_core::recycle::image_key(id, Some(other)));
+        }
         norbanner_shell::log::line(&format!(
-            "recycle bin now {variant}; refreshing its desktop icon"
+            "recycle-bin: state items={} size={} variant={} (was {});              invalidated memory+GPU, requesting explicit icon, repainting all surfaces",
+            query.items,
+            query.size,
+            variant.as_str(),
+            current.map_or("none", |variant| variant.as_str())
         ));
-        let _ = self.get(id);
+        self.request(id);
         true
     }
 
@@ -579,18 +652,45 @@ impl Icons {
         self.names.borrow().get(app_id).cloned()
     }
 
-    /// Takes in icons the worker finished. Returns whether any arrived.
+    /// Takes in icons the worker finished. Returns whether any arrived
+    /// (the caller then marks every surface dirty, desktop and bar).
     pub fn receive(&mut self) -> bool {
         let Some(rx) = &self.rx else { return false };
         let mut any = false;
-        while let Ok((id, variant, icon)) = rx.try_recv() {
-            // A Recycle Bin answer for the previous empty/full state
-            // must not overwrite the current variant's icon.
-            if id == norbanner_shell::desktop_items::RECYCLE_BIN
-                && !variant.is_empty()
-                && *self.recycle_variant.borrow() != Some(variant.as_str())
-            {
-                continue;
+        while let Ok((id, variant, source, icon)) = rx.try_recv() {
+            if id == norbanner_shell::desktop_items::RECYCLE_BIN {
+                let answer = norbanner_core::recycle::Variant::parse(&variant);
+                let current = *self.recycle_variant.borrow();
+                if current.is_none() {
+                    // The worker resolved the state itself (the request
+                    // raced ahead of the first query): adopt it, so
+                    // this icon and its GPU key agree from the start.
+                    *self.recycle_variant.borrow_mut() = answer;
+                } else if !norbanner_core::recycle::accepts(current, answer) {
+                    // A previous state's answer landing late (or a
+                    // variant-less one) must not overwrite the current
+                    // variant's icon and freeze it until the next flip.
+                    norbanner_shell::log::line(&format!(
+                        "recycle-bin: discarded stale icon answer variant={} current={}",
+                        if variant.is_empty() { "none" } else { &variant },
+                        current.map_or("none", |variant| variant.as_str())
+                    ));
+                    continue;
+                }
+                match &icon {
+                    Some((image, _)) => norbanner_shell::log::line(&format!(
+                        "recycle-bin: icon loaded variant={} source={} {}x{}; repainting all surfaces",
+                        variant, source, image.width, image.height
+                    )),
+                    None => {
+                        *self.recycle_retry_at.borrow_mut() =
+                            Some(Instant::now() + Duration::from_secs(5));
+                        norbanner_shell::log::line(&format!(
+                            "recycle-bin: icon load failed variant={} source={}; retry in 5s",
+                            variant, source
+                        ));
+                    }
+                }
             }
             if let Some((icon, name)) = icon {
                 if !name.is_empty() {
