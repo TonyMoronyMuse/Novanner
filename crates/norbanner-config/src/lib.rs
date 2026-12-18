@@ -420,6 +420,9 @@ section!(
         enable_microphone: bool = false,
         /// Each app's volume beside the main one, as Windows' mixer.
         enable_mixer: bool = true,
+        /// Where along the edge they come out, and so where resting the
+        /// pointer opens them: `top`, `center` or `bottom`.
+        position: String = "center".into(),
     }
 );
 
@@ -921,6 +924,66 @@ impl Desktop {
 }
 
 section!(
+    /// Novanner 0.3.0: FPS overlay (ETW session in the elevated helper,
+    /// drawn by the shell). Off by default; never auto-started.
+    FpsOverlay {
+        enabled: bool = false,
+        /// Corner: "top-left" | "top-right" | "bottom-left" | "bottom-right".
+        corner: String = "top-left".into(),
+        /// Offset from the corner, logical pixels.
+        offset_x: f32 = 16.0,
+        offset_y: f32 = 16.0,
+        /// Font size, logical pixels.
+        size: f32 = 20.0,
+        /// `#rrggbb`.
+        color: String = "#00BFFF".into(),
+        /// 0.2–1.0.
+        opacity: f32 = 0.95,
+        /// "foreground" (the focused app) or an exe name to follow.
+        target: String = "foreground".into(),
+        /// Show/hide hotkey, e.g. "ctrl+alt+f"; empty = none.
+        hotkey: String = "ctrl+alt+f".into(),
+        show_frame_time: bool = true,
+        show_low1: bool = true,
+    }
+);
+
+section!(
+    /// Novanner 0.3.0: crosshair overlay drawn by the shell (GDI,
+    /// click-through, no focus). Off by default.
+    Crosshair {
+        enabled: bool = false,
+        /// "dot" | "cross" | "circle".
+        style: String = "cross".into(),
+        /// `#rrggbb`.
+        color: String = "#00FF66".into(),
+        /// Overall size 6–128 logical pixels.
+        size: f32 = 24.0,
+        /// Line thickness 1–8.
+        thickness: f32 = 2.0,
+        /// Centre gap 0–24 (cross style).
+        gap: f32 = 4.0,
+        /// 0.2–1.0.
+        opacity: f32 = 0.9,
+        outline: bool = true,
+        offset_x: f32 = 0.0,
+        offset_y: f32 = 0.0,
+        /// Only over a fullscreen app; hidden over the desktop.
+        fullscreen_only: bool = true,
+        /// Show/hide hotkey, e.g. "ctrl+alt+c"; empty = none.
+        hotkey: String = "ctrl+alt+c".into(),
+    }
+);
+
+section!(
+    /// Rendimiento/Gaming overlays (Novanner).
+    Gaming {
+        fps: FpsOverlay = FpsOverlay::default(),
+        crosshair: Crosshair = Crosshair::default(),
+    }
+);
+
+section!(
     /// The whole configuration.
     Config {
         version: u32 = CURRENT_VERSION,
@@ -936,6 +999,7 @@ section!(
         services: Services = Services::default(),
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
+        gaming: Gaming = Gaming::default(),
         /// Fork ft TonyMorony: plugin ids switched off in Settings →
         /// Plugins. Their widgets stay placed but do not render.
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -982,6 +1046,27 @@ impl Config {
         if !matches!(self.bar.window_preview.as_str(), "ambas" | "texto" | "miniatura") {
             self.bar.window_preview = "ambas".into();
         }
+        let fps = &mut self.gaming.fps;
+        if !matches!(
+            fps.corner.as_str(),
+            "top-left" | "top-right" | "bottom-left" | "bottom-right"
+        ) {
+            fps.corner = "top-left".into();
+        }
+        fps.offset_x = fps.offset_x.clamp(0.0, 2000.0);
+        fps.offset_y = fps.offset_y.clamp(0.0, 2000.0);
+        fps.size = fps.size.clamp(10.0, 72.0);
+        fps.opacity = fps.opacity.clamp(0.2, 1.0);
+        let cross = &mut self.gaming.crosshair;
+        if !matches!(cross.style.as_str(), "dot" | "cross" | "circle") {
+            cross.style = "cross".into();
+        }
+        cross.size = cross.size.clamp(6.0, 128.0);
+        cross.thickness = cross.thickness.clamp(1.0, 8.0);
+        cross.gap = cross.gap.clamp(0.0, 24.0);
+        cross.opacity = cross.opacity.clamp(0.2, 1.0);
+        cross.offset_x = cross.offset_x.clamp(-60.0, 60.0);
+        cross.offset_y = cross.offset_y.clamp(-60.0, 60.0);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -1084,6 +1169,9 @@ impl Config {
             "beautiful" | "sweep" | "word" | "line" | "fade"
         ) {
             self.dashboard.lyrics_animation = "sweep".into();
+        }
+        if !matches!(self.osd.position.as_str(), "top" | "center" | "bottom") {
+            self.osd.position = "center".into();
         }
         if !matches!(self.dashboard.media_style.as_str(), "front" | "classic") {
             self.dashboard.media_style = "front".into();

@@ -56,6 +56,37 @@ unsafe extern "system" {
     fn Process32FirstW(snap: HANDLE, entry: *mut PROCESSENTRY32W) -> i32;
     fn Process32NextW(snap: HANDLE, entry: *mut PROCESSENTRY32W) -> i32;
     fn QueryFullProcessImageNameW(process: HANDLE, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+    fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
+    fn QueryPerformanceCounter(count: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct SystemPowerStatus {
+    ac_line: u8,
+    battery_flag: u8,
+    battery_percent: u8,
+    system_flag: u8,
+    life_time: u32,
+    full_life_time: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct MemoryStatusEx {
+    length: u32,
+    memory_load: u32,
+    total_phys: u64,
+    avail_phys: u64,
+    total_page_file: u64,
+    avail_page_file: u64,
+    total_virtual: u64,
+    avail_virtual: u64,
+    avail_extended_virtual: u64,
 }
 
 #[cfg(windows)]
@@ -73,6 +104,18 @@ unsafe extern "system" {
     fn NtSetTimerResolution(desired: u32, set: u8, current: *mut u32) -> i32;
     fn NtQuerySystemInformation(class: i32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
     fn NtSetSystemInformation(class: i32, info: *mut c_void, len: u32) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn EnumWindows(callback: unsafe extern "system" fn(HANDLE, isize) -> i32, lparam: isize) -> i32;
+    fn IsWindowVisible(hwnd: HANDLE) -> i32;
+    fn GetWindow(hwnd: HANDLE, cmd: u32) -> HANDLE;
+    fn GetWindowTextLengthW(hwnd: HANDLE) -> i32;
+    fn GetWindowTextW(hwnd: HANDLE, text: *mut u16, max: i32) -> i32;
+    fn GetWindowThreadProcessId(hwnd: HANDLE, pid: *mut u32) -> u32;
+    fn GetForegroundWindow() -> HANDLE;
 }
 
 #[cfg(windows)]
@@ -306,6 +349,129 @@ pub fn priority_to_restore(prior: Option<u32>, current: Option<u32>, boosted: u3
     match (prior, current) {
         (Some(before), Some(now)) if now == boosted && before != boosted => Some(before),
         _ => None,
+    }
+}
+
+/// ¿Este PC tiene batería (portátil o tablet)? Los de sobremesa dicen
+/// «sin batería del sistema» (128). Cacheado: no cambia en caliente.
+pub fn has_battery() -> bool {
+    #[cfg(windows)]
+    {
+        static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *CACHE.get_or_init(|| {
+            let mut status = SystemPowerStatus::default();
+            // SAFETY: struct sized as documented.
+            unsafe { GetSystemPowerStatus(&mut status) != 0 && status.battery_flag != 128 && status.battery_flag != 255 }
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// RAM física total en bytes (GlobalMemoryStatusEx), 0 si no se sabe.
+pub fn ram_bytes() -> u64 {
+    #[cfg(windows)]
+    {
+        let mut status = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, ..Default::default() };
+        // SAFETY: length set as documented.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+            return status.total_phys;
+        }
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+/// Build de Windows (CurrentBuildNumber del registro), 0 si no se sabe.
+pub fn windows_build() -> u32 {
+    crate::sys::reg::get("HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber")
+        .ok()
+        .and_then(|v| v["value"].as_str().and_then(|s| s.parse().ok()))
+        .unwrap_or(0)
+}
+
+/// QPC: frecuencia y valor actual (timestamps de los eventos ETW de FPS).
+pub fn qpc_frequency() -> i64 {
+    #[cfg(windows)]
+    {
+        let mut freq = 0i64;
+        // SAFETY: plain query.
+        unsafe { QueryPerformanceFrequency(&mut freq) };
+        if freq > 0 { freq } else { 10_000_000 }
+    }
+    #[cfg(not(windows))]
+    {
+        10_000_000
+    }
+}
+
+pub fn qpc_now() -> i64 {
+    #[cfg(windows)]
+    {
+        let mut now = 0i64;
+        // SAFETY: plain query.
+        unsafe { QueryPerformanceCounter(&mut now) };
+        now
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+/// PID de la ventana en primer plano, si hay una.
+pub fn foreground_pid() -> Option<u32> {
+    #[cfg(windows)]
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        (pid > 0).then_some(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn collect_window(hwnd: HANDLE, lparam: isize) -> i32 {
+    const GW_OWNER: u32 = 4;
+    // SAFETY: lparam is the Vec app_windows passes, alive for the call.
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() && GetWindowTextLengthW(hwnd) > 0 {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            let title = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+            (*(lparam as *mut Vec<(u32, String)>)).push((pid, title));
+        }
+    }
+    1
+}
+
+/// Programas con ventana visible de nivel superior: (pid, título). La
+/// lista de «elegir una app abierta» al añadir un juego.
+pub fn app_windows() -> Vec<(u32, String)> {
+    #[cfg(windows)]
+    {
+        let mut found: Vec<(u32, String)> = Vec::new();
+        // SAFETY: callback only pushes into found, which outlives the call.
+        unsafe { EnumWindows(collect_window, &mut found as *mut Vec<(u32, String)> as isize) };
+        found
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
     }
 }
 

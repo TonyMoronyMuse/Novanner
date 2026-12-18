@@ -1,6 +1,8 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.3.0: Norbanner 0.2.7 + Bear Performance 0.5.3 (perfiles, analisis,
+; FPS ETW, mira), papelera y equis de miniatura arregladas.
 ; 0.2.0: Rendimiento/Gaming (motor basado en Bear Performance de Bear
 ; Client/Saayk, MIT) con helper elevado de lista cerrada.
 ; Reemplaza a Norbanner ft TonyMorony: primero toma TODA su configuracion
@@ -16,15 +18,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.2.0"
+!define VERSION "0.3.0"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.2.0_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.3.0_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.2.0.0"
+VIProductVersion "0.3.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"

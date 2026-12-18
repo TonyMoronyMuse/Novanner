@@ -9,12 +9,17 @@
 //! acepta comandos de una lista cerrada (ids de tweak/categoría/resolutor
 //! conocidos) y devuelve JSON estructurado.
 
+pub mod advisor;
 pub mod boost;
 pub mod catalog;
 pub mod cleaner;
 pub mod engine;
+pub mod explain;
+pub mod fps;
+pub mod games;
 pub mod native;
 pub mod network;
+pub mod profiles;
 pub mod store;
 pub mod sys;
 
@@ -37,6 +42,17 @@ pub enum HelperCommand {
     RestorePoint,
     Boost { target: BoostTarget, options: BoostOptions },
     PurgeStandby,
+    /// Perfil completo en UN viaje al helper: tweaks del perfil +
+    /// opcionales elegidos + juegos de la biblioteca que pertenecen al
+    /// perfil. `dscp` es opt-in (defecto apagado).
+    ApplyProfile { id: String, extra: Vec<String>, games: Vec<String>, dscp: bool },
+    RestoreProfile { id: String },
+    /// Sesión ETW de FPS larga (escribe ipc/fps-state.json).
+    FpsSession,
+    /// Medición FPS de un proceso (10–120 s), devuelve estadísticas.
+    FpsMeasure { pid: u32, seconds: u64 },
+    /// Optimizar un juego de la biblioteca (game_ops condicional).
+    ApplyGame { path: String, dscp: bool },
 }
 
 fn string_list(v: &Value, max: usize) -> Res<Vec<String>> {
@@ -105,6 +121,65 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
                 serde_json::from_value(req["options"].clone()).unwrap_or_default();
             Ok(HelperCommand::Boost { target, options })
         }
+        "apply-profile" => {
+            let id = req["id"].as_str().ok_or("invalid-request")?;
+            let profile = profiles::find(id).ok_or("unknown-profile")?;
+            let extra = match req["extra"].as_array() {
+                Some(_) => string_list(&req["extra"], 16)?,
+                None => Vec::new(),
+            };
+            if !extra.iter().all(|e| profile.optional.contains(&e.as_str())) {
+                return Err("unknown-optional".into());
+            }
+            let games = match req["games"].as_array() {
+                Some(a) if !a.is_empty() => string_list(&req["games"], 32)?,
+                _ => Vec::new(),
+            };
+            for path in &games {
+                let p = Path::new(path);
+                let is_exe = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+                if !is_exe || path.contains('"') || path.len() > 512 {
+                    return Err("invalid-game".into());
+                }
+                if profile.kind == "game" && !profiles::matches_game(profile, path) {
+                    return Err("game-not-in-profile".into());
+                }
+            }
+            Ok(HelperCommand::ApplyProfile {
+                id: id.into(),
+                extra,
+                games,
+                dscp: req["dscp"].as_bool().unwrap_or(false),
+            })
+        }
+        "restore-profile" => {
+            let id = req["id"].as_str().ok_or("invalid-request")?;
+            if profiles::find(id).is_none() {
+                return Err("unknown-profile".into());
+            }
+            Ok(HelperCommand::RestoreProfile { id: id.into() })
+        }
+        "fps-session" => Ok(HelperCommand::FpsSession),
+        "fps-measure" => {
+            let pid = req["pid"].as_u64().ok_or("invalid-request")? as u32;
+            let seconds = req["seconds"].as_u64().unwrap_or(30);
+            if pid == 0 || !(10..=120).contains(&seconds) {
+                return Err("invalid-request".into());
+            }
+            Ok(HelperCommand::FpsMeasure { pid, seconds })
+        }
+        "apply-game" => {
+            let path = req["path"].as_str().ok_or("invalid-request")?;
+            let p = Path::new(path);
+            let is_exe = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            if !is_exe || path.contains('"') || path.len() > 512 {
+                return Err("invalid-game".into());
+            }
+            Ok(HelperCommand::ApplyGame {
+                path: path.into(),
+                dscp: req["dscp"].as_bool().unwrap_or(false),
+            })
+        }
         _ => Err("unknown-command".into()),
     }
 }
@@ -159,7 +234,144 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
             Ok(json!({ "ok": status == 0, "status": status }))
         }
         HelperCommand::Boost { target, options } => Ok(boost::run_boost(&engine, dir, target, options)),
+        HelperCommand::ApplyProfile { id, extra, games, dscp } => {
+            Ok(apply_profile(&engine, id, extra, games, *dscp))
+        }
+        HelperCommand::RestoreProfile { id } => Ok(restore_profile(&engine, id)),
+        HelperCommand::FpsSession => fps::run_session(dir),
+        HelperCommand::FpsMeasure { pid, seconds } => fps::record(*pid, *seconds),
+        HelperCommand::ApplyGame { path, dscp } => {
+            let exe = path.rsplit('\\').next().unwrap_or(path);
+            let ifeo = !catalog::anti_cheat(exe);
+            let ops = catalog::game_ops(path, *dscp, ifeo);
+            engine
+                .apply_custom(&format!("game:{path}"), &ops, "none")
+                .map(|done| json!({ "applied": done, "antiCheat": !ifeo }))
+        }
     }
+}
+
+/// Aplica un perfil en un viaje: tweaks del perfil + opcionales elegidos
+/// (engine.apply, historial pending-antes-de-escribir) y cada juego con
+/// game_ops condicional (sin IFEO si anti-cheat, DSCP solo si opt-in).
+/// Recuerda en `profile:<id>` SOLO lo recién aplicado, para que
+/// restaurar el perfil deshaga exactamente eso y no lo que ya estaba.
+pub fn apply_profile(
+    engine: &engine::Engine,
+    id: &str,
+    extra: &[String],
+    games: &[String],
+    dscp: bool,
+) -> Value {
+    let Some(profile) = profiles::find(id) else {
+        return json!({ "applied": [], "failed": [{ "id": id, "error": "unknown-profile" }] });
+    };
+    let mut ids: Vec<String> = profile.tweaks.iter().map(|t| t.to_string()).collect();
+    for e in extra {
+        if profile.optional.contains(&e.as_str()) && !ids.contains(e) {
+            ids.push(e.clone());
+        }
+    }
+    let mut result = engine.apply(&ids);
+    let mut newly: Vec<String> = result["applied"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let mut game_results = Vec::new();
+    for path in games {
+        let exe = path.rsplit('\\').next().unwrap_or(path);
+        let ifeo = !catalog::anti_cheat(exe);
+        let ops = catalog::game_ops(path, dscp, ifeo);
+        match engine.apply_custom(&format!("game:{path}"), &ops, "none") {
+            Ok(true) => {
+                newly.push(format!("game:{path}"));
+                game_results.push(json!({ "path": path, "applied": true, "antiCheat": !ifeo }));
+            }
+            Ok(false) => game_results.push(json!({ "path": path, "applied": false, "antiCheat": !ifeo })),
+            Err(error) => game_results.push(json!({ "path": path, "applied": false, "error": error })),
+        }
+    }
+    // Fusionar con lo que el perfil ya recordaba (re-aplicar no pierde
+    // lo aplicado la primera vez).
+    let key = format!("profile:{id}");
+    let mut remembered: Vec<String> = engine
+        .recall(&key)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    for item in newly {
+        if !remembered.contains(&item) {
+            remembered.push(item);
+        }
+    }
+    engine.remember(&key, Some(&json!(remembered).to_string()));
+    result["profile"] = json!(id);
+    result["games"] = json!(game_results);
+    result["remembered"] = json!(remembered);
+    result
+}
+
+/// Restaura un perfil por su historial: solo lo que el perfil aplicó.
+pub fn restore_profile(engine: &engine::Engine, id: &str) -> Value {
+    let key = format!("profile:{id}");
+    let remembered: Vec<String> = engine
+        .recall(&key)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut restored = Vec::new();
+    let mut failed = Vec::new();
+    for item in remembered.iter().rev() {
+        match engine.restore(item) {
+            Ok(_) => restored.push(item.clone()),
+            Err(error) => failed.push(json!({ "id": item, "error": error })),
+        }
+    }
+    if failed.is_empty() {
+        engine.remember(&key, None);
+    }
+    json!({ "profile": id, "restored": restored, "failed": failed })
+}
+
+/// Análisis del PC sin elevar: gather + advise puros, guardado en
+/// engine_memory (`pc_profile`) marcando si es el primero o si el
+/// hardware cambió. `boostFreeMb` es solo recomendación mostrada: nunca
+/// autoactiva la purga de standby.
+pub fn analyze(dir: &Path) -> Res<Value> {
+    let db = store::open(dir)?;
+    let engine = engine::Engine::new(db);
+    let specs = advisor::gather();
+    let analysis = advisor::advise(&specs);
+    let mut out = advisor::analysis_json(&specs, &analysis);
+    let previous: Option<Value> = engine
+        .recall("pc_profile")
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let first = previous.is_none();
+    let changed = previous
+        .as_ref()
+        .map(|p| p["fingerprint"].as_str() != Some(analysis.fingerprint.as_str()))
+        .unwrap_or(false);
+    out["first"] = json!(first);
+    out["changed"] = json!(changed);
+    out["at"] = json!(store::now_iso());
+    engine.remember("pc_profile", Some(&out.to_string()));
+    Ok(out)
+}
+
+/// Preferencias de Rendimiento guardadas en engine_memory. DSCP por
+/// juego apagado por defecto (opt-in).
+pub fn prefs(engine: &engine::Engine) -> Value {
+    json!({
+        "gameDscp": engine.recall("pref:game-dscp").as_deref() == Some("1"),
+    })
+}
+
+pub fn set_pref(dir: &Path, name: &str, value: bool) -> Res<Value> {
+    let db = store::open(dir)?;
+    let engine = engine::Engine::new(db);
+    match name {
+        "gameDscp" => engine.remember("pref:game-dscp", Some(if value { "1" } else { "0" })),
+        _ => return Err("unknown-pref".into()),
+    }
+    Ok(prefs(&engine))
 }
 
 /// Estado completo para la página (lectura, sin administrador).
@@ -172,6 +384,60 @@ pub fn status(dir: &Path) -> Res<Value> {
         "resolvers": network::RESOLVERS.iter().map(|r| json!({ "id": r.id, "name": r.name, "servers": r.servers })).collect::<Vec<_>>(),
     });
     out["boost"] = boost::read_state(dir);
+    out["fps"] = fps::read_state(dir);
+    out["prefs"] = prefs(&engine);
+    out["pc_profile"] = engine
+        .recall("pc_profile")
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null);
+    let library = games::list(&db);
+    out["games"] = json!(library
+        .iter()
+        .map(|g| {
+            let exe = g.path.rsplit('\\').next().unwrap_or(&g.path);
+            json!({
+                "path": g.path, "name": g.name,
+                "antiCheat": catalog::anti_cheat(exe),
+                "optimized": engine.is_applied(&format!("game:{}", g.path)),
+                "profile": profiles::PROFILES.iter()
+                    .find(|p| p.kind == "game" && profiles::matches_game(p, &g.path))
+                    .map(|p| p.id),
+            })
+        })
+        .collect::<Vec<_>>());
+    let suggested = out["pc_profile"]["profile"].as_str().map(String::from);
+    out["profiles"] = json!(profiles::PROFILES
+        .iter()
+        .map(|p| {
+            let remembered: Vec<String> = engine
+                .recall(&format!("profile:{}", p.id))
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let applied_ids: Vec<&str> = p
+                .tweaks
+                .iter()
+                .copied()
+                .filter(|t| engine.is_applied(t))
+                .collect();
+            json!({
+                "id": p.id, "kind": p.kind, "name": p.name,
+                "es": p.es, "en": p.en,
+                "tweaks": p.tweaks, "optional": p.optional,
+                "gated": p.tweaks.iter().chain(p.optional.iter())
+                    .filter(|t| catalog::is_gated(t)).collect::<Vec<_>>(),
+                "effects": profiles::effects_of(p.tweaks),
+                "advice": p.advice.iter().map(|a| json!({ "es": a.es, "en": a.en, "source": a.source })).collect::<Vec<_>>(),
+                "applied": !remembered.is_empty(),
+                "appliedIds": applied_ids,
+                "remembered": remembered,
+                "suggested": suggested.as_deref() == Some(p.id),
+                "antiCheat": p.exes.iter().any(|e| catalog::anti_cheat(e)),
+                "games": library.iter()
+                    .filter(|g| p.kind == "game" && profiles::matches_game(p, &g.path))
+                    .map(|g| g.path.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>());
     out["cleaner_history"] = cleaner::Cleaner::new(db).scan()["history"].clone();
     Ok(out)
 }
@@ -213,5 +479,39 @@ mod tests {
         assert!(parse_helper_request(&json!({ "command": "apply-dns", "resolver": "evil" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "boost", "target": { "kind": "exe", "path": "C:\\\\juego.bat" } })).is_err());
         assert!(parse_helper_request(&json!({ "command": "boost", "target": { "kind": "pid", "pid": 1234 }, "options": {} })).is_ok());
+    }
+
+    #[test]
+    fn helper_validates_profiles_and_fps() {
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "seguro", "extra": ["menu-delay"], "games": [] })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "inventado" })).is_err());
+        // Extra fuera de optional del perfil: rechazado entero.
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "seguro", "extra": ["sysmain"] })).is_err());
+        // Juego que no pertenece al perfil: rechazado.
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "valorant", "games": ["C:\\G\\cs2.exe"] })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "valorant", "games": ["C:\\Riot\\VALORANT-Win64-Shipping.exe"] })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "seguro", "games": ["C:\\G\\juego.bat"] })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "restore-profile", "id": "portatil" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "fps-session" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 42, "seconds": 30 })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 42, "seconds": 5 })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 0, "seconds": 30 })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "apply-game", "path": "C:\\G\\cs2.exe" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "apply-game", "path": "C:\\G\\cs2.dll" })).is_err());
+    }
+
+    #[test]
+    fn profile_apply_remembers_only_newly_applied_and_restores_by_history() {
+        // En Linux los tweaks de registro fallan al escribir: el perfil
+        // no debe recordar nada como aplicado ni fingir éxito.
+        let db: store::Db = std::sync::Arc::new(std::sync::Mutex::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        let engine = engine::Engine::new(db);
+        let result = apply_profile(&engine, "seguro", &[], &[], false);
+        assert_eq!(result["remembered"], json!([]));
+        let restored = restore_profile(&engine, "seguro");
+        assert_eq!(restored["failed"], json!([]));
+        assert!(engine.recall("profile:seguro").is_none());
     }
 }

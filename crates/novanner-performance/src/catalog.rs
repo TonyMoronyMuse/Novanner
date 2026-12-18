@@ -109,7 +109,7 @@ pub fn tweaks() -> Vec<Tweak> {
             ops: vec![json!({"kind":"reg","key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization","name":"DODownloadMode","type":"dword","value":0})],
         },
         Tweak {
-            id: "hags", group: "gpu", risk: "safe", recommended: true, reboot: "restart",
+            id: "hags", group: "gpu", risk: "safe", recommended: false, reboot: "restart",
             es: ["Programación de GPU acelerada por hardware", "La tarjeta gráfica gestiona su propia memoria de vídeo (HAGS): menos latencia y menos carga de CPU con drivers modernos."],
             en: ["Hardware-accelerated GPU scheduling", "The GPU manages its own video memory (HAGS): lower latency and less CPU work with modern drivers."],
             ops: vec![json!({"kind":"reg","key":"HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers","name":"HwSchMode","type":"dword","value":2})],
@@ -139,13 +139,13 @@ pub fn tweaks() -> Vec<Tweak> {
             ops: vec![json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications","name":"GlobalUserDisabled","type":"dword","value":1}), json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search","name":"BackgroundAppGlobalToggle","type":"dword","value":0})],
         },
         Tweak {
-            id: "fullscreen-dvr-policy", group: "gpu", risk: "safe", recommended: true, reboot: "relogin",
+            id: "fullscreen-dvr-policy", group: "gpu", risk: "safe", recommended: false, reboot: "relogin",
             es: ["Pantalla completa exclusiva real", "Los juegos en pantalla completa van directos a la GPU sin la capa de optimizaciones de Windows (menos input lag en DX9/DX11)."],
             en: ["True exclusive fullscreen", "Fullscreen games go straight to the GPU without the Windows optimization layer (less input lag in DX9/DX11)."],
             ops: vec![json!({"kind":"reg","key":"HKCU\\System\\GameConfigStore","name":"GameDVR_FSEBehaviorMode","type":"dword","value":2}), json!({"kind":"reg","key":"HKCU\\System\\GameConfigStore","name":"GameDVR_HonorUserFSEBehaviorMode","type":"dword","value":1}), json!({"kind":"reg","key":"HKCU\\System\\GameConfigStore","name":"GameDVR_DXGIHonorFSEWindowsCompatible","type":"dword","value":1})],
         },
         Tweak {
-            id: "qos-games", group: "network", risk: "safe", recommended: true, reboot: "restart",
+            id: "qos-games", group: "network", risk: "safe", recommended: false, reboot: "restart",
             es: ["Prioridad de red para tus juegos", "Permite que las marcas de prioridad DSCP 46 que Novanner pone a cada juego optimizado funcionen en PCs de casa. Con Wi-Fi (WMM) y routers con QoS, el tráfico del juego sale primero."],
             en: ["Network priority for your games", "Lets the DSCP 46 priority marks Novanner gives each optimized game work on home PCs. With Wi-Fi (WMM) and QoS routers, game traffic goes out first."],
             ops: vec![json!({"kind":"reg","key":"HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\QoS","name":"Do not use NLA","type":"sz","value":"1"})],
@@ -254,24 +254,89 @@ pub fn tweaks() -> Vec<Tweak> {
     ]
 }
 
+/// Tweaks que cuestan batería o calor en portátil: no recomendados ahí.
+pub const LAPTOP_CAUTION: &[&str] = &["power-throttling"];
+
+/// Juegos con anti-cheat de kernel (Vanguard, Easy Anti-Cheat, BattlEye,
+/// Ricochet, GameGuard): ningún fabricante dice que un valor de prioridad
+/// en el registro sea seguro para ellos, así que solo reciben la prioridad
+/// en tiempo de ejecución del Game Boost, nunca una entrada IFEO/registro
+/// sobre su ejecutable.
+const ANTI_CHEAT: &[&str] = &[
+    "valorant", "valorant-win64-shipping", "league of legends", "fortniteclient-win64-shipping", "r5apex", "r5apex_dx12", "cod", "blackops6", "modernwarfare",
+    "warzone", "overwatch", "rainbowsix", "rainbowsix_vulkan", "discovery", "marvel-win64-shipping", "tslgame", "escapefromtarkov", "destiny2", "rustclient",
+    "deadbydaylight-win64-shipping", "helldivers2", "bf2042", "fallguys_client", "paladins", "smite", "gta5", "gta5_enhanced",
+];
+
+/// ¿Este ejecutable está protegido por un anti-cheat?
+pub fn anti_cheat(exe: &str) -> bool {
+    let lower = exe.to_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    ANTI_CHEAT.contains(&stem)
+}
+
 const QOS: &str = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\QoS\\Novanner by TonyMorony ";
 
-/// Per-game changes: high-performance GPU + flip model, no fullscreen optimizations, high CPU
-/// priority, and a QoS policy marking its traffic DSCP 46.
-pub fn game_ops(path: &str) -> Vec<Value> {
+/// Per-game changes: high-performance GPU + flip model, no fullscreen
+/// optimizations and, when allowed, a high CPU priority entry (`ifeo`;
+/// off for anti-cheat games) and a QoS policy marking its traffic DSCP 46
+/// (`dscp`; opt-in, off by default — it only helps on routers/Wi-Fi that
+/// honour it and can worsen ping on some Wi-Fi).
+pub fn game_ops(path: &str, dscp: bool, ifeo: bool) -> Vec<Value> {
     let exe = path.rsplit('\\').next().unwrap_or(path);
     let clean: String = exe.chars().map(|c| if c.is_alphanumeric() || "_.- ".contains(c) { c } else { '_' }).take(80).collect();
     let qos = format!("{QOS}{clean}");
     let policy = |name: &str, value: &str| json!({ "kind": "reg", "key": qos, "name": name, "type": "sz", "value": value, "cleanup": true });
-    vec![
+    let mut ops = vec![
         json!({ "kind": "reg", "key": "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences", "name": path, "type": "sz", "value": "GpuPreference=2;SwapEffectUpgradeEnable=1;" }),
         json!({ "kind": "reg", "key": "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", "name": path, "type": "sz", "value": "~ DISABLEDXMAXIMIZEDWINDOWEDMODE" }),
-        json!({ "kind": "reg", "key": format!("HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe}\\PerfOptions"), "name": "CpuPriorityClass", "type": "dword", "value": 3 }),
-        policy("Version", "1.0"), policy("Application Name", exe), policy("Protocol", "*"),
-        policy("Local Port", "*"), policy("Local IP", "*"), policy("Local IP Prefix Length", "*"),
-        policy("Remote Port", "*"), policy("Remote IP", "*"), policy("Remote IP Prefix Length", "*"),
-        policy("DSCP Value", "46"), policy("Throttle Rate", "-1"),
-    ]
+    ];
+    if ifeo {
+        ops.push(json!({ "kind": "reg", "key": format!("HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe}\\PerfOptions"), "name": "CpuPriorityClass", "type": "dword", "value": 3 }));
+    }
+    if dscp {
+        ops.extend([
+            policy("Version", "1.0"), policy("Application Name", exe), policy("Protocol", "*"),
+            policy("Local Port", "*"), policy("Local IP", "*"), policy("Local IP Prefix Length", "*"),
+            policy("Remote Port", "*"), policy("Remote IP", "*"), policy("Remote IP Prefix Length", "*"),
+            policy("DSCP Value", "46"), policy("Throttle Rate", "-1"),
+        ]);
+    }
+    ops
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn anti_cheat_games_get_no_ifeo() {
+        assert!(anti_cheat("VALORANT-Win64-Shipping.exe"));
+        assert!(!anti_cheat("cs2.exe"));
+        let ops = game_ops("C:\\G\\VALORANT-Win64-Shipping.exe", false, !anti_cheat("VALORANT-Win64-Shipping.exe"));
+        assert!(ops.iter().all(|o| !o["key"].as_str().unwrap_or("").contains("Image File Execution Options")));
+        let cs = game_ops("C:\\G\\cs2.exe", false, true);
+        assert!(cs.iter().any(|o| o["key"].as_str().unwrap_or("").contains("Image File Execution Options")));
+    }
+
+    #[test]
+    fn dscp_is_opt_in() {
+        let has_qos = |ops: &[Value]| ops.iter().any(|o| o["key"].as_str().unwrap_or("").contains("QoS"));
+        assert!(!has_qos(&game_ops("C:\\G\\a.exe", false, true)));
+        assert!(has_qos(&game_ops("C:\\G\\a.exe", true, true)));
+    }
+
+    #[test]
+    fn ids_are_unique_and_risky_ones_are_not_recommended() {
+        let all = tweaks();
+        let mut ids: Vec<&str> = all.iter().map(|t| t.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len());
+        for id in ["hags", "fullscreen-dvr-policy", "qos-games"] {
+            assert!(!all.iter().find(|t| t.id == id).unwrap().recommended, "{id}");
+        }
+    }
 }
 
 /// Tweaks con candado: fuera de presets normales, advertencia específica y

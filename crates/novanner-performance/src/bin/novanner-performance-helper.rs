@@ -48,9 +48,9 @@ fn main() {
         let text = std::fs::read_to_string(&request).map_err(|e| e.to_string())?;
         let req: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         let cmd = parse_helper_request(&req)?;
-        if matches!(cmd, HelperCommand::Boost { .. }) {
+        if matches!(cmd, HelperCommand::Boost { .. } | HelperCommand::FpsSession) {
             // Avisar que arrancó; el boost sigue hasta que el juego se
-            // cierra o Configuración escribe el archivo de parada.
+            // cierra y la sesión FPS hasta fps-stop o 60 s sin uso.
             write_response(&response, &json!({ "ok": true, "result": { "started": true } }));
         }
         run_helper_command(&dir, &cmd)

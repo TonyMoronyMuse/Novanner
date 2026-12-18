@@ -867,7 +867,14 @@ fn main() {
             performance::performance_processes,
             performance::performance_boost_state,
             performance::performance_boost_stop,
-            performance::performance_helper
+            performance::performance_helper,
+            performance::performance_analyze,
+            performance::performance_games_add,
+            performance::performance_game_remove,
+            performance::performance_running_apps,
+            performance::performance_set_pref,
+            performance::performance_fps_stop,
+            performance::performance_fps_touch
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

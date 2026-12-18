@@ -465,10 +465,21 @@ impl Icons {
                     Some((id, variant)) => (id.to_string(), variant.to_string()),
                     None => (request, String::new()),
                 };
-                let icon = cache.get_variant(&id, &variant, 64).ok().map(|mut visual| {
-                    norbanner_shell::icons::tidy(&mut visual.icon);
-                    (visual.icon, visual.name)
-                });
+                // The Recycle Bin is never disk-cached: its icon depends
+                // on empty/full, and a state flip between reading the
+                // shell and writing the cache would poison that variant
+                // for the whole day. Load it straight from the shell.
+                let icon = if id == norbanner_shell::desktop_items::RECYCLE_BIN {
+                    norbanner_shell::icons::load_icon(&id, 64).ok().map(|mut icon| {
+                        norbanner_shell::icons::tidy(&mut icon);
+                        (icon, norbanner_shell::names::display_name(&id))
+                    })
+                } else {
+                    cache.get_variant(&id, &variant, 64).ok().map(|mut visual| {
+                        norbanner_shell::icons::tidy(&mut visual.icon);
+                        (visual.icon, visual.name)
+                    })
+                };
                 if worker_tx.send((id, variant, icon)).is_err() {
                     break;
                 }
@@ -536,14 +547,25 @@ impl Icons {
         }
         let first = self.recycle_variant.borrow().is_none();
         *self.recycle_variant.borrow_mut() = Some(variant);
-        if first {
+        let id = norbanner_shell::desktop_items::RECYCLE_BIN;
+        if first
+            && !self.loaded.borrow().contains_key(id)
+            && !self.requested.borrow().contains(id)
+        {
             // Nothing loaded yet under a wrong variant; get() will
-            // ask for this one.
+            // ask for this one. (If something IS loaded/requested —
+            // e.g. the first SHQueryRecycleBinW failed and a plain
+            // icon was fetched — fall through and treat it as a
+            // change, or that icon would stay frozen forever.)
             return false;
         }
-        let id = norbanner_shell::desktop_items::RECYCLE_BIN;
         self.loaded.borrow_mut().remove(id);
         self.requested.borrow_mut().remove(id);
+        // The third cache: the GPU bitmap under image_key(id) is the
+        // same key empty or full, and Painter::bitmap returns the old
+        // bitmap ignoring new pixels. Forget it so the new variant
+        // actually paints (desktop, bar and launcher share the key).
+        crate::render::paint::forget_image(image_key(id));
         norbanner_shell::log::line(&format!(
             "recycle bin now {variant}; refreshing its desktop icon"
         ));
@@ -576,6 +598,10 @@ impl Icons {
                 }
                 self.loaded.borrow_mut().insert(id, Arc::new(icon));
                 any = true;
+            } else {
+                // Failed load: allow a later get() to ask again instead
+                // of leaving the id requested forever.
+                self.requested.borrow_mut().remove(&id);
             }
         }
         any

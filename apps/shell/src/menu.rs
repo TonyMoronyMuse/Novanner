@@ -204,7 +204,18 @@ pub fn show_shell(
             };
             let _ = shell.QueryContextMenu(menu, 0, 1, OURS - 1, flags);
             ACTIVE.with(|active| *active.borrow_mut() = shell.cast::<IContextMenu2>().ok());
-            let theirs = read(menu);
+            let mut theirs = read(menu);
+            // When our own "Empty Recycle Bin" entry (950) is present,
+            // Explorer's duplicate "empty" verb goes: one entry only,
+            // and ours does not invoke through the desktop layer.
+            let ours_has_empty = ours.iter().any(|e| matches!(e, Entry::Icon(950, _, _)));
+            if ours_has_empty {
+                theirs.retain(|node| {
+                    node.separator
+                        || node.id == 0
+                        || !verb_of(shell, node.id - 1).eq_ignore_ascii_case("empty")
+                });
+            }
             if !items.is_empty() && !theirs.is_empty() {
                 items.push(Node::separator());
             }
@@ -270,6 +281,28 @@ unsafe fn several(ids: &[String]) -> Option<IContextMenu> {
     }
 }
 
+/// The canonical verb of a shell menu command ("" when it has none).
+unsafe fn verb_of(shell: &IContextMenu, command: u32) -> String {
+    let mut verb = [0u16; 64];
+    // SAFETY: The buffer has the length passed; the command is the shell's.
+    let named = unsafe {
+        shell
+            .GetCommandString(
+                command as usize,
+                GCS_VERBW,
+                None,
+                PSTR(verb.as_mut_ptr().cast()),
+                verb.len() as u32,
+            )
+            .is_ok()
+    };
+    if named {
+        String::from_utf16_lossy(&verb[..verb.iter().position(|&c| c == 0).unwrap_or(0)])
+    } else {
+        String::new()
+    }
+}
+
 /// Runs a Windows command (its offset in the shell's menu).
 unsafe fn invoke(shell: &IContextMenu, owner: HWND, command: u32, at: POINT) -> ShellChoice {
     let command = command as usize;
@@ -301,7 +334,16 @@ unsafe fn invoke(shell: &IContextMenu, owner: HWND, command: u32, at: POINT) -> 
             ptInvoke: at,
             ..Default::default()
         };
-        let _ = shell.InvokeCommand((&raw const info).cast());
+        let result = shell.InvokeCommand((&raw const info).cast());
+        // Always logged: a shell verb that fails (or whose dialog never
+        // came to the front) must not fail invisibly again.
+        let hr = match &result {
+            Ok(()) => 0,
+            Err(e) => e.code().0,
+        };
+        norbanner_shell::log::line(&format!(
+            "shell menu invoke verb={verb:?} command={command} HRESULT {hr:#010x}"
+        ));
     }
     ShellChoice::Done
 }

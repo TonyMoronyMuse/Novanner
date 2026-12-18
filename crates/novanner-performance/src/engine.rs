@@ -9,6 +9,7 @@
 //! o restaurar; nunca se finge que quedó aplicado.
 
 use crate::catalog::{self, Tweak};
+use crate::native;
 use crate::store::Db;
 use crate::sys::{self, number_of, power, reg, Res, PLAN_HIGH, PLAN_ULTIMATE};
 use rusqlite::{params, OptionalExtension};
@@ -67,6 +68,23 @@ fn text(v: &Value) -> String {
 
 fn s<'a>(op: &'a Value, field: &str) -> &'a str {
     op[field].as_str().unwrap_or("")
+}
+
+/// The battery-side value a power setting is written with: on a laptop
+/// ("acOnly") the value that was already there is kept, so only the
+/// plugged-in side changes.
+pub fn wanted_dc(op: &Value, prior_dc: Option<u64>) -> u64 {
+    if op["acOnly"].as_bool() == Some(true) {
+        prior_dc.unwrap_or_else(|| op["dc"].as_u64().unwrap_or(0))
+    } else {
+        op["dc"].as_u64().unwrap_or(0)
+    }
+}
+
+/// Does a power setting read back as the operation wants it?
+pub fn setting_matches(op: &Value, now_ac: u64, now_dc: u64) -> bool {
+    op["ac"].as_u64() == Some(now_ac)
+        && (op["acOnly"].as_bool() == Some(true) || op["dc"].as_u64() == Some(now_dc))
 }
 
 fn reg_op(key: &str, name: &str, kind: &str, value: Value) -> Value {
@@ -212,6 +230,13 @@ impl Engine {
                         }
                     }
                 }
+                "powerSetting" => {
+                    let mut op = op.clone();
+                    if native::has_battery() {
+                        op["acOnly"] = json!(true);
+                    }
+                    out.push(op);
+                }
                 _ => out.push(op.clone()),
             }
         }
@@ -260,7 +285,13 @@ impl Engine {
             "plan" => Ok(self.is_performance_plan(&power::active()?)),
             "powerSetting" => {
                 let now = self.read(op)?;
-                Ok(now["value"]["ac"] == op["ac"] && now["value"]["dc"] == op["dc"] && !now["value"].is_null())
+                let v = &now["value"];
+                Ok(!v.is_null()
+                    && setting_matches(
+                        op,
+                        v["ac"].as_u64().unwrap_or(u64::MAX),
+                        v["dc"].as_u64().unwrap_or(u64::MAX),
+                    ))
             }
             "dns" => {
                 let now = self.read(op)?;
@@ -289,17 +320,21 @@ impl Engine {
                 return Ok((known, None));
             }
         }
-        if listed.iter().any(|p| p == PLAN_ULTIMATE) {
-            return Ok((PLAN_ULTIMATE.into(), None));
+        // Ultimate Performance is meant for workstations and runs hot on
+        // battery PCs: laptops get High performance first, desktops
+        // Ultimate first.
+        let order = if native::has_battery() {
+            [PLAN_HIGH, PLAN_ULTIMATE]
+        } else {
+            [PLAN_ULTIMATE, PLAN_HIGH]
+        };
+        if let Some(plan) = order.iter().find(|plan| listed.iter().any(|p| p == *plan)) {
+            return Ok((plan.to_string(), None));
         }
-        if let Some(id) = power::duplicate(PLAN_ULTIMATE) {
-            return Ok((id.clone(), Some(id)));
-        }
-        if listed.iter().any(|p| p == PLAN_HIGH) {
-            return Ok((PLAN_HIGH.into(), None));
-        }
-        if let Some(id) = power::duplicate(PLAN_HIGH) {
-            return Ok((id.clone(), Some(id)));
+        for plan in order {
+            if let Some(id) = power::duplicate(plan) {
+                return Ok((id.clone(), Some(id)));
+            }
         }
         Err("no-performance-plan".into())
     }
@@ -327,7 +362,8 @@ impl Engine {
                     return Ok(json!({ "skipped": true }));
                 }
                 let scheme = s(prior, "scheme");
-                power::set_setting(scheme, s(op, "sub"), s(op, "setting"), op["ac"].as_u64().unwrap_or(0), op["dc"].as_u64().unwrap_or(0))?;
+                let dc = wanted_dc(op, prior["value"]["dc"].as_u64());
+                power::set_setting(scheme, s(op, "sub"), s(op, "setting"), op["ac"].as_u64().unwrap_or(0), dc)?;
                 Ok(json!({ "scheme": scheme }))
             }
             "dns" => {
@@ -518,6 +554,7 @@ impl Engine {
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap_or("off")).collect()
         });
+        let laptop = native::has_battery();
         let rows: Vec<Value> = tweaks
             .iter()
             .zip(states)
@@ -525,7 +562,10 @@ impl Engine {
                 json!({
                     "id": t.id, "group": t.group, "risk": t.risk, "risk_level": catalog::risk_level(t),
                     "gated": catalog::is_gated(t.id), "note_es": catalog::note_es(t.id),
-                    "recommended": t.recommended, "reboot": t.reboot,
+                    "recommended": t.recommended && !(laptop && catalog::LAPTOP_CAUTION.contains(&t.id)),
+                    "detail": crate::explain::of(t.id).map(|e| json!([e.es, e.en])),
+                    "effects": crate::explain::of(t.id).map(|e| e.effects).unwrap_or(&[]),
+                    "reboot": t.reboot,
                     "es": t.es, "en": t.en, "state": state,
                     "error": changes.iter().find(|c| c.id == t.id).and_then(|c| c.error.clone()),
                     "applied_at": changes.iter().find(|c| c.id == t.id).map(|c| c.applied_at.clone())
@@ -539,7 +579,7 @@ impl Engine {
             "extremo": catalog::preset_ids("extremo"),
         });
         let groups: Vec<Value> = catalog::GROUPS.iter().map(|(id, es, en)| json!({ "id": id, "es": es, "en": en })).collect();
-        json!({ "tweaks": rows, "changes": list, "groups": groups, "presets": presets })
+        json!({ "tweaks": rows, "changes": list, "groups": groups, "presets": presets, "laptop": laptop })
     }
 
     pub fn apply(&self, ids: &[String]) -> Value {
@@ -677,6 +717,17 @@ mod tests {
         }
         assert!(!catalog::preset_ids("extremo").contains(&"memory-integrity-off"));
         assert_eq!(catalog::tweaks().len(), 35);
+    }
+
+    #[test]
+    fn ac_only_keeps_dc_value() {
+        let ac_only = json!({ "kind": "powerSetting", "ac": 100, "dc": 100, "acOnly": true });
+        let both = json!({ "kind": "powerSetting", "ac": 100, "dc": 100 });
+        assert_eq!(wanted_dc(&ac_only, Some(5)), 5);
+        assert_eq!(wanted_dc(&ac_only, None), 100);
+        assert_eq!(wanted_dc(&both, Some(5)), 100);
+        assert!(setting_matches(&ac_only, 100, 5));
+        assert!(!setting_matches(&both, 100, 5));
     }
 
     #[test]

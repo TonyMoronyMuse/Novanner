@@ -27,6 +27,7 @@ mod dragdrop;
 mod events;
 mod exclusive;
 mod flyouts;
+mod gaming_overlay;
 mod guard;
 mod hotkeys;
 mod icons;
@@ -123,6 +124,7 @@ fn main() -> Result<()> {
         Some("--restore") => {
             workarea::restore_all();
             taskbar::give_back();
+            desktop::hide_windows_icons(false);
             return Ok(());
         }
         Some("--recover") => return guard::recover_existing(),
@@ -192,6 +194,8 @@ fn run() -> Result<()> {
         .map_err(|error| norbanner_shell::log::line(&format!("no watchdog: {error:#}")))
         .ok();
     norbanner_shell::log::line("shell starting");
+    // FPS/crosshair overlays (off unless config enables them).
+    gaming_overlay::start();
     let mut message = MSG::default();
     // Ensure the UI thread has a message queue before a console control event
     // can post WM_QUIT to it.

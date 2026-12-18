@@ -935,6 +935,20 @@ impl App {
                 crate::icons::ADD,
             ));
         }
+        // Our own "Empty Recycle Bin", only when the bin alone is
+        // selected and it is not already empty. Explorer's verb stays
+        // out (menu filters it) so there is exactly one entry, and it
+        // runs SHEmptyRecycleBinW instead of invoking through the
+        // no-activate desktop layer.
+        const EMPTY_BIN: u32 = 950;
+        let only_bin = ids.len() == 1 && ids[0] == desktop_items::RECYCLE_BIN;
+        if only_bin && desktop_items::recycle_bin_empty() != Some(true) {
+            ours.push(Entry::Icon(
+                EMPTY_BIN,
+                crate::strings::text().empty_recycle_bin.into(),
+                crate::icons::DELETE,
+            ));
+        }
         let target = if ids.len() == 1 {
             crate::menu::ShellTarget::Item(&ids[0])
         } else {
@@ -953,6 +967,17 @@ impl App {
             crate::menu::ShellChoice::Rename => desktop_items::properties(&ids[0]),
             crate::menu::ShellChoice::Ours(899) => self.set_category(&ids, None),
             crate::menu::ShellChoice::Ours(PIN) => self.pin_path(&ids[0]),
+            crate::menu::ShellChoice::Ours(EMPTY_BIN) => {
+                let text = crate::strings::text();
+                if super::confirm(text.empty_recycle_bin, text.empty_recycle_bin_body) {
+                    // Blocks while Windows deletes: worker thread. The
+                    // 1 s desk poll flips the icon (refresh_recycle_bin
+                    // + forget_image) and redraws the desks.
+                    std::thread::spawn(|| {
+                        desktop_items::empty_recycle_bin();
+                    });
+                }
+            }
             crate::menu::ShellChoice::Ours(n)
                 if (800..800 + DESK_GROUPS.len() as u32).contains(&n) =>
             {

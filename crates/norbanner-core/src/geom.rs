@@ -106,3 +106,132 @@ impl Rect {
         )
     }
 }
+
+/// What a window-list row shows beside its close button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowRowMode {
+    /// Thumbnail and title.
+    Both,
+    /// Title only.
+    Text,
+    /// Thumbnail only: the panel reserves a close column on the right, so
+    /// the ✕ sits beside the picture, never under it.
+    Thumbnail,
+}
+
+/// Layout of one window-list row: (thumbnail, close button, title).
+/// The close button is always at the row's right edge, vertically centred,
+/// in every mode; the title ends before it. Pure, so it is unit-tested.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn window_row_layout(
+    mode: WindowRowMode,
+    row: Rect,
+    thumb_w: f32,
+    thumb_h: f32,
+    close_side: f32,
+    pad_medium: f32,
+    pad_small: f32,
+    spacing_medium: f32,
+    spacing_small: f32,
+) -> (Rect, Rect, Rect) {
+    let close = Rect::new(
+        row.right() - pad_small - close_side,
+        row.y + (row.h - close_side) / 2.0,
+        close_side,
+        close_side,
+    );
+    let thumb = Rect::new(
+        row.x + pad_medium,
+        row.y + (row.h - thumb_h) / 2.0,
+        thumb_w,
+        thumb_h,
+    );
+    let text_x = match mode {
+        WindowRowMode::Text => row.x + pad_medium,
+        _ => thumb.right() + spacing_medium,
+    };
+    let title = Rect::new(
+        text_x,
+        row.y + pad_small,
+        (close.x - spacing_small - text_x).max(0.0),
+        (row.h - pad_small * 2.0).max(0.0),
+    );
+    (thumb, close, title)
+}
+
+/// Panel width for thumbnail-only rows: panel padding both sides, the
+/// row's left padding, the thumbnail, a gap, the close column and the
+/// row's right padding. Shared by size() and draw() so they cannot drift.
+#[must_use]
+pub fn thumbnail_panel_width(
+    thumb_w: f32,
+    close_side: f32,
+    pad_medium: f32,
+    pad_small: f32,
+    spacing_medium: f32,
+) -> f32 {
+    pad_medium * 2.0 + pad_medium + thumb_w + spacing_medium + close_side + pad_small
+}
+
+#[cfg(test)]
+mod window_row_tests {
+    use super::*;
+
+    // Default tokens at density 1: padding medium 12, small 8, spacing
+    // medium 12, small 8, bar_inner 44, thumb 136x76.5, close 26.4.
+    fn layout(mode: WindowRowMode, density: f32, panel_w: f32) -> (Rect, Rect, Rect, Rect) {
+        let (tw, th) = (136.0 * density, 76.5 * density);
+        let row_h = th + 8.0 * density * 2.0 - 2.0;
+        let row = Rect::new(12.0 * density, 0.0, panel_w - 24.0 * density, row_h);
+        let (thumb, close, title) = window_row_layout(
+            mode,
+            row,
+            tw,
+            th,
+            44.0 * density * 0.6,
+            12.0 * density,
+            8.0 * density,
+            12.0 * density,
+            8.0 * density,
+        );
+        (row, thumb, close, title)
+    }
+
+    #[test]
+    fn thumbnail_close_is_inside_row_and_panel_and_centred() {
+        for density in [0.7, 0.85, 1.0] {
+            let panel_w = thumbnail_panel_width(136.0 * density, 44.0 * density * 0.6, 12.0 * density, 8.0 * density, 12.0 * density);
+            let (row, thumb, close, _) = layout(WindowRowMode::Thumbnail, density, panel_w);
+            assert!(close.x >= row.x && close.right() <= row.right(), "density {density}");
+            assert!(close.right() <= panel_w, "density {density}");
+            assert!((close.center().1 - row.center().1).abs() < 0.01);
+            // No overlap with the thumbnail, with the medium gap between.
+            assert!(close.x >= thumb.right() + 12.0 * density - 0.01, "density {density}: close {} thumb {}", close.x, thumb.right());
+            assert!(thumb.right() <= row.right());
+        }
+    }
+
+    #[test]
+    fn hit_order_close_centre_vs_thumbnail_centre() {
+        let panel_w = thumbnail_panel_width(136.0, 26.4, 12.0, 8.0, 12.0);
+        let (row, thumb, close, _) = layout(WindowRowMode::Thumbnail, 1.0, panel_w);
+        // Hits are tested in reverse registration order (row, then close):
+        // the close centre must be inside close, the thumbnail centre must
+        // not be, so centre-thumbnail focuses and centre-✕ closes.
+        let (cx, cy) = close.center();
+        assert!(close.contains(cx, cy) && row.contains(cx, cy));
+        let (tx, ty) = thumb.center();
+        assert!(row.contains(tx, ty) && !close.contains(tx, ty));
+    }
+
+    #[test]
+    fn both_and_text_title_ends_before_close() {
+        for mode in [WindowRowMode::Both, WindowRowMode::Text] {
+            let (row, _thumb, close, title) = layout(mode, 1.0, 380.0 + 24.0);
+            assert!(title.right() <= close.x, "{mode:?}");
+            assert!((row.right() - close.right() - 8.0).abs() < 0.01, "{mode:?} close at pad_small from edge");
+            assert!((close.center().1 - row.center().1).abs() < 0.01);
+        }
+    }
+}

@@ -115,6 +115,8 @@ export interface Config {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
     /** Each app's volume beside the main one. */
     enableMixer?: boolean;
+    /** Where along the edge the sliders come out. */
+    position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
   services: {
@@ -122,6 +124,19 @@ export interface Config {
     brightnessIncrement: number; weatherLocation: string; useFahrenheit: boolean;
   };
   paths: { wallpaperDir: string };
+  /** Novanner 0.3.0: FPS + crosshair overlays (off by default). */
+  gaming: {
+    fps: {
+      enabled: boolean; corner: string; offsetX: number; offsetY: number;
+      size: number; color: string; opacity: number; target: string;
+      hotkey: string; showFrameTime: boolean; showLow1: boolean;
+    };
+    crosshair: {
+      enabled: boolean; style: string; color: string; size: number;
+      thickness: number; gap: number; opacity: number; outline: boolean;
+      offsetX: number; offsetY: number; fullscreenOnly: boolean; hotkey: string;
+    };
+  };
   /** Fork: plugin ids switched off in Settings → Plugins. */
   pluginsDesactivados?: string[];
   /** Norbanner's own desktop; its widgets are arranged on the desktop itself. */
@@ -267,6 +282,7 @@ export interface PerfTweak {
   id: string; group: string; risk: string; risk_level: "bajo" | "medio" | "alto";
   gated: boolean; note_es: string | null; recommended: boolean; reboot: string;
   es: [string, string]; en: [string, string];
+  detail: [string, string] | null; effects: string[];
   state: "applied" | "off" | "native" | "unsupported" | "pending" | "failed";
   error: string | null; applied_at: string | null;
 }
@@ -277,6 +293,36 @@ export interface PerfStatus {
   presets: Record<"seguro" | "equilibrado" | "extremo", string[]>;
   dns: { applied: boolean; resolvers: { id: string; name: string; servers: string[] }[] };
   boost: PerfBoostState; cleaner_history: unknown[];
+  laptop: boolean;
+  fps: { running: boolean; apps: PerfFpsApp[] };
+  prefs: { gameDscp: boolean };
+  pc_profile: PerfAnalysis | null;
+  games: PerfGame[];
+  profiles: PerfProfile[];
+}
+export interface PerfFpsApp {
+  pid: number; exe: string; name: string; fps: number;
+  frameMs: number | null; low1: number | null; foreground: boolean;
+}
+export interface PerfGame {
+  path: string; name: string; antiCheat: boolean; optimized: boolean;
+  profile: string | null;
+}
+export interface PerfProfile {
+  id: string; kind: "general" | "game"; name: string; es: string; en: string;
+  tweaks: string[]; optional: string[]; gated: string[]; effects: string[];
+  advice: { es: string; en: string; source: string }[];
+  applied: boolean; appliedIds: string[]; remembered: string[];
+  suggested: boolean; antiCheat: boolean; games: string[];
+}
+export interface PerfAnalysis {
+  specs: {
+    cpu: string; cores: number; ramGb: number; gpus: string[]; laptop: boolean;
+    ssd: boolean; hdd: boolean; wifiOnly: boolean; winBuild: number; hvci: boolean;
+  };
+  tier: string; profile: string; gpuKind: string; boostFreeMb: number;
+  fingerprint: string; first?: boolean; changed?: boolean; at?: string;
+  reasons: { es: string; en: string; tweaks: string[] }[];
 }
 export interface PerfBoostState {
   running: boolean; waiting?: boolean; purges: number; last_game: string | null;
@@ -295,3 +341,14 @@ export const performanceBoostState = () => invoke<PerfBoostState>("performance_b
 export const performanceBoostStop = () => invoke<void>("performance_boost_stop");
 export const performanceHelper = (request: Record<string, unknown>) =>
   invoke<Record<string, unknown>>("performance_helper", { request });
+export const performanceAnalyze = () => invoke<PerfAnalysis>("performance_analyze");
+export const performanceGamesAdd = (paths: string[]) =>
+  invoke<{ results: { status: string; path: string; name?: string }[] }>("performance_games_add", { paths });
+export const performanceGameRemove = (path: string) =>
+  invoke<{ removed: boolean }>("performance_game_remove", { path });
+export const performanceRunningApps = () =>
+  invoke<{ pid: number; name: string; title: string; path: string; listed: boolean }[]>("performance_running_apps");
+export const performanceSetPref = (name: string, value: boolean) =>
+  invoke<{ gameDscp: boolean }>("performance_set_pref", { name, value });
+export const performanceFpsStop = () => invoke<void>("performance_fps_stop");
+export const performanceFpsTouch = () => invoke<void>("performance_fps_touch");

@@ -1,15 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  performanceBoostState, performanceBoostStop, performanceCleanScan, performanceHelper,
-  performanceProcesses, performanceStatus,
-  type PerfBoostState, type PerfCleanCategory, type PerfStatus, type PerfTweak,
+  performanceAnalyze, performanceBoostState, performanceBoostStop, performanceCleanScan,
+  performanceFpsStop, performanceFpsTouch, performanceGameRemove, performanceGamesAdd,
+  performanceHelper, performanceProcesses, performanceRunningApps, performanceSetPref,
+  performanceStatus,
+  type Config, type Patch, type PerfAnalysis, type PerfBoostState, type PerfCleanCategory,
+  type PerfProfile, type PerfStatus, type PerfTweak,
 } from "./config";
-import { Card, Row, Toggle } from "./controls";
+import { Card, ColourInput, Row, Select, Slider, Toggle } from "./controls";
+
+type GamingConfig = NonNullable<Config["gaming"]>;
+const GAMING_DEFAULTS: GamingConfig = {
+  fps: {
+    enabled: false, corner: "top-left", offsetX: 16, offsetY: 16, size: 20,
+    color: "#00BFFF", opacity: 0.95, target: "foreground", hotkey: "ctrl+alt+f",
+    showFrameTime: true, showLow1: true,
+  },
+  crosshair: {
+    enabled: false, style: "cross", color: "#00FF66", size: 24, thickness: 2,
+    gap: 4, opacity: 0.9, outline: true, offsetX: 0, offsetY: 0,
+    fullscreenOnly: true, hotkey: "ctrl+alt+c",
+  },
+};
 
 /** Rendimiento / Gaming: tweaks, Game Boost, limpieza e historial.
  *  Nada se aplica solo; lo peligroso lleva candado y confirmación extra.
  *  Motor basado en Bear Performance (Bear Client/Saayk, MIT). */
-export function Gaming({ es }: { es: boolean }) {
+export function Gaming({ es, gaming, onGaming }: {
+  es: boolean;
+  gaming?: GamingConfig;
+  onGaming: (patch: Patch<GamingConfig>) => void;
+}) {
+  const overlay: GamingConfig = {
+    fps: { ...GAMING_DEFAULTS.fps, ...gaming?.fps },
+    crosshair: { ...GAMING_DEFAULTS.crosshair, ...gaming?.crosshair },
+  };
   const [status, setStatus] = useState<PerfStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -27,6 +53,12 @@ export function Gaming({ es }: { es: boolean }) {
   const [cleanSel, setCleanSel] = useState<Record<string, boolean>>({});
   const [cleanResult, setCleanResult] = useState<string | null>(null);
   const poll = useRef<number | undefined>(undefined);
+  const [analysis, setAnalysis] = useState<PerfAnalysis | null>(null);
+  const [profileExtra, setProfileExtra] = useState<Record<string, Record<string, boolean>>>({});
+  const [gamePath, setGamePath] = useState("");
+  const [runningApps, setRunningApps] = useState<{ pid: number; name: string; title: string; path: string; listed: boolean }[]>([]);
+  const [measurePid, setMeasurePid] = useState("");
+  const [measureSecs, setMeasureSecs] = useState(30);
 
   const L = (esText: string, enText: string) => (es ? esText : enText);
   const title = (t: PerfTweak) => (es ? t.es[0] : t.en[0]);
@@ -48,7 +80,14 @@ export function Gaming({ es }: { es: boolean }) {
     poll.current = window.setInterval(() => {
       performanceBoostState().then(setBoost).catch(() => {});
     }, 2000);
-    return () => window.clearInterval(poll.current);
+    // Arrastrar .exe/.lnk/carpeta sobre la ventana los añade (máx. 20).
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "drop" && event.payload.paths.length > 0) {
+        void addGames(event.payload.paths.slice(0, 20));
+      }
+    }).then((fn) => { unlisten = fn; }).catch(() => {});
+    return () => { window.clearInterval(poll.current); unlisten?.(); };
   }, [refresh]);
 
   const run = async (request: Record<string, unknown>, done?: (r: Record<string, unknown>) => string) => {
@@ -118,6 +157,75 @@ export function Gaming({ es }: { es: boolean }) {
     await applyIds(ids);
   };
 
+  const tweakName = (id: string) => {
+    const t = status?.tweaks.find((x) => x.id === id);
+    return t ? title(t) : id;
+  };
+
+  const addGames = async (paths: string[]) => {
+    try {
+      const r = await performanceGamesAdd(paths.slice(0, 20));
+      const labels: Record<string, string> = {
+        added: L("añadido", "added"), duplicate: L("ya estaba", "already listed"),
+        "not-exe": L("no es un .exe", "not an .exe"), missing: L("no se encontró", "not found"),
+        "no-exe-in-folder": L("sin .exe en la carpeta", "no .exe in folder"),
+      };
+      setMessage(r.results.map((x) => `${x.name ?? x.path}: ${labels[x.status] ?? x.status}`).join(" · "));
+      await refresh();
+    } catch (e) { setMessage(String(e)); }
+  };
+
+  const applyProfile = async (p: PerfProfile) => {
+    const extra = p.optional.filter((id) => profileExtra[p.id]?.[id]);
+    const all = [...p.tweaks, ...extra];
+    const gated = all.filter((id) => status?.tweaks.find((t) => t.id === id)?.gated);
+    const names = all.map((id) => `• ${tweakName(id)}${gated.includes(id) ? " 🔒" : ""}`).join("\n");
+    const warn = gated.length
+      ? L(`\n\n⚠ Incluye ${gated.length} ajustes con candado (🔒): ${gated.map(tweakName).join(", ")}. Lee su explicación abajo antes de confirmar; todo queda en el historial y se restaura por perfil.`,
+          `\n\n⚠ Includes ${gated.length} gated tweaks (🔒): ${gated.map(tweakName).join(", ")}. Read their explanation below before confirming; everything goes to history and restores by profile.`)
+      : "";
+    const gamesNote = p.games.length
+      ? L(`\n\nJuegos de tu biblioteca que se optimizan: ${p.games.length}${p.antiCheat ? " (anti-cheat: sin entrada de registro sobre su ejecutable)" : ""}.`,
+          `\n\nLibrary games optimized: ${p.games.length}${p.antiCheat ? " (anti-cheat: no registry entry on its executable)" : ""}.`)
+      : "";
+    if (!window.confirm(`${L("Aplicar perfil", "Apply profile")} ${p.name}:\n${names}${warn}${gamesNote}`)) return;
+    setBusy(true);
+    try {
+      if (!(await maybeRestorePoint())) return;
+    } finally { setBusy(false); }
+    await run({
+      command: "apply-profile", id: p.id, extra, games: p.games,
+      dscp: status?.prefs.gameDscp ?? false,
+    }, (r) => {
+      const applied = (r.applied as string[] | undefined) ?? [];
+      const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
+      return `${p.name}: ${applied.length} ${L("aplicados", "applied")}.` +
+        (failed.length ? ` ${L("Fallaron", "Failed")}: ${failed.map((f) => `${f.id} (${f.error})`).join(", ")}.` : "");
+    });
+  };
+
+  const offSwitch = async () => {
+    // Apagar Gaming: boost fuera, mira fuera, sesión FPS parada y, si
+    // quieres, restaurar todos los tweaks. Nunca cierra Novanner ni
+    // toca el autostart del shell.
+    await performanceBoostStop().catch(() => {});
+    await performanceFpsStop().catch(() => {});
+    onGaming({ fps: { enabled: false }, crosshair: { enabled: false } });
+    if (window.confirm(L("Gaming apagado (boost, FPS y mira). ¿Restaurar también todos los tweaks aplicados a como estaban?",
+      "Gaming off (boost, FPS and crosshair). Also restore every applied tweak to how it was?"))) {
+      await run({ command: "restore-all" }, (r) => {
+        const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
+        return failed.length
+          ? `${L("Fallaron", "Failed")}: ${failed.map((f) => `${f.id} (${f.error})`).join(", ")}`
+          : L("Todo restaurado a como estaba.", "Everything restored as it was.");
+      });
+    } else {
+      setMessage(L("Gaming apagado. Los tweaks siguen como están (historial abajo).",
+        "Gaming off. Tweaks stay as they are (history below)."));
+      await refresh();
+    }
+  };
+
   const stateLabel = (t: PerfTweak) => ({
     applied: L("aplicado por Novanner", "applied by Novanner"),
     off: L("no aplicado", "not applied"),
@@ -160,6 +268,291 @@ export function Gaming({ es }: { es: boolean }) {
       </Row>
     </Card>
 
+    <Card id="gaming-analysis" title={L("Análisis de tu PC", "Your PC analysis")}
+      hint={L("Lee tu hardware (sin red) y recomienda un perfil con razones. Nada se aplica solo.",
+        "Reads your hardware (no network) and recommends a profile with reasons. Nothing applies on its own.")}>
+      <div className="gaming-actions">
+        <button type="button" className="tonal-button" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try {
+            const a = await performanceAnalyze();
+            setAnalysis(a);
+            await refresh();
+          } catch (e) { setMessage(String(e)); } finally { setBusy(false); }
+        }}>{L("Analizar mi PC", "Analyze my PC")}</button>
+        <button type="button" className="tonal-button" disabled={busy} onClick={() => void offSwitch()}>
+          {L("Apagar Gaming", "Turn Gaming off")}
+        </button>
+      </div>
+      {(() => {
+        const a = analysis ?? status.pc_profile;
+        if (!a) return <p className="card-note">{L("Aún no hay análisis guardado.", "No saved analysis yet.")}</p>;
+        return <>
+          <p className="card-note">
+            {a.specs.cpu || L("CPU desconocida", "Unknown CPU")} · {a.specs.cores} {L("hilos", "threads")} · {a.specs.ramGb} GB RAM ·{" "}
+            {a.specs.gpus.join(" + ") || L("sin gráfica detectada", "no GPU detected")} ·{" "}
+            {a.specs.laptop ? L("portátil", "laptop") : L("sobremesa", "desktop")} · {a.gpuKind} ·{" "}
+            {L("gama", "tier")} {a.tier} → {L("perfil recomendado", "recommended profile")}: <strong>{a.profile}</strong>
+            {a.changed ? ` · ${L("tu hardware cambió desde el último análisis", "your hardware changed since the last analysis")}` : ""}
+          </p>
+          {a.reasons.map((r, i) => <p key={i} className="card-note">• {es ? r.es : r.en}</p>)}
+          <p className="card-note">
+            {L(`Memoria libre recomendada antes de purgar standby: ${a.boostFreeMb} MB (solo recomendación; Novanner no purga solo).`,
+              `Recommended free memory before purging standby: ${a.boostFreeMb} MB (recommendation only; Novanner never purges on its own).`)}
+          </p>
+        </>;
+      })()}
+    </Card>
+
+    <Card id="gaming-profiles" title={L("Perfiles", "Profiles")}
+      hint={L("Conjuntos con nombre de tweaks (generales y por juego), deshacibles por historial. Los que llevan 🔒 piden la misma confirmación armada de siempre; la Integridad de memoria (VBS/HVCI) nunca va dentro de un perfil. Las fuentes de los consejos se muestran como texto, sin abrir nada.",
+        "Named tweak sets (general and per game), undoable by history. Gated ones (🔒) ask the same armed confirmation as always; Memory Integrity (VBS/HVCI) never goes inside a profile. Advice sources are shown as text, opening nothing.")}>
+      {status.profiles.map((p) => (
+        <div key={p.id} className="gaming-tweak">
+          <Row label={`${p.name}${p.suggested ? ` ★ ${L("recomendado para tu PC", "recommended for your PC")}` : ""}`}
+            hint={es ? p.es : p.en} stacked>
+            <div className="gaming-badges">
+              <span className="gaming-badge">{p.kind === "game" ? L("juego", "game") : L("general", "general")}</span>
+              {p.applied ? <span className="gaming-badge">{L("aplicado por Novanner", "applied by Novanner")}</span> : null}
+              {p.gated.length ? <span className="gaming-badge" data-risk="alto">🔒 {p.gated.length} {L("con candado", "gated")}</span> : null}
+              {p.antiCheat ? <span className="gaming-badge">anti-cheat</span> : null}
+              {p.effects.map((e) => <span key={e} className="gaming-badge">{e}</span>)}
+            </div>
+            <p className="card-note">{p.tweaks.map(tweakName).join(" · ")}</p>
+            {p.optional.length ? <div>
+              <p className="card-note">{L("Opcionales (solo si los marcas):", "Optional (only if you tick them):")}</p>
+              {p.optional.map((id) => (
+                <Row key={id} label={`${tweakName(id)}${status.tweaks.find((t) => t.id === id)?.gated ? " 🔒" : ""}`}>
+                  <Toggle label={tweakName(id)} checked={!!profileExtra[p.id]?.[id]}
+                    onChange={(v) => setProfileExtra({
+                      ...profileExtra,
+                      [p.id]: { ...profileExtra[p.id], [id]: v },
+                    })} />
+                </Row>
+              ))}
+            </div> : null}
+            {p.advice.length ? <details className="gaming-detail">
+              <summary>{L("Consejos dentro del juego (con su fuente)", "In-game advice (with its source)")}</summary>
+              {p.advice.map((a, i) => <p key={i} className="card-note">
+                • {es ? a.es : a.en}<br /><span className="gaming-source">{a.source}</span>
+              </p>)}
+            </details> : null}
+            <div className="gaming-actions">
+              <button type="button" className="tonal-button" disabled={busy}
+                onClick={() => void applyProfile(p)}>
+                {L("Aplicar perfil…", "Apply profile…")}
+              </button>
+              {p.applied ? <button type="button" className="tonal-button" disabled={busy}
+                onClick={() => void run({ command: "restore-profile", id: p.id },
+                  () => `${p.name}: ${L("restaurado lo que el perfil aplicó.", "restored what the profile applied.")}`)}>
+                {L("Restaurar perfil", "Restore profile")}
+              </button> : null}
+            </div>
+          </Row>
+        </div>
+      ))}
+    </Card>
+
+    <Card id="gaming-games" title={L("Tus juegos", "Your games")}
+      hint={L("Biblioteca local: añade un .exe, un acceso directo o una carpeta (arrastra y suelta sobre la ventana, máx. 20), o elige una app abierta. Optimizar pone gráfica de alto rendimiento y flip model; en juegos anti-cheat no se toca el registro de su ejecutable. Novanner no lanza juegos por launcher.",
+        "Local library: add an .exe, a shortcut or a folder (drag & drop onto the window, max 20), or pick an open app. Optimizing sets the high-performance GPU and flip model; anti-cheat games get no registry entry on their executable. Novanner does not launch games through launchers.")}>
+      <Row label={L("Prioridad de red por juego (DSCP 46)", "Network priority per game (DSCP 46)")}
+        hint={L("Apagada por defecto: solo ayuda si tu router/Wi-Fi respeta las marcas QoS/WMM; en algunas redes Wi-Fi empeora el ping.",
+          "Off by default: only helps if your router/Wi-Fi honours QoS/WMM marks; on some Wi-Fi it worsens ping.")}>
+        <Toggle label="DSCP" checked={status.prefs.gameDscp} onChange={async (v) => {
+          await performanceSetPref("gameDscp", v).catch((e) => setMessage(String(e)));
+          await refresh();
+        }} />
+      </Row>
+      <Row label={L("Añadir por ruta", "Add by path")} stacked>
+        <div className="gaming-actions">
+          <input className="text-input wide" value={gamePath}
+            placeholder="C:\Juegos\MiJuego\juego.exe"
+            aria-label={L("Ruta del juego", "Game path")}
+            onChange={(e) => setGamePath(e.target.value)} />
+          <button type="button" className="tonal-button" disabled={busy || !gamePath.trim()}
+            onClick={() => { void addGames([gamePath.trim()]); setGamePath(""); }}>
+            {L("Añadir", "Add")}
+          </button>
+          <button type="button" className="tonal-button" disabled={busy} onClick={async () => {
+            try { setRunningApps(await performanceRunningApps()); }
+            catch (e) { setMessage(String(e)); }
+          }}>{L("Elegir app abierta…", "Pick an open app…")}</button>
+        </div>
+      </Row>
+      {runningApps.map((a) => (
+        <Row key={a.pid} label={`${a.name} — ${a.title}`} hint={a.path}>
+          <button type="button" className="tonal-button" disabled={busy || a.listed}
+            onClick={() => void addGames([a.path])}>
+            {a.listed ? L("Ya está", "Listed") : L("Añadir", "Add")}
+          </button>
+        </Row>
+      ))}
+      {status.games.length === 0
+        ? <p className="card-note">{L("Biblioteca vacía todavía.", "Library is still empty.")}</p>
+        : status.games.map((g) => (
+          <Row key={g.path} label={g.name} hint={g.path} stacked>
+            <div className="gaming-badges">
+              {g.antiCheat ? <span className="gaming-badge">anti-cheat</span> : null}
+              {g.optimized ? <span className="gaming-badge">{L("optimizado", "optimized")}</span> : null}
+              {g.profile ? <span className="gaming-badge">{L("perfil", "profile")}: {g.profile}</span> : null}
+            </div>
+            <div className="gaming-actions">
+              {!g.optimized ? <button type="button" className="tonal-button" disabled={busy}
+                onClick={() => void run(
+                  { command: "apply-game", path: g.path, dscp: status.prefs.gameDscp },
+                  () => `${g.name}: ${L("optimizado.", "optimized.")}`)}>
+                {L("Optimizar", "Optimize")}
+              </button> : <button type="button" className="tonal-button" disabled={busy}
+                onClick={() => void run({ command: "restore-tweak", id: `game:${g.path}` },
+                  () => `${g.name}: ${L("restaurado.", "restored.")}`)}>
+                {L("Restaurar", "Restore")}
+              </button>}
+              <button type="button" className="tonal-button" disabled={busy} onClick={async () => {
+                await performanceGameRemove(g.path).catch((e) => setMessage(String(e)));
+                await refresh();
+              }}>{L("Quitar de la biblioteca", "Remove from library")}</button>
+            </div>
+          </Row>
+        ))}
+    </Card>
+
+    <Card id="gaming-fps" title={L("Contador de FPS", "FPS counter")}
+      hint={L("Sin inyección ni hooks: una sesión ETW en el helper elevado escucha los «Present» de DirectX (pedirá UAC una vez al activar). Cuenta presents, no fotogramas en pantalla; no cubre OpenGL/Vulkan sin DXGI. El overlay puede afectar a independent flip/MPO y algunos anti-cheat/ToS pueden prohibirlo: nunca se activa solo. En pantalla completa exclusiva no se ve.",
+        "No injection or hooks: an ETW session in the elevated helper listens to DirectX Presents (one UAC prompt when enabling). It counts presents, not on-screen frames; no OpenGL/Vulkan without DXGI. The overlay can affect independent flip/MPO and some anti-cheat/ToS may forbid it: it never auto-starts. Not visible in exclusive fullscreen.")}>
+      <Row label={L("Mostrar FPS sobre el juego", "Show FPS over the game")}
+        hint={status.fps.running
+          ? `${L("Sesión activa", "Session running")}: ${status.fps.apps.map((a) => `${a.name} ${a.fps.toFixed(0)} FPS`).join(" · ") || L("sin presents todavía", "no presents yet")}`
+          : L("Sesión parada. Activar pedirá UAC una vez.", "Session stopped. Enabling asks UAC once.")}>
+        <Toggle label="FPS" checked={overlay.fps.enabled} onChange={async (v) => {
+          onGaming({ fps: { enabled: v } });
+          if (v) {
+            await performanceFpsTouch().catch(() => {});
+            await run({ command: "fps-session" },
+              () => L("Sesión FPS activa. El overlay lo dibuja el shell.", "FPS session running. The shell draws the overlay."));
+          } else {
+            await performanceFpsStop().catch(() => {});
+            await refresh();
+          }
+        }} />
+      </Row>
+      <Row label={L("Esquina", "Corner")}>
+        <Select label={L("Esquina", "Corner")} value={overlay.fps.corner}
+          options={[
+            { value: "top-left", label: L("Arriba izquierda", "Top left") },
+            { value: "top-right", label: L("Arriba derecha", "Top right") },
+            { value: "bottom-left", label: L("Abajo izquierda", "Bottom left") },
+            { value: "bottom-right", label: L("Abajo derecha", "Bottom right") },
+          ]}
+          onChange={(corner) => onGaming({ fps: { corner } })} />
+      </Row>
+      <Row label={L("Tamaño", "Size")}>
+        <Slider label={L("Tamaño FPS", "FPS size")} value={overlay.fps.size} min={10} max={72}
+          onChange={(size) => onGaming({ fps: { size } })} />
+      </Row>
+      <Row label={L("Opacidad", "Opacity")}>
+        <Slider label={L("Opacidad FPS", "FPS opacity")} value={Math.round(overlay.fps.opacity * 100)}
+          min={20} max={100} unit="%"
+          onChange={(v) => onGaming({ fps: { opacity: v / 100 } })} />
+      </Row>
+      <Row label={L("Color", "Color")}>
+        <ColourInput label={L("Color FPS", "FPS color")} value={overlay.fps.color}
+          onChange={(color) => onGaming({ fps: { color } })} />
+      </Row>
+      <Row label={L("Objetivo (primer plano o .exe)", "Target (foreground or .exe)")} stacked>
+        <input className="text-input wide" value={overlay.fps.target}
+          aria-label={L("Objetivo FPS", "FPS target")}
+          onChange={(e) => onGaming({ fps: { target: e.target.value } })} />
+      </Row>
+      <Row label={L("Atajo mostrar/ocultar", "Show/hide hotkey")} stacked>
+        <input className="text-input wide" value={overlay.fps.hotkey}
+          aria-label={L("Atajo FPS", "FPS hotkey")}
+          onChange={(e) => onGaming({ fps: { hotkey: e.target.value } })} />
+      </Row>
+      <Row label={L("Tiempo de fotograma (ms)", "Frame time (ms)")}>
+        <Toggle label={L("Tiempo de fotograma", "Frame time")} checked={overlay.fps.showFrameTime}
+          onChange={(showFrameTime) => onGaming({ fps: { showFrameTime } })} />
+      </Row>
+      <Row label={L("Mínimo 1 % en vivo", "Live 1% low")}>
+        <Toggle label={L("Mínimo 1 %", "1% low")} checked={overlay.fps.showLow1}
+          onChange={(showLow1) => onGaming({ fps: { showLow1 } })} />
+      </Row>
+      <Row label={L("Medir un proceso (media y mínimos)", "Measure a process (average and lows)")} stacked>
+        <div className="gaming-actions">
+          <span className="select-wrap">
+            <select className="select-control" aria-label={L("Proceso a medir", "Process to measure")}
+              value={measurePid} onChange={(e) => setMeasurePid(e.target.value)}>
+              <option value="">{L("— elige un proceso —", "— pick a process —")}</option>
+              {processes.map((p) => <option key={`${p.pid}-${p.name}`} value={p.pid}>{p.name} ({p.pid})</option>)}
+            </select>
+          </span>
+          <Slider label={L("Segundos de medición", "Measurement seconds")} value={measureSecs}
+            min={10} max={120} unit="s" onChange={setMeasureSecs} />
+          <button type="button" className="tonal-button" disabled={busy || !measurePid}
+            onClick={() => void run(
+              { command: "fps-measure", pid: Number(measurePid), seconds: measureSecs },
+              (r) => `${L("Media", "Average")} ${r.avg} FPS · 1% ${r.low1} · 0.1% ${r.low01} · ${r.frames} presents / ${r.seconds}s`)}>
+            {L("Medir", "Measure")}
+          </button>
+        </div>
+      </Row>
+    </Card>
+
+    <Card id="gaming-crosshair" title={L("Mira (crosshair)", "Crosshair")}
+      hint={L("Overlay del shell, apagado por defecto. En pantalla completa exclusiva no se ve; puede romper independent flip o añadir latencia, y algunos anti-cheat/ToS lo prohíben: úsala solo donde esté permitido.",
+        "Shell overlay, off by default. Not visible in exclusive fullscreen; can break independent flip or add latency, and some anti-cheat/ToS forbid it: use it only where allowed.")}>
+      <Row label={L("Mostrar mira", "Show crosshair")}>
+        <Toggle label={L("Mira", "Crosshair")} checked={overlay.crosshair.enabled}
+          onChange={(enabled) => onGaming({ crosshair: { enabled } })} />
+      </Row>
+      <Row label={L("Estilo", "Style")}>
+        <Select label={L("Estilo de mira", "Crosshair style")} value={overlay.crosshair.style}
+          options={[
+            { value: "cross", label: L("Cruz", "Cross") },
+            { value: "dot", label: L("Punto", "Dot") },
+            { value: "circle", label: L("Círculo", "Circle") },
+          ]}
+          onChange={(style) => onGaming({ crosshair: { style } })} />
+      </Row>
+      <Row label={L("Tamaño", "Size")}>
+        <Slider label={L("Tamaño de mira", "Crosshair size")} value={overlay.crosshair.size}
+          min={6} max={128} onChange={(size) => onGaming({ crosshair: { size } })} />
+      </Row>
+      <Row label={L("Grosor", "Thickness")}>
+        <Slider label={L("Grosor de mira", "Crosshair thickness")} value={overlay.crosshair.thickness}
+          min={1} max={8} onChange={(thickness) => onGaming({ crosshair: { thickness } })} />
+      </Row>
+      <Row label={L("Hueco central", "Centre gap")}>
+        <Slider label={L("Hueco de mira", "Crosshair gap")} value={overlay.crosshair.gap}
+          min={0} max={24} onChange={(gap) => onGaming({ crosshair: { gap } })} />
+      </Row>
+      <Row label={L("Opacidad", "Opacity")}>
+        <Slider label={L("Opacidad de mira", "Crosshair opacity")}
+          value={Math.round(overlay.crosshair.opacity * 100)} min={20} max={100} unit="%"
+          onChange={(v) => onGaming({ crosshair: { opacity: v / 100 } })} />
+      </Row>
+      <Row label={L("Color", "Color")}>
+        <ColourInput label={L("Color de mira", "Crosshair color")} value={overlay.crosshair.color}
+          onChange={(color) => onGaming({ crosshair: { color } })} />
+      </Row>
+      <Row label={L("Contorno oscuro", "Dark outline")}>
+        <Toggle label={L("Contorno", "Outline")} checked={overlay.crosshair.outline}
+          onChange={(outline) => onGaming({ crosshair: { outline } })} />
+      </Row>
+      <Row label={L("Solo sobre juego a pantalla completa", "Only over a fullscreen game")}
+        hint={L("Oculta sobre el escritorio; al configurar se pausa para no tapar esta ventana (vista previa de 3 s al cambiar).",
+          "Hidden over the desktop; pauses while configuring so it does not cover this window (3 s preview on change).")}>
+        <Toggle label={L("Solo pantalla completa", "Fullscreen only")}
+          checked={overlay.crosshair.fullscreenOnly}
+          onChange={(fullscreenOnly) => onGaming({ crosshair: { fullscreenOnly } })} />
+      </Row>
+      <Row label={L("Atajo mostrar/ocultar", "Show/hide hotkey")} stacked>
+        <input className="text-input wide" value={overlay.crosshair.hotkey}
+          aria-label={L("Atajo de mira", "Crosshair hotkey")}
+          onChange={(e) => onGaming({ crosshair: { hotkey: e.target.value } })} />
+      </Row>
+    </Card>
+
     {status.groups.map((g) => {
       const tweaks = status.tweaks.filter((t) => t.group === g.id);
       const safeIds = tweaks.filter((t) => !t.gated && t.recommended && t.state === "off").map((t) => t.id);
@@ -179,6 +572,13 @@ export function Gaming({ es }: { es: boolean }) {
               {t.reboot !== "none" ? <span className="gaming-badge">{t.reboot === "restart" ? L("requiere reinicio", "needs restart") : L("requiere re-login", "needs sign-out")}</span> : null}
             </div>
             {es && t.note_es ? <p className="card-note">⚠ {t.note_es}</p> : null}
+            {t.detail ? <details className="gaming-detail">
+              <summary>{L("¿Qué hace exactamente?", "What exactly does it do?")}</summary>
+              <p className="card-note">{es ? t.detail[0] : t.detail[1]}</p>
+              {t.effects.length ? <div className="gaming-badges">
+                {t.effects.map((e) => <span key={e} className="gaming-badge">{e}</span>)}
+              </div> : null}
+            </details> : null}
             {t.error ? <p className="card-note">{L("Error", "Error")}: {t.error}</p> : null}
             <div className="gaming-actions">
               {(t.state === "off" || t.state === "failed") ? (

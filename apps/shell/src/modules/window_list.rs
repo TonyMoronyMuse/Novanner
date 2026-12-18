@@ -6,7 +6,7 @@
 //! the window pictures give way to a small player (the cover, the song, its
 //! bars and the buttons), with the ✕ beside the app's name.
 
-use norbanner_core::geom::Rect;
+use norbanner_core::geom::{thumbnail_panel_width, window_row_layout, Rect, WindowRowMode};
 
 use crate::{
     actions::Action,
@@ -72,8 +72,15 @@ pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
     let base = if solo_texto(ui) {
         300.0
     } else if solo_miniatura(ui) {
-        // Just the picture (and the close button over its corner).
-        136.0 * (t.bar_inner / 44.0) + t.padding.medium * 2.0 + t.spacing.small
+        // The picture plus a reserved close column on the right: the ✕
+        // sits beside the thumbnail, vertically centred, always visible.
+        thumbnail_panel_width(
+            thumb_size(ui).0,
+            t.bar_inner * 0.6,
+            t.padding.medium,
+            t.padding.small,
+            t.spacing.medium,
+        )
     } else if horizontal {
         310.0
     } else {
@@ -186,32 +193,30 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
             pal.on_surface,
             Action::FocusWindow(hwnd),
         );
-        // Close button at the row's end, pushed after the row so it wins
-        // the click.
+        // Row layout shared with the geometry tests: the close button is
+        // at the row's right edge, vertically centred, in every mode —
+        // in thumbnail mode the panel reserved its column, so it never
+        // hides under the picture (the old bug: painted before it).
         let close_side = t.bar_inner * 0.6;
-        let close = Rect::new(
-            row.right() - close_side - (row.h - close_side) / 2.0,
-            row.y + (row.h - close_side) / 2.0,
+        let mode = if texto {
+            WindowRowMode::Text
+        } else if miniatura {
+            WindowRowMode::Thumbnail
+        } else {
+            WindowRowMode::Both
+        };
+        let (thumb, close, title_rect) = window_row_layout(
+            mode,
+            row,
+            tw,
+            th,
             close_side,
-            close_side,
+            t.padding.medium,
+            t.padding.small,
+            t.spacing.medium,
+            t.spacing.small,
         );
-        ui.icon_button(
-            close,
-            icons::CLOSE,
-            close_side * 0.6,
-            0.0,
-            None,
-            if hovered || is_front {
-                pal.on_surface
-            } else {
-                pal.on_surface_variant.with_alpha(0.6)
-            },
-            Action::CloseWindow(hwnd),
-        );
-        // The window's picture, or the app's icon until there is one (and
-        // for minimized windows, which cannot draw themselves). In
-        // `texto` mode there is no picture: the title takes the row.
-        let thumb = Rect::new(row.x + t.padding.medium, row.y + (row.h - th) / 2.0, tw, th);
+        // Paint order: row, thumbnail, title, and the ✕ last of all.
         if !texto {
         match ui.state.previews.get(&hwnd) {
             Some((key, image)) => {
@@ -241,19 +246,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
             title.clone_from(&name);
         }
         if !miniatura {
-            let text_x = if texto {
-                row.x + t.padding.medium
-            } else {
-                thumb.right() + t.spacing.medium
-            };
             ui.p.text(
                 &title,
-                Rect::new(
-                    text_x,
-                    row.y + t.padding.small,
-                    close.x - text_x - t.spacing.small,
-                    row.h - t.padding.small * 2.0,
-                ),
+                title_rect,
             TextStyle::new(t.font.smaller)
                 .weight(if is_front { 600.0 } else { 400.0 })
                 .wrap(),
@@ -264,6 +259,22 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
                 },
             );
         }
+        // The ✕, always visible (the panel itself is already hover-only;
+        // hover-only on top of that would be undiscoverable). Registered
+        // after the row so it wins the click; its hitbox is a touch
+        // larger than the painted circle, without reaching the thumbnail.
+        let close_hovered = ui.hovered(close);
+        let (background, ink) = if close_hovered {
+            (pal.error_container, pal.error)
+        } else if hovered || is_front {
+            (pal.surface_container_high, pal.on_surface)
+        } else {
+            (pal.surface_container_high, pal.on_surface_variant.with_alpha(0.6))
+        };
+        ui.p.rect(close, close_side / 2.0, background);
+        ui.click(close.inset(-3.0), Action::CloseWindow(hwnd));
+        let (cx, cy) = close.center();
+        ui.p.icon(icons::CLOSE, cx, cy, close_side * 0.6, 0.0, ink);
         y += row_h;
     }
 }

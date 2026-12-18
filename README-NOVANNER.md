@@ -5,13 +5,13 @@ pantalla, barra vertical, paneles, escritorio propio con widgets y plugins
 web/nativos — con la identidad de TonyMorony: la **V** azul eléctrico de
 Nova Vega y el punto rojo de Tony.
 
-**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) de
-NobodyNot543** (licencia MIT, atribución conservada en `LICENSE` y en los
+**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) 0.2.7
+de NobodyNot543** (licencia MIT, atribución conservada en `LICENSE` y en los
 créditos de Configuración → Acerca de). Novanner es un proyecto aparte:
 no es el Norbanner original ni lo reemplaza.
 
-**Rendimiento / Gaming (0.2.0)** está basado en
-[Bear Performance](https://github.com/Saayk/bear-performance) de Bear
+**Rendimiento / Gaming** está basado en
+[Bear Performance](https://github.com/Saayk/bear-performance) 0.5.3 de Bear
 Client y Saayk (licencia MIT, atribución en
 `crates/novanner-performance/LICENSE-BEAR` y en Acerca de), integrado
 desde el código fuente revisado: sin autoactualización, sin cuentas, sin
@@ -22,7 +22,32 @@ lista cerrada. El historial se guarda en
 `%APPDATA%\Novanner\performance\performance.sqlite` antes de escribir
 ningún valor.
 
-## Qué trae
+## Qué trae la 0.3.0
+
+- **Norbanner 0.2.7**: Win+1…9 sin congelar, esquina superior derecha
+  cierra maximizadas, sliders de borde con reposo, Win sin flash de
+  Inicio, centro de control que cierra al salir el puntero, Configuración
+  cristal oscuro con brillo del tema, Star Play HUD/TV antigua, sin
+  iconos dobles en el escritorio (los de Windows se ocultan guardando su
+  estado en `%LOCALAPPDATA%\Novanner\desktop-icons-original` y vuelven al
+  cerrar, también tras un cierre inesperado), cambio de ventana que
+  insiste y esquinas maximizadas que siguen la curva del marco.
+- **Bear Performance 0.5.3**: perfiles (4 generales + 12 por juego, con
+  consejos y su fuente como texto), análisis de tu PC, explicaciones
+  completas por tweak, cautelas de portátil/anti-cheat, DSCP opt-in
+  (apagado por defecto), añadir juegos (.exe/.lnk/carpeta, arrastrar y
+  soltar, app abierta), botón «Apagar Gaming» y el arreglo SCM
+  (`sc.exe config`) para claves de servicio protegidas. Sin
+  actualizador, sin Discord/Bear Client, sin descargas ni lanzamiento
+  por launcher. La Integridad de memoria (VBS/HVCI) nunca va en un
+  perfil: solo individual con candado.
+- **Contador de FPS** (ETW, sin inyección; un UAC al activar) y **mira**
+  (crosshair), ambos apagados por defecto, dibujados por el shell.
+- **Papelera**: vaciar desde su menú con `SHEmptyRecycleBinW` y el icono
+  vacía/llena se actualiza en vivo (caché GPU invalidada).
+- **Equis de miniatura**: visible a la derecha, centrada en vertical, en
+  los tres modos de vista previa.
+
 
 Todo lo que traía Norbanner ft TonyMorony hasta su ft.17: plugins web
 (HTML/JS en tarjetas WebView2), plugin *Aplicación* nativo, página web
@@ -72,7 +97,7 @@ cargo xwin build --release -p novanner -p novanner-settings -p novanner-performa
 makensis installer-novanner/installer.nsi
 ```
 
-Genera `Novanner-by-TonyMorony_0.2.0_x64-setup.exe` en la raíz, sin
+Genera `Novanner-by-TonyMorony_0.3.0_x64-setup.exe` en la raíz, sin
 firmar (SmartScreen puede avisar).
 
 ## Licencia

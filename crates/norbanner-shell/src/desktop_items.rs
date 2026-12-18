@@ -172,6 +172,27 @@ pub fn recycle_bin_empty() -> Option<bool> {
         .map(|()| info.i64NumItems <= 0)
 }
 
+/// Empties the Recycle Bin (all drives) with SHEmptyRecycleBinW: our own
+/// entry, not Explorer's context-menu verb invoked from the desktop layer
+/// (WS_EX_NOACTIVATE), whose confirmation could be born behind everything
+/// and whose failure was invisible. The caller confirms first, so no
+/// SHERB_NOCONFIRMATION dialog of Windows' own; the progress UI stays
+/// visible (no SHERB_NOPROGRESSUI). Owner is None, never the desktop
+/// layer. Blocks: call it on a worker thread. Returns the HRESULT.
+pub fn empty_recycle_bin() -> i32 {
+    use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION};
+    // SAFETY: documented shell call; null root = every drive's bin.
+    let result = unsafe {
+        SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION)
+    };
+    let hr = match &result {
+        Ok(()) => 0,
+        Err(e) => e.code().0,
+    };
+    crate::log::line(&format!("empty recycle bin: HRESULT {hr:#010x}"));
+    hr
+}
+
 /// Everything the desktop shows, the Recycle Bin first, then by name.
 #[must_use]
 pub fn list() -> Vec<DesktopItem> {
@@ -296,7 +317,8 @@ pub fn open(id: &str) {
     } else {
         id.to_string()
     };
-    let _ = crate::launcher::open(&target);
+    // The desktop's thread must not wait for the app to start.
+    crate::launcher::open_detached(&target);
 }
 
 /// Opens File Explorer with the item selected.
