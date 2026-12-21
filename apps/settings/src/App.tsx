@@ -214,6 +214,9 @@ export function App() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateHidden, setUpdateHidden] = useState(false);
   const [checking, setChecking] = useState<"idle" | "checking" | "current" | "failed">("idle");
+  // 0.6.1: el motivo real cuando buscar actualizaciones falla (p. ej.
+  // «aún no hay versiones publicadas»), no un genérico.
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [installFailed, setInstallFailed] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -285,9 +288,10 @@ export function App() {
 
   const checkForUpdate = useCallback(() => {
     setChecking("checking");
+    setCheckError(null);
     checkUpdate()
       .then((info) => { setUpdate(info); setChecking(info ? "idle" : "current"); })
-      .catch(() => setChecking("failed"));
+      .catch((error) => { setChecking("failed"); setCheckError(String(error)); });
   }, []);
 
   useEffect(() => {
@@ -1205,7 +1209,7 @@ export function App() {
           <Toggle label={t.autoUpdate} checked={config.general.autoUpdate}
             onChange={(autoUpdate) => change({ general: { autoUpdate } })} />
         </SubRow>
-        <Row label={t.checkNow} hint={checking === "checking" ? t.checking : checking === "current" ? t.upToDate : checking === "failed" ? t.checkFailed : undefined}>
+        <Row label={t.checkNow} hint={checking === "checking" ? t.checking : checking === "current" ? t.upToDate : checking === "failed" ? (checkError ?? t.checkFailed) : undefined}>
           <button type="button" className="tonal-button" disabled={checking === "checking"} onClick={checkForUpdate}>{t.checkNow}</button>
         </Row>
       </Card>

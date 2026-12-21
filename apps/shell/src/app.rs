@@ -7078,15 +7078,28 @@ impl App {
         }
         self.state.clock = clock;
         // The Recycle Bin icon follows empty vs full live, wherever it
-        // shows (desktop, bar, launcher): polled here once a second
-        // unconditionally — desk_second alone missed it when the
-        // desktop layer was off — and a flip repaints every surface
-        // at once, not only when the new icon lands.
-        if self.state.icons.refresh_recycle_bin() {
+        // shows (desktop, bar, launcher): polled here once a second —
+        // desk_second alone missed it when the desktop layer was off —
+        // and a flip repaints every surface at once, not only when the
+        // new icon lands. 0.6.1: skipped while every screen is in
+        // full-screen hide and every desktop is covered, when no
+        // surface can show the icon; the first second after leaving
+        // full screen polls again, so the flip is never stale on screen.
+        let recycle_visible = self.screens.iter().any(|s| !s.is_fullscreen)
+            || self.desks.iter().any(|d| !d.covered || d.raised())
+            || self.screens.iter().any(|s| s.launcher.wanted);
+        if recycle_visible && self.state.icons.refresh_recycle_bin() {
             self.mark_all_dirty();
         }
         self.desk_second(minute_changed);
-        let battery = system::battery();
+        // 0.6.1: the battery level moves slowly; asking Windows every
+        // second bought nothing. Every five seconds (and at once while
+        // the plug animation is up, so plugging in still reacts fast).
+        let battery = if clock.second % 5 == 0 || self.state.plug.is_some() {
+            system::battery()
+        } else {
+            self.state.battery
+        };
         if battery != self.state.battery {
             if let (Some(before), Some(after)) = (self.state.battery, battery)
                 && before.charging != after.charging

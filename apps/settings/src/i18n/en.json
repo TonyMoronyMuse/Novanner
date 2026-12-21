@@ -346,7 +346,7 @@
   "hideInFullscreen": "Hide frame and bar in full screen",
   "hideInFullscreenHint": "When a video or game is full screen on a monitor, Novanner's frame and bar hide on that monitor only and come back when you leave full screen.",
   "pluginsFtTitle": "Plugins de Novanner",
-  "pluginsFtHint": "Web widgets in Novanner. Drop a folder with manifest.json and index.html into the plugins folder and it appears here and in the desktop editor, no restart. Each placed card is an independent instance with its own settings.",
+  "pluginsFtHint": "Web widgets in Novanner. Drop a folder with manifest.json and index.html into the plugins folder and it appears here and in the desktop editor, no restart. Each placed card is an independent instance with its own settings. Web page widgets share one session (cookies and logins), like tabs in one browser: that keeps Novanner's process count much lower.",
   "pluginsFtNone": "No plugins installed yet.",
   "pluginsFtAdd": "Add to desktop",
   "pluginsFtAddAnother": "Add another",

@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.6.1: un solo entorno WebView2 (menos procesos), CPU en reposo, actualizaciones GitHub Releases.
 ; 0.6.0: editor de mira tipo Illustrator (lienzo, herramientas, nodos Bezier, SVG).
 ; 0.5.5: servicio de restauracion deshabilitado detectado y reparable + bat certificado corregido.
 ; 0.5.4: widgets web cargan de nuevo (regresion 0.5.3) + firma TonyMorony and Muse.
@@ -28,15 +29,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.6.0"
+!define VERSION "0.6.1"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.6.0_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.6.1_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.6.0.0"
+VIProductVersion "0.6.1.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -182,6 +183,12 @@ Section "Instalar"
   ; Carpetas de datos del ft: ya viven en Novanner (con respaldo dentro).
   RMDir /r "$APPDATA\NorbannerFtTonyMorony"
   RMDir /r "$LOCALAPPDATA\NorbannerFtTonyMorony"
+
+  ; 0.6.1: instalacion silenciosa (actualizacion desde la app): no hay
+  ; pagina final con casilla, asi que el shell se vuelve a abrir aqui.
+  ${If} ${Silent}
+    Exec '"$INSTDIR\novanner.exe"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

@@ -12,6 +12,7 @@ mod fonts;
 mod performance;
 mod plugins;
 mod plugins_ft;
+mod updater;
 mod wallpapers;
 
 use std::{
@@ -32,7 +33,6 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindowBuilder,
     WindowEvent, window::Color,
 };
-use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The shell is installed next to this app.
 fn shell_exe() -> io::Result<PathBuf> {
@@ -281,26 +281,22 @@ async fn set_autostart(enabled: bool) -> Result<(), String> {
 
 /// The update found by the last check, kept until the user installs it.
 #[derive(Default)]
-struct PendingUpdate(Mutex<Option<Update>>);
+struct PendingUpdate(Mutex<Option<updater::Release>>);
 
 /// Asks GitHub Releases for a newer version; returns it, if any. Only runs
 /// while Settings is open: the shell itself never touches the network.
+/// Errors come back in Spanish, ready to show («aún no hay versiones
+/// publicadas» while the repo has no release yet).
 #[tauri::command]
 async fn check_update(
-    app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
-    let update = app
-        .updater()
-        .map_err(|error| error.to_string())?
-        .check()
-        .await
-        .map_err(|error| error.to_string())?;
-    let info = update.as_ref().map(|update| UpdateInfo {
-        version: update.version.clone(),
-        notes: update.body.clone().filter(|notes| is_release_page(notes)),
+    let release = updater::check(env!("CARGO_PKG_VERSION")).await?;
+    let info = release.as_ref().map(|release| UpdateInfo {
+        version: release.version.clone(),
+        notes: release.notes.clone(),
     });
-    *pending.0.lock().map_err(|error| error.to_string())? = update;
+    *pending.0.lock().map_err(|error| error.to_string())? = release;
     Ok(info)
 }
 
@@ -308,7 +304,7 @@ async fn check_update(
 #[derive(Serialize)]
 struct UpdateInfo {
     version: String,
-    /// The release page, when the manifest points at one.
+    /// The release page on GitHub, for «Novedades».
     notes: Option<String>,
 }
 
@@ -319,12 +315,10 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://example.invalid/novanner/releases/";
-
-/// The update manifest is not signed (only the installer is), so the only
-/// link it may open is a release page of this repository.
+/// The only link the update card may open is a release page of our repo.
 fn is_release_page(url: &str) -> bool {
-    url.starts_with(RELEASES) && !url.contains(char::is_whitespace)
+    url.starts_with(&format!("https://github.com/{}/releases/", updater::REPO))
+        && !url.contains(char::is_whitespace)
 }
 
 #[tauri::command]
@@ -640,31 +634,25 @@ async fn logo_preview(path: String) -> Option<String> {
     .flatten()
 }
 
-/// Downloads the signed installer and runs it; the installer stops the shell,
-/// replaces both apps and starts the shell again. This process exits.
+/// Downloads the signed installer, verifies hash and signer, runs it in
+/// silence; the installer stops the shell, replaces both apps and starts
+/// the shell again. This process is closed by the installer.
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<(), String> {
     // Cloned, not taken: if the download fails the user can try again.
-    let update = pending
+    let release = pending
         .0
         .lock()
         .map_err(|error| error.to_string())?
         .clone()
         .ok_or("no hay ninguna actualización pendiente")?;
-    let mut downloaded = 0u64;
-    update
-        .download_and_install(
-            |chunk, total| {
-                downloaded += chunk as u64;
-                let _ = app.emit("update-progress", Progress { downloaded, total });
-            },
-            || {},
-        )
-        .await
-        .map_err(|error| error.to_string())
+    updater::download_and_install(&release, |downloaded, total| {
+        let _ = app.emit("update-progress", Progress { downloaded, total });
+    })
+    .await
 }
 
 /// The argument the shell starts this app with for a background update.
@@ -679,37 +667,29 @@ async fn install_now(app: AppHandle) {
     let tell = |what: &str| {
         let _ = shell_link::send(&format!("update {what}"));
     };
-    let found = match app
-        .updater_builder()
-        .timeout(Duration::from_secs(60))
-        .restart_after_install(false)
-        .build()
-    {
-        Ok(updater) => updater.check().await.ok().flatten(),
-        Err(_) => None,
-    };
+    let found = updater::check(env!("CARGO_PKG_VERSION"))
+        .await
+        .ok()
+        .flatten();
     match found {
-        Some(update) => {
-            let mut got: u64 = 0;
+        Some(release) => {
             let mut shown = -1_i64;
-            let result = update
-                .download_and_install(
-                    |chunk, total| {
-                        got += chunk as u64;
-                        if let Some(total) = total.filter(|&total| total > 0) {
-                            let percent = (got * 100 / total) as i64;
-                            if percent != shown {
-                                shown = percent;
-                                tell(&format!("progress {:.2}", got as f64 / total as f64));
-                            }
-                        }
-                    },
-                    || tell("installing"),
-                )
-                .await;
-            if let Err(error) = result {
-                eprintln!("novanner-settings: actualización: {error}");
-                tell("failed");
+            let result = updater::download_and_install(&release, |got, total| {
+                if let Some(total) = total.filter(|&total| total > 0) {
+                    let percent = (got * 100 / total) as i64;
+                    if percent != shown {
+                        shown = percent;
+                        tell(&format!("progress {:.2}", got as f64 / total as f64));
+                    }
+                }
+            })
+            .await;
+            match result {
+                Ok(()) => tell("installing"),
+                Err(error) => {
+                    eprintln!("novanner-settings: actualización: {error}");
+                    tell("failed");
+                }
             }
         }
         None => tell("failed"),
@@ -730,28 +710,26 @@ async fn update_in_background(app: AppHandle) {
             return;
         }
     };
-    let found = match app.updater_builder().timeout(Duration::from_secs(60)) {
-        // The installer starts the shell again; this app need not come back.
-        builder if config.general.check_updates => {
-            match builder.restart_after_install(false).build() {
-                Ok(updater) => updater.check().await.ok().flatten(),
-                Err(_) => None,
-            }
-        }
-        _ => None,
+    let found = if config.general.check_updates {
+        updater::check(env!("CARGO_PKG_VERSION"))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
     };
     // Opening Settings meanwhile lands in this process (single instance):
     // then it stays as the user's Settings, which shows the update itself,
     // and installing must not close it under them.
     let window_opened = || app.get_webview_window("main").is_some();
     match found.filter(|_| !window_opened()) {
-        Some(update) if config.general.auto_update => {
-            if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
+        Some(release) if config.general.auto_update => {
+            if let Err(error) = updater::download_and_install(&release, |_, _| {}).await {
                 eprintln!("novanner-settings: actualización: {error}");
             }
         }
-        Some(update) => {
-            let _ = shell_link::send(&format!("update available {}", update.version));
+        Some(release) => {
+            let _ = shell_link::send(&format!("update available {}", release.version));
         }
         None => {}
     }
@@ -943,7 +921,6 @@ fn main() {
                 show_window(app);
             }
         }))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
         .setup(move |app| {
             if install {

@@ -87,7 +87,7 @@ use windows::{
 };
 use wry::{
     MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Rect as WryRect, WebContext, WebView,
-    WebViewBuilder, WebViewExtWindows,
+    WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -98,6 +98,13 @@ use wry::{
 /// pixels): the shell draws the plugin's name there and dragging it moves
 /// the widget; the web view covers the rest.
 pub const GRIP: f32 = 24.0;
+
+/// 0.6.1: browser arguments for the single shared WebView2 environment.
+/// Every webview in the environment must pass the SAME arguments or
+/// WebView2 refuses to share it. wry's default also disables
+/// `msSmartScreenProtection`; we deliberately do not: only the mini-menu
+/// features stay off, no security feature is weakened.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
 /// Height of a `tipo: "web"` plugin's control bar (logical pixels).
 /// 0.5.1: the bar floats OVER the page (the page always takes the
@@ -683,9 +690,16 @@ fn register_class() {
 pub struct PluginHost {
     inicio: Instant,
     views: Vec<View>,
-    /// Persistent WebView2 profiles for `tipo: "web"` pages, one per
-    /// plugin id, kept alive as long as the host.
-    contexts: HashMap<String, WebContext>,
+    /// 0.6.1: ONE WebView2 environment/profile for every plugin webview
+    /// (web pages, their control bars and HTML plugins). Each separate
+    /// environment spawns its own browser/GPU/network/storage/crashpad
+    /// processes — Tony's Task Manager showed two full sets (16
+    /// processes). The profile folder is the one `tipo: "web"` pages
+    /// already used (`webview/pagina-web`), so existing logins survive;
+    /// control bars and HTML plugins keep no session of their own worth
+    /// keeping. Consequence, documented in Settings: web widgets share
+    /// one session/cookies, like tabs of one browser.
+    context: Option<WebContext>,
     manifests: Vec<Manifest>,
     scanned: Option<Instant>,
     tema_json: String,
@@ -712,7 +726,7 @@ impl PluginHost {
         Self {
             inicio: Instant::now(),
             views: Vec::new(),
-            contexts: HashMap::new(),
+            context: None,
             manifests: Vec::new(),
             scanned: None,
             tema_json: String::new(),
@@ -1359,6 +1373,19 @@ impl PluginHost {
         }
     }
 
+    /// The one shared WebView2 context (see `context` field). The folder
+    /// is the profile web pages already used before 0.6.1, so their
+    /// logins/sessions are preserved exactly where they were.
+    fn shared_context(&mut self) -> &mut WebContext {
+        self.context.get_or_insert_with(|| {
+            let profile = norbanner_config::data_dir()
+                .join("webview")
+                .join("pagina-web");
+            let _ = fs::create_dir_all(&profile);
+            WebContext::new(Some(profile))
+        })
+    }
+
     fn create(&mut self, manifest: &Manifest, want: &Desired, tema_json: &str) -> Option<View> {
         register_class();
         let (x, y, w, h) = want.rect;
@@ -1419,25 +1446,6 @@ impl PluginHost {
             let sender_fin = self.outbox.clone();
             let plugin_fin = manifest.id.clone();
             let instancia_fin = instancia.clone();
-            // 0.5.3: every web control bar shares ONE WebView2
-            // environment/profile under Novanner's data dir (before,
-            // each bar fell back to WebView2's default folder next
-            // to the exe). The bar HTML keeps no storage of its own
-            // (config travels over the bridge), so nothing is lost;
-            // HTML plugins keep their previous behaviour untouched.
-            let builder = if manifest.es_web() {
-                let profile = norbanner_config::data_dir()
-                    .join("webview")
-                    .join("controles");
-                let _ = fs::create_dir_all(&profile);
-                let context = self
-                    .contexts
-                    .entry("\u{0}controles-web".to_string())
-                    .or_insert_with(|| WebContext::new(Some(profile)));
-                WebViewBuilder::new_with_web_context(context)
-            } else {
-                WebViewBuilder::new()
-            };
             // 0.5.4: born VISIBLE like 0.5.2. `with_visible(false)`
             // creates the WebView2 child window without WS_VISIBLE
             // and SetIsVisible alone never shows it again — the
@@ -1446,6 +1454,12 @@ impl PluginHost {
             let sender_cara = self.outbox.clone();
             let plugin_cara = manifest.id.clone();
             let instancia_cara = instancia.clone();
+            // 0.6.1: control bars, HTML plugins and web pages all share
+            // the ONE WebView2 environment (see `shared_context`), so
+            // Windows runs a single browser/GPU/network/storage set
+            // instead of one per profile folder.
+            let builder = WebViewBuilder::new_with_web_context(self.shared_context())
+                .with_additional_browser_args(BROWSER_ARGS);
             let built = builder
                 .with_transparent(true)
                 .with_html(html)
@@ -1510,14 +1524,6 @@ impl PluginHost {
             zoom = config["zoom"].as_f64().unwrap_or(manifest.zoom);
             zoom = zoom.clamp(25.0, 300.0);
             barra_visible = config["barraVisible"].as_bool().unwrap_or(true);
-            let profile = norbanner_config::data_dir()
-                .join("webview")
-                .join(&manifest.id);
-            let _ = fs::create_dir_all(&profile);
-            let context = self
-                .contexts
-                .entry(manifest.id.clone())
-                .or_insert_with(|| WebContext::new(Some(profile)));
             let sender = self.outbox.clone();
             let plugin = manifest.id.clone();
             let instancia_pagina = instancia.clone();
@@ -1529,7 +1535,8 @@ impl PluginHost {
             let instancia_fin = instancia.clone();
             // Born visible (see the control bar above): loading
             // first, suspension only after this load finishes.
-            let built = WebViewBuilder::new_with_web_context(context)
+            let built = WebViewBuilder::new_with_web_context(self.shared_context())
+                .with_additional_browser_args(BROWSER_ARGS)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
                 .with_navigation_handler(navegacion)

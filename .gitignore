@@ -8,3 +8,9 @@ ejemplos/**
 plan.md
 FIRMA-DE-CODIGO.md
 .tools/
+# Instaladores y certificado: se publican como assets de la release, no en git
+/Novanner-by-TonyMorony_*_x64-setup.exe
+/Instalar-certificado-TonyMorony.bat
+/TonyMorony-and-Muse.cer
+*.key
+*.pem

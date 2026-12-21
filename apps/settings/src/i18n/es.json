@@ -346,7 +346,7 @@
   "hideInFullscreen": "Ocultar marco y barra en pantalla completa",
   "hideInFullscreenHint": "Cuando un video o juego está en pantalla completa en un monitor, el marco y la barra de Novanner se esconden solo en ese monitor y regresan al salir.",
   "pluginsFtTitle": "Plugins de Novanner",
-  "pluginsFtHint": "Widgets web de Novanner. Suelta una carpeta con manifest.json e index.html en la carpeta de plugins y aparecerá aquí y en el editor del escritorio, sin reiniciar. Cada tarjeta colocada es una instancia independiente con su propia configuración.",
+  "pluginsFtHint": "Widgets web de Novanner. Suelta una carpeta con manifest.json e index.html en la carpeta de plugins y aparecerá aquí y en el editor del escritorio, sin reiniciar. Cada tarjeta colocada es una instancia independiente con su propia configuración. Los widgets de página web comparten una sola sesión (cookies e inicios de sesión), como pestañas de un mismo navegador: así Novanner usa muchos menos procesos.",
   "pluginsFtNone": "No hay plugins instalados todavía.",
   "pluginsFtAdd": "Agregar al escritorio",
   "pluginsFtAddAnother": "Agregar otro",
