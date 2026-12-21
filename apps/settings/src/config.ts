@@ -332,6 +332,7 @@ export interface PerfGame {
 }
 export interface PerfProfile {
   id: string; kind: "general" | "game"; name: string; es: string; en: string;
+  whyEs: string; whyEn: string;
   tweaks: string[]; optional: string[]; gated: string[]; effects: string[];
   advice: { es: string; en: string; source: string }[];
   applied: boolean; appliedIds: string[]; remembered: string[];

@@ -6,6 +6,48 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.6.5] — Novanner by TonyMorony
+
+### Español
+
+- **Barra de controles web suave, con antialiasing**: la barra con
+  tema de la 0.6.4 se veía pixelada porque GDI dibuja las píldoras
+  sin antialiasing y las esquinas redondeadas eran una región de
+  ventana dentada. Ahora botones, hamburguesa y pozo de la dirección
+  se dibujan con GDI+ en modo AntiAlias y las esquinas del popup las
+  redondea DWM; mismo tema activo, misma función. Y el botón ☰ deja
+  de parpadear: la barra quieta ya no repinta en ciclo (layout con
+  firma, sin churn de z-order entre tarjetas) y el dibujo va con
+  doble buffer.
+- **Perfil «Recomendado por Nova» en Rendimiento/Gaming →
+  Optimizar**: siete ajustes que ayudan de verdad y son reversibles
+  (plan de energía, Modo Juego, grabación de fondo fuera, juegos en
+  ventana con latencia de pantalla completa, ratón 1:1, prioridad
+  al primer plano y HAGS), con el porqué de cada uno y una sección
+  honesta de lo que Nova no incluye (VBS/HVCI, purga de standby,
+  DNS, servicios a lo loco, temporizadores, Nagle/NetworkThrottling)
+  y por qué. Se aplica y restaura como los demás perfiles, con
+  historial y punto de restauración.
+
+### English
+
+- **Smooth web control bar with antialiasing**: the themed 0.6.4 bar
+  looked pixelated because GDI draws pills without antialiasing and
+  the rounded corners were a jagged window region. Buttons, the
+  hamburger and the address well now draw with GDI+ AntiAlias and
+  DWM rounds the popup corners; same active theme, same function.
+  The ☰ button also stops flickering: a still bar no longer repaints
+  in a cycle (signature-gated layout, no z-order churn between
+  cards) and drawing is double-buffered.
+- **"Recommended by Nova" profile in Performance/Gaming →
+  Optimize**: seven tweaks that genuinely help and are reversible
+  (power plan, Game Mode, background recording off, windowed games
+  with fullscreen latency, 1:1 mouse, foreground priority and
+  HAGS), with why each one is in and an honest section on what Nova
+  leaves out (VBS/HVCI, standby purge, DNS, wholesale service
+  disabling, timers, Nagle/NetworkThrottling) and why. Applies and
+  restores like the other profiles, with history and restore point.
+
 ## [0.5.5] — Novanner by TonyMorony
 
 ### Español

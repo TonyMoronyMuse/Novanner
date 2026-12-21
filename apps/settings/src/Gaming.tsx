@@ -740,6 +740,10 @@ export function Gaming({ es, gaming, onGaming }: {
                 {p.effects.map((e) => <span key={e} className="gaming-badge">{e}</span>)}
               </div>
               <p className="card-note">{p.tweaks.map(tweakName).join(" · ")}</p>
+              {(es ? p.whyEs : p.whyEn) ? <details className="gaming-detail">
+                <summary>{L("Por qué entra cada ajuste (y qué no incluye Nova)", "Why each tweak is in (and what Nova leaves out)")}</summary>
+                <p className="card-note" style={{ whiteSpace: "pre-line" }}>{es ? p.whyEs : p.whyEn}</p>
+              </details> : null}
               {p.optional.length ? <div className="gaming-optionals">
                 <p className="card-note gaming-optionals-title">{L("Opcionales (solo si los marcas):", "Optional (only if you tick them):")}</p>
                 <div className="gaming-optionals-grid">

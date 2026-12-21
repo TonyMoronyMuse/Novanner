@@ -64,10 +64,11 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_CENTER, DT_SINGLELINE,
-            DT_VCENTER, DeleteObject, DrawTextW, FillRect, InvalidateRect, PS_SOLID, RoundRect,
-            RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SelectObject, SetBkColor,
-            SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+            CreateRoundRectRgn, CreateSolidBrush, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+            DeleteObject, DrawTextW, FillRect, InvalidateRect, PS_SOLID, RoundRect,
+            RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SRCCOPY, SelectObject,
+            SetBkColor, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -516,6 +517,9 @@ struct BarraWeb {
     ojo: HWND,
     aviso: HWND,
     firma: String,
+    /// 0.6.5: last layout signature; layout is a no-op while it
+    /// holds, so a still bar never repaints (Tony: el ☰ parpadeaba).
+    firma_layout: String,
     /// The bar was shown at least once (logged once per instance).
     anunciada: bool,
 }
@@ -687,6 +691,12 @@ thread_local! {
     static PROCESOS_BOTON: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     /// Web-bar buttons the pointer is over (hover fill).
     static BOTON_HOVER: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// 0.6.5: address-well geometry per bar popup (rect + radius in
+    /// popup client px), drawn antialiased behind the EDIT in
+    /// WM_ERASEBKGND; the EDIT sits inset inside it so its square
+    /// corners never poke past the rounded well.
+    static POZO_DIRECCION: RefCell<HashMap<isize, (RECT, i32)>> =
+        RefCell::new(HashMap::new());
 }
 
 /// The card overlay a window belongs to: itself, or its owner card
@@ -759,7 +769,9 @@ unsafe extern "system" fn boton_proc(
                         dwHoverTime: 0,
                     };
                     let _ = TrackMouseEvent(&mut track);
-                    let _ = InvalidateRect(Some(hwnd), None, true);
+                    // 0.6.5: sin erase — el owner-draw pinta fondo,
+                    // píldora y texto de una vez (doble buffer).
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
         }
@@ -769,7 +781,7 @@ unsafe extern "system" fn boton_proc(
             });
             // SAFETY: repainting our own button without the hover fill.
             unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, true);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
         _ => {}
@@ -818,18 +830,59 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
     // SAFETY: item.hDC/rcItem are valid for this message; every GDI
     // object made here is deleted before returning.
     unsafe {
-        let hdc = item.hDC;
-        let r = item.rcItem;
+        // 0.6.5: doble buffer — fondo, píldora AA y texto se componen
+        // en memoria y llegan a pantalla en un solo BitBlt; sin él
+        // cada repintado se veía por fases (parpadeo del ☰, Tony).
+        let destino = item.hDC;
+        let ancho = (item.rcItem.right - item.rcItem.left).max(1);
+        let alto = (item.rcItem.bottom - item.rcItem.top).max(1);
+        let mem = CreateCompatibleDC(Some(destino));
+        let bitmap = CreateCompatibleBitmap(destino, ancho, alto);
+        let (hdc, r, viejo_bitmap) = if !mem.is_invalid() && !bitmap.is_invalid() {
+            let viejo = SelectObject(mem, bitmap.into());
+            (
+                mem,
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: ancho,
+                    bottom: alto,
+                },
+                viejo,
+            )
+        } else {
+            (destino, item.rcItem, Default::default())
+        };
         // Corners first with the bar surface, then the pill.
         let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(colores.superficie)));
         let _ = FillRect(hdc, &r, fondo);
         let _ = DeleteObject(fondo.into());
-        let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(fill)));
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(rgb_a_colorref(edge)));
-        let old_brush = SelectObject(hdc, brush.into());
-        let old_pen = SelectObject(hdc, pen.into());
-        let radio = ((r.bottom - r.top) / 2).clamp(4, 14);
-        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio * 2, radio * 2);
+        // 0.6.5: píldora con antialiasing GDI+ (la RoundRect de GDI
+        // era la escalera que Tony veía pixelada); GDI solo de
+        // respaldo si GDI+ no arranca.
+        let radio = ((r.bottom - r.top) / 2).clamp(4, 20);
+        let suave = gdiplus_aa::rect_redondeado(
+            hdc.0,
+            (r.left, r.top, r.right, r.bottom),
+            radio as f32,
+            fill,
+            edge,
+        );
+        let (brush, pen, old_brush, old_pen) = if suave {
+            (
+                windows::Win32::Graphics::Gdi::HBRUSH::default(),
+                windows::Win32::Graphics::Gdi::HPEN::default(),
+                windows::Win32::Graphics::Gdi::HGDIOBJ::default(),
+                windows::Win32::Graphics::Gdi::HGDIOBJ::default(),
+            )
+        } else {
+            let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(fill)));
+            let pen = CreatePen(PS_SOLID, 1, COLORREF(rgb_a_colorref(edge)));
+            let old_brush = SelectObject(hdc, brush.into());
+            let old_pen = SelectObject(hdc, pen.into());
+            let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio * 2, radio * 2);
+            (brush, pen, old_brush, old_pen)
+        };
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
         // The control's own font (the theme family, set at creation).
@@ -859,10 +912,29 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
         if fuente.0 != 0 {
             SelectObject(hdc, old_font);
         }
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen.into());
-        let _ = DeleteObject(brush.into());
+        if !suave {
+            SelectObject(hdc, old_brush);
+            SelectObject(hdc, old_pen);
+            let _ = DeleteObject(pen.into());
+            let _ = DeleteObject(brush.into());
+        }
+        // 0.6.5: un solo volcado del doble buffer a pantalla.
+        if hdc != destino {
+            let _ = BitBlt(
+                destino,
+                item.rcItem.left,
+                item.rcItem.top,
+                ancho,
+                alto,
+                Some(hdc),
+                0,
+                0,
+                SRCCOPY,
+            );
+            SelectObject(hdc, viejo_bitmap);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(hdc);
+        }
     }
 }
 
@@ -979,17 +1051,49 @@ unsafe extern "system" fn plugin_proc(
         }
         WM_ERASEBKGND => {
             if NATIVAS.with(|n| n.borrow().contains(&(hwnd.0 as isize))) {
-                let superficie = COLORES.with(|c| c.borrow().superficie);
+                let colores = COLORES.with(|c| *c.borrow());
                 // SAFETY: painting our own background with theme colour.
                 unsafe {
-                    let hdc =
+                    let destino =
                         windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
                     let mut rect = RECT::default();
                     let _ =
                         windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &raw mut rect);
-                    let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(superficie)));
+                    // 0.6.5: doble buffer también aquí (superficie +
+                    // pozo en memoria, un BitBlt), sin frame a medias.
+                    let ancho = (rect.right - rect.left).max(1);
+                    let alto = (rect.bottom - rect.top).max(1);
+                    let mem = CreateCompatibleDC(Some(destino));
+                    let bitmap = CreateCompatibleBitmap(destino, ancho, alto);
+                    let (hdc, viejo_bitmap) = if !mem.is_invalid() && !bitmap.is_invalid() {
+                        (mem, SelectObject(mem, bitmap.into()))
+                    } else {
+                        (destino, Default::default())
+                    };
+                    let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(colores.superficie)));
                     FillRect(hdc, &rect, brush);
                     let _ = DeleteObject(brush.into());
+                    // 0.6.5: el pozo de la dirección, redondeado con
+                    // AA detrás del EDIT (antes el EDIT llevaba una
+                    // región dentada). Solo en el popup de la barra.
+                    if BARRA_VENTANA.with(|m| m.borrow().contains_key(&(hwnd.0 as isize)))
+                        && let Some((pozo, radio)) =
+                            POZO_DIRECCION.with(|p| p.borrow().get(&(hwnd.0 as isize)).copied())
+                    {
+                        gdiplus_aa::rect_redondeado(
+                            hdc.0,
+                            (pozo.left, pozo.top, pozo.right, pozo.bottom),
+                            radio as f32,
+                            colores.campo(),
+                            colores.borde,
+                        );
+                    }
+                    if hdc != destino {
+                        let _ = BitBlt(destino, 0, 0, ancho, alto, Some(hdc), 0, 0, SRCCOPY);
+                        SelectObject(hdc, viejo_bitmap);
+                        let _ = DeleteObject(bitmap.into());
+                        let _ = DeleteDC(hdc);
+                    }
                 }
                 return LRESULT(1);
             }
@@ -1027,6 +1131,194 @@ fn brush_de(rgb: u32) -> isize {
             unsafe { CreateSolidBrush(COLORREF(rgb_a_colorref(rgb))).0 as isize }
         })
     })
+}
+
+/// 0.6.5: antialiasing de verdad para la barra web. La 0.6.4 se veía
+/// «pixelada» (Tony) porque GDI `RoundRect` + pluma de 1 px no tiene
+/// antialiasing y las regiones de ventana (`CreateRoundRectRgn`) son
+/// una máscara binaria: cada curva era una escalera. Ahora las
+/// píldoras y el pozo de la dirección se dibujan con GDI+ en modo
+/// AntiAlias (la misma API plana que ya usa gaming_overlay.rs, sin
+/// dependencias nuevas) y las esquinas del popup las redondea DWM
+/// (`DWMWA_WINDOW_CORNER_PREFERENCE`), que compone con AA. El texto
+/// sigue con DrawTextW/ClearType y su font-linking para ☰ ⟳ ↗.
+/// Si GDI+ no arranca, se cae al dibujo GDI de la 0.6.4.
+mod gdiplus_aa {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    struct StartupInput {
+        version: u32,
+        debug_event_callback: *mut c_void,
+        suppress_background_thread: i32,
+        suppress_external_codecs: i32,
+    }
+
+    #[link(name = "gdiplus")]
+    unsafe extern "system" {
+        fn GdiplusStartup(
+            token: *mut usize,
+            input: *const StartupInput,
+            output: *mut c_void,
+        ) -> i32;
+        fn GdipCreateFromHDC(hdc: *mut c_void, graphics: *mut *mut c_void) -> i32;
+        fn GdipDeleteGraphics(graphics: *mut c_void) -> i32;
+        fn GdipSetSmoothingMode(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipSetPixelOffsetMode(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipCreatePath(fill_mode: i32, path: *mut *mut c_void) -> i32;
+        fn GdipDeletePath(path: *mut c_void) -> i32;
+        fn GdipAddPathArc(
+            path: *mut c_void,
+            x: f32,
+            y: f32,
+            width: f32,
+            height: f32,
+            start_angle: f32,
+            sweep_angle: f32,
+        ) -> i32;
+        fn GdipClosePathFigure(path: *mut c_void) -> i32;
+        fn GdipCreateSolidFill(argb: u32, brush: *mut *mut c_void) -> i32;
+        fn GdipDeleteBrush(brush: *mut c_void) -> i32;
+        fn GdipFillPath(graphics: *mut c_void, brush: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipCreatePen1(argb: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
+        fn GdipDeletePen(pen: *mut c_void) -> i32;
+        fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
+    }
+
+    fn arrancado() -> bool {
+        static TOKEN: OnceLock<bool> = OnceLock::new();
+        *TOKEN.get_or_init(|| {
+            let input = StartupInput {
+                version: 1,
+                debug_event_callback: std::ptr::null_mut(),
+                suppress_background_thread: 0,
+                suppress_external_codecs: 0,
+            };
+            let mut token = 0usize;
+            // SAFETY: arranque único para toda la vida del proceso;
+            // nunca se apaga (como hace el propio shell con D2D).
+            unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) == 0 }
+        })
+    }
+
+    /// Rounded rect with antialiased fill + 1px border, inset half a
+    /// pixel so the border sits inside `rect`. Colours are 0xRRGGBB.
+    /// Returns false if GDI+ is unavailable (caller falls back to GDI).
+    pub fn rect_redondeado(
+        hdc: *mut c_void,
+        rect: (i32, i32, i32, i32),
+        radio: f32,
+        fill: u32,
+        edge: u32,
+    ) -> bool {
+        if !arrancado() {
+            return false;
+        }
+        let (x, y, right, bottom) = rect;
+        let w = (right - x) as f32;
+        let h = (bottom - y) as f32;
+        if w < 2.0 || h < 2.0 {
+            return false;
+        }
+        let r = radio.clamp(0.0, (w.min(h) / 2.0).max(0.0));
+        let d = r * 2.0;
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        let (w, h) = (w - 1.0, h - 1.0);
+        // SAFETY: every GDI+ object made here is deleted before
+        // returning, on success and on failure alike.
+        unsafe {
+            let mut graphics: *mut c_void = std::ptr::null_mut();
+            if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
+                return false;
+            }
+            // SmoothingModeAntiAlias = 4, PixelOffsetModeHalf = 4.
+            GdipSetSmoothingMode(graphics, 4);
+            GdipSetPixelOffsetMode(graphics, 4);
+            let mut path: *mut c_void = std::ptr::null_mut();
+            let ok = GdipCreatePath(0, &mut path) == 0 && !path.is_null();
+            let mut hecho = false;
+            if ok {
+                let arcos = [
+                    (x, y, 180.0),
+                    (x + w - d, y, 270.0),
+                    (x + w - d, y + h - d, 0.0),
+                    (x, y + h - d, 90.0),
+                ];
+                let mut bien = true;
+                for (ax, ay, angulo) in arcos {
+                    bien &= GdipAddPathArc(path, ax, ay, d, d, angulo, 90.0) == 0;
+                }
+                bien &= GdipClosePathFigure(path) == 0;
+                if bien {
+                    let mut brush: *mut c_void = std::ptr::null_mut();
+                    if GdipCreateSolidFill(0xFF00_0000 | fill, &mut brush) == 0
+                        && !brush.is_null()
+                    {
+                        hecho = GdipFillPath(graphics, brush, path) == 0;
+                        GdipDeleteBrush(brush);
+                    }
+                    let mut pen: *mut c_void = std::ptr::null_mut();
+                    // UnitPixel = 2.
+                    if GdipCreatePen1(0xFF00_0000 | edge, 1.0, 2, &mut pen) == 0
+                        && !pen.is_null()
+                    {
+                        hecho &= GdipDrawPath(graphics, pen, path) == 0;
+                        GdipDeletePen(pen);
+                    } else {
+                        hecho = false;
+                    }
+                }
+                GdipDeletePath(path);
+            }
+            GdipDeleteGraphics(graphics);
+            hecho
+        }
+    }
+}
+
+/// 0.6.5: esquinas redondeadas compuestas por DWM (con AA) para el
+/// popup de la barra, en vez de la región dentada de la 0.6.4, y
+/// borde del color del tema. En Windows sin soporte (10) el atributo
+/// falla en silencio y las esquinas quedan rectas, sin romperse.
+fn esquinas_dwm(hwnd: HWND) {
+    let borde = COLORES.with(|c| c.borrow().borde);
+    // 0.6.5: aplicar solo si cambió (crear/tema); reafirmarlo en
+    // cada layout era churn de composición sin necesidad.
+    thread_local! {
+        static APLICADO: RefCell<HashMap<isize, u32>> = RefCell::new(HashMap::new());
+    }
+    let ya = APLICADO.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.get(&(hwnd.0 as isize)) == Some(&borde) {
+            true
+        } else {
+            a.insert(hwnd.0 as isize, borde);
+            false
+        }
+    });
+    if ya {
+        return;
+    }
+    // SAFETY: atributos sobre nuestra propia ventana popup.
+    unsafe {
+        // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2.
+        let preferencia: u32 = 2;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+            &raw const preferencia as *const core::ffi::c_void,
+            4,
+        );
+        // DWMWA_BORDER_COLOR = 34, COLORREF del tema.
+        let color: u32 = rgb_a_colorref(borde);
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+            &raw const color as *const core::ffi::c_void,
+            4,
+        );
+    }
 }
 
 fn register_class() {
@@ -1514,6 +1806,8 @@ impl PluginHost {
                         let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
                         let _ = RedrawWindow(Some(view.hwnd), None, None, flags);
                         if let Some(b) = &view.barra_web {
+                            // 0.6.5: el borde DWM sigue al tema nuevo.
+                            esquinas_dwm(b.ventana);
                             let _ = RedrawWindow(Some(b.ventana), None, None, flags);
                         }
                     }
@@ -2531,6 +2825,38 @@ fn sink_above_desk(view: &View) {
         if GetWindow(view.hwnd, GW_HWNDNEXT).ok() == Some(view.owner) {
             return;
         }
+        // 0.6.5: con varias tarjetas, entre este overlay y su capa
+        // quedan los overlays/popups de las demás (clase nuestra):
+        // ya está hundido. Antes eso caía al SetWindowPos de abajo
+        // en CADA sync, las tarjetas se reordenaban entre sí sin
+        // parar y el popup owned del ☰ repintaba en ciclo — el
+        // parpadeo que Tony veía en la 0.6.4.
+        {
+            let mut cursor = view.hwnd;
+            let mut solo_nuestras = false;
+            for _ in 0..64 {
+                let Some(siguiente) = GetWindow(cursor, GW_HWNDNEXT).ok() else {
+                    break;
+                };
+                if siguiente == view.owner {
+                    solo_nuestras = true;
+                    break;
+                }
+                let mut clase = [0u16; 32];
+                let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(
+                    siguiente,
+                    &mut clase,
+                );
+                if len <= 0 || String::from_utf16_lossy(&clase[..len as usize]) != "NovannerPlugin"
+                {
+                    break;
+                }
+                cursor = siguiente;
+            }
+            if solo_nuestras {
+                return;
+            }
+        }
         // Insert below whatever currently sits in front of the layer,
         // which lands the overlay directly in front of the layer. A
         // topmost neighbour (or none) means the top of the normal band.
@@ -2749,6 +3075,8 @@ fn crear_barra_web(
         NATIVAS.with(|n| {
             n.borrow_mut().insert(ventana.0 as isize);
         });
+        // 0.6.5: esquinas DWM con AA desde el nacimiento del popup.
+        esquinas_dwm(ventana);
         BARRA_VENTANA.with(|m| {
             m.borrow_mut()
                 .insert(ventana.0 as isize, overlay.0 as isize);
@@ -2854,6 +3182,7 @@ fn crear_barra_web(
             ),
             aviso: control(w!("STATIC"), "", 0, 0),
             firma: String::new(),
+            firma_layout: String::new(),
             anunciada: false,
         };
         if !barra.direccion.is_invalid() {
@@ -2915,6 +3244,29 @@ fn layout_barra_web(view: &mut View) {
     let s = view.scale;
     let px = |v: f32| (v * s).round() as i32;
     let desplegada = view.barra_visible || view.barra_expandida || view.editando;
+    // 0.6.5: con la barra quieta, layout no toca nada. Antes cada
+    // llamada movía hijos, re-mostrabas el popup e invalidaba con
+    // erase: cualquier churn de sync/z-order se veía como parpadeo
+    // del ☰ (Tony, 0.6.4). La firma incluye la visibilidad real del
+    // popup para que el self-heal de la 0.6.3 siga funcionando: si
+    // algo lo oculta debiendo verse, la firma cambia y se recoloca
+    // una vez, sin ciclo.
+    // SAFETY: read-only visibility query on our own popup.
+    let popup_visible = unsafe { IsWindowVisible(b.ventana).as_bool() };
+    let firma = format!(
+        "{x},{y},{w},{h}|{}|{desplegada}|{}|{}|{popup_visible}|{}",
+        s.to_bits(),
+        view.visible,
+        view.editando,
+        view.aviso,
+    );
+    if firma == b.firma_layout {
+        return;
+    }
+    if let Some(b) = &mut view.barra_web {
+        b.firma_layout = firma;
+    }
+    let Some(b) = &view.barra_web else { return };
     let lado = px(BOTON_MENU).clamp(1, w.max(1).min(h.max(1)));
     let barra = px(BARRA).clamp(1, h.max(1));
     let con_aviso = desplegada && !view.aviso.is_empty() && view.aviso_hasta.is_some();
@@ -2974,16 +3326,35 @@ fn layout_barra_web(view: &mut View) {
         boton(b.recargar, 32.0, &mut cx);
         boton(b.ir, 40.0, &mut cx);
         let ancho_dir = (cx - pad).max(px(60.0));
-        mostrar(b.direccion, true, pad, by, ancho_dir, bh);
-        // 0.6.4: the address well's corners round like the pills.
-        // SAFETY: region for our own edit; Windows owns it after.
-        unsafe {
-            let radio = (bh / 2).clamp(4, px(12.0).max(4));
-            let region = CreateRoundRectRgn(0, 0, ancho_dir + 1, bh + 1, radio * 2, radio * 2);
-            if !region.is_invalid() {
-                let _ = SetWindowRgn(b.direccion, Some(region), true);
-            }
-        }
+        // 0.6.5: sin región dentada en el EDIT. El pozo redondeado se
+        // dibuja con AA detrás (WM_ERASEBKGND) y el EDIT va metido
+        // `d` px dentro: con d >= 0.3*radio su esquina cuadrada queda
+        // siempre dentro de la curva, y como su fondo es el mismo
+        // color campo, no se ve costura.
+        let radio = (bh / 2).clamp(4, px(12.0).max(4));
+        let d = ((radio as f32 * 0.3).ceil() as i32).max(2);
+        POZO_DIRECCION.with(|p| {
+            p.borrow_mut().insert(
+                b.ventana.0 as isize,
+                (
+                    RECT {
+                        left: pad,
+                        top: by,
+                        right: pad + ancho_dir,
+                        bottom: by + bh,
+                    },
+                    radio,
+                ),
+            );
+        });
+        mostrar(
+            b.direccion,
+            true,
+            pad + d,
+            by + d,
+            (ancho_dir - 2 * d).max(1),
+            (bh - 2 * d).max(1),
+        );
         mostrar(
             b.aviso,
             con_aviso,
@@ -3014,12 +3385,14 @@ fn layout_barra_web(view: &mut View) {
             vh,
             SWP_NOACTIVATE,
         );
-        // 0.6.4: rounded corners like the shell's cards, collapsed
-        // (the hamburger chip) and expanded (the floating bar).
-        let radio = px(12.0).max(4);
-        let region = CreateRoundRectRgn(0, 0, vw + 1, vh + 1, radio * 2, radio * 2);
-        if !region.is_invalid() {
-            let _ = SetWindowRgn(b.ventana, Some(region), true);
+        // 0.6.5: esquinas redondeadas por DWM con AA (chip ☰ y barra
+        // desplegada), sin la región dentada de la 0.6.4. Se reafirma
+        // en cada layout por si el tema cambió el color del borde.
+        esquinas_dwm(b.ventana);
+        if !desplegada {
+            POZO_DIRECCION.with(|p| {
+                p.borrow_mut().remove(&(b.ventana.0 as isize));
+            });
         }
         let _ = ShowWindow(
             b.ventana,
@@ -3030,7 +3403,8 @@ fn layout_barra_web(view: &mut View) {
             },
         );
         if view.visible {
-            // Repaint the themed background behind the controls.
+            // 0.6.5: único repintado del fondo, y solo cuando la
+            // firma de layout cambió (arriba); quieta, no repinta.
             let _ = InvalidateRect(Some(b.ventana), None, true);
         }
     }

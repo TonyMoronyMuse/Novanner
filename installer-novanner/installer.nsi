@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.6.5: barra web suave con antialiasing + perfil Recomendado por Nova en Optimizar.
 ; 0.6.4: barra web con tema Novanner, brillo/volumen instantaneo, CPU ronda 2.
 ; 0.6.3: hamburguesa web siempre visible (ventana propia), brillo/volumen al instante, CPU.
 ; 0.6.2: barras web nativas y auditoria de CPU.
@@ -32,15 +33,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.6.4"
+!define VERSION "0.6.5"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.6.4_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.6.5_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.6.4.0"
+VIProductVersion "0.6.5.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"

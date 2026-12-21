@@ -617,6 +617,7 @@ pub fn status(dir: &Path) -> Res<Value> {
             json!({
                 "id": p.id, "kind": p.kind, "name": p.name,
                 "es": p.es, "en": p.en,
+                "whyEs": p.why_es, "whyEn": p.why_en,
                 "tweaks": p.tweaks, "optional": p.optional,
                 "gated": p.tweaks.iter().chain(p.optional.iter())
                     .filter(|t| catalog::is_gated(t)).collect::<Vec<_>>(),
