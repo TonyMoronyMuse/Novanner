@@ -2,7 +2,7 @@
 //! uptime. Every read is a cheap kernel query; the dashboard samples only
 //! while it is open.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{
@@ -63,11 +63,69 @@ fn ratio(used: u64, total: u64) -> f32 {
 
 /// Processor time is a difference between two samples, so the sampler
 /// keeps the previous one.
+///
+/// 0.6.8: several surfaces share this one sampler (the desktop's
+/// system widget and the dashboard's meters both sample in the same
+/// per-second tick, and opening the dashboard samples again). A
+/// second sample microseconds after the first has a near-zero time
+/// delta: `GetSystemTimes` had not ticked yet, so the CPU read 0%
+/// (or a quantized spike) and overwrote the good value — Tony's
+/// dashboard showed CPU 0% beside plausible RAM/disk, which are
+/// instantaneous reads and never had the problem. Samples closer
+/// than `CPU_MIN_INTERVAL` now return the last computed CPU value
+/// and leave the baseline untouched, so the next real sample still
+/// measures a full interval.
 #[derive(Default)]
 pub struct Sampler {
-    previous: Option<(u64, u64)>,
+    previous: Option<(Instant, u64, u64)>,
+    last_cpu: Option<f32>,
     previous_network: Option<(Instant, u64, u64)>,
     network_history: [f32; 32],
+}
+
+/// Shortest CPU delta worth believing. `GetSystemTimes` granularity
+/// is the system clock tick (~15.6 ms); a quarter second keeps the
+/// quantization error small while still updating live.
+const CPU_MIN_INTERVAL: Duration = Duration::from_millis(250);
+/// A delta spanning longer than this (dashboard closed for a while,
+/// no system widget sampling meanwhile) is an average over dead
+/// time, not the current load: re-baseline and show the last value
+/// for one tick instead.
+const CPU_MAX_INTERVAL: Duration = Duration::from_secs(5);
+
+/// One CPU sample decision, pure for tests: given the previous
+/// counters, the last computed value and the new counters after
+/// `elapsed`, returns (value to show, whether to move the baseline
+/// to the new counters).
+fn cpu_step(
+    previous: Option<(u64, u64)>,
+    last: Option<f32>,
+    busy_total: u64,
+    idle: u64,
+    elapsed: Duration,
+) -> (Option<f32>, bool) {
+    let Some((last_total, last_idle)) = previous else {
+        // First sample ever: baseline only, nothing to show yet.
+        return (last, true);
+    };
+    if elapsed < CPU_MIN_INTERVAL {
+        // Too close to the previous sample: keep showing its value
+        // and keep its baseline, so the delta keeps accumulating.
+        return (last, false);
+    }
+    if elapsed > CPU_MAX_INTERVAL {
+        return (last, true);
+    }
+    let total = busy_total.saturating_sub(last_total);
+    let idle_delta = idle.saturating_sub(last_idle);
+    if total == 0 {
+        // Counters did not move over a real interval (suspended /
+        // coarse tick): not evidence of 0% load. Keep the last
+        // value and the baseline.
+        return (last, false);
+    }
+    let cpu = (1.0 - idle_delta as f64 / total as f64).clamp(0.0, 1.0) as f32;
+    (Some(cpu), true)
 }
 
 fn ticks(time: FILETIME) -> u64 {
@@ -120,6 +178,11 @@ impl Sampler {
         }
         if let Some((rx, tx)) = network_totals() {
             let now = Instant::now();
+            // 0.6.8: same too-close guard as the CPU — a sample
+            // right after another must not reset the rate baseline
+            // (it used to, so the next rate measured from the
+            // duplicate sample instead of a full interval).
+            let mut rebaseline = true;
             if let Some((previous_at, previous_rx, previous_tx)) = self.previous_network {
                 let seconds = now.duration_since(previous_at).as_secs_f64();
                 if seconds >= 0.25 {
@@ -133,9 +196,13 @@ impl Sampler {
                         .saturating_add(usage.network_tx_per_second.unwrap_or_default());
                     self.network_history.rotate_left(1);
                     self.network_history[31] = throughput as f32;
+                } else {
+                    rebaseline = false;
                 }
             }
-            self.previous_network = Some((now, rx, tx));
+            if rebaseline {
+                self.previous_network = Some((now, rx, tx));
+            }
         }
         let peak = self.network_history.iter().copied().fold(1.0f32, f32::max);
         usage.network_history = self
@@ -157,16 +224,19 @@ impl Sampler {
         // Kernel time includes idle time.
         let busy_total = ticks(kernel) + ticks(user);
         let idle = ticks(idle);
-        let result = self.previous.map(|(last_total, last_idle)| {
-            let total = busy_total.saturating_sub(last_total);
-            let idle = idle.saturating_sub(last_idle);
-            if total == 0 {
-                0.0
-            } else {
-                (1.0 - idle as f64 / total as f64).clamp(0.0, 1.0) as f32
-            }
-        });
-        self.previous = Some((busy_total, idle));
+        let now = Instant::now();
+        let (previous, elapsed) = match self.previous {
+            Some((at, total, idle)) => (Some((total, idle)), now.duration_since(at)),
+            None => (None, Duration::ZERO),
+        };
+        let (result, rebaseline) =
+            cpu_step(previous, self.last_cpu, busy_total, idle, elapsed);
+        if rebaseline {
+            self.previous = Some((now, busy_total, idle));
+        }
+        if result.is_some() {
+            self.last_cpu = result;
+        }
         result
     }
 }
@@ -235,6 +305,66 @@ mod tests {
         assert!((0.0..=1.0).contains(&usage.cpu));
         assert!(usage.memory_total > 0);
         assert!((0.0..=1.0).contains(&usage.memory()));
+    }
+
+    #[test]
+    fn cpu_double_sample_keeps_the_good_value() {
+        // 0.6.8 (Tony: dashboard CPU stuck at 0%): the system
+        // widget and the dashboard sample in the same tick. The
+        // second, microseconds later with unmoved counters, must
+        // keep the first value and its baseline — not report 0%.
+        let (value, rebaseline) = cpu_step(
+            Some((1_000, 800)),
+            Some(0.20),
+            1_000,
+            800,
+            Duration::from_millis(2),
+        );
+        assert_eq!(value, Some(0.20));
+        assert!(!rebaseline);
+        // A full interval later the delta is real: 1000 total,
+        // 700 idle -> 30% busy, and the baseline moves.
+        let (value, rebaseline) = cpu_step(
+            Some((1_000, 800)),
+            Some(0.20),
+            2_000,
+            1_500,
+            Duration::from_secs(1),
+        );
+        assert_eq!(value, Some(0.30));
+        assert!(rebaseline);
+    }
+
+    #[test]
+    fn cpu_first_and_stale_samples() {
+        // First ever: baseline only.
+        assert_eq!(
+            cpu_step(None, None, 500, 400, Duration::ZERO),
+            (None, true)
+        );
+        // After a long closed spell the delta is dead-time average:
+        // show the last value one tick, re-baseline.
+        assert_eq!(
+            cpu_step(
+                Some((1_000, 800)),
+                Some(0.20),
+                900_000,
+                800_000,
+                Duration::from_secs(3600),
+            ),
+            (Some(0.20), true)
+        );
+        // Counters unmoved over a real interval is not 0% load.
+        assert_eq!(
+            cpu_step(
+                Some((1_000, 800)),
+                Some(0.20),
+                1_000,
+                800,
+                Duration::from_secs(1),
+            ),
+            (Some(0.20), false)
+        );
     }
 
     #[test]

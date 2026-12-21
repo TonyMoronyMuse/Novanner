@@ -509,6 +509,16 @@ impl App {
 
     /// A frame of the desktop's animation: redraw the layers that show.
     pub(super) fn desk_anim_tick(&mut self) {
+        // 0.6.8: typing in a web widget wins over desktop
+        // animation. The tick redraw (music widgets, live
+        // wallpaper, hover fades) runs on the same thread that
+        // pumps the page's keyboard messages; while a web card has
+        // focus the animation simply stands still and resumes when
+        // focus leaves. The timer itself stays armed, so nothing
+        // needs restarting.
+        if self.plugins.web_enfocado() {
+            return;
+        }
         let now = Instant::now();
         if self
             .state
@@ -682,9 +692,13 @@ impl App {
 
     /// Once a second: what changes with time redraws, the load is sampled
     /// for a system widget, and layers learn whether windows cover them.
-    pub(super) fn desk_second(&mut self, clock_minute_changed: bool) {
+    /// Returns whether it sampled the load, so the dashboard's meters
+    /// in the same tick reuse that sample instead of sampling again
+    /// microseconds later (0.6.8: the duplicate sample's near-zero
+    /// CPU delta overwrote the good value with 0%).
+    pub(super) fn desk_second(&mut self, clock_minute_changed: bool) -> bool {
         if self.desks.is_empty() {
-            return;
+            return false;
         }
         // Explorer, restarted, shows its icons again.
         crate::desktop::hide_windows_icons(self.config.desktop.icons);
@@ -766,6 +780,7 @@ impl App {
         if sample {
             self.state.usage = self.sampler.sample();
         }
+        sample
     }
 
     /// Draws the layers that changed and show.
@@ -781,14 +796,6 @@ impl App {
             list_scroll: self.desk_list_scroll,
         };
         let numbers: Vec<u32> = (0..self.desks.len()).map(|i| self.desk_number(i)).collect();
-        // Fork ft TonyMorony: installed web plugins for the toolbar/cards.
-        let plugin_names: Vec<(String, String)> = self
-            .plugins
-            .manifests()
-            .iter()
-            .filter(|m| !self.config.plugins_desactivados.contains(&m.id))
-            .map(|m| (m.id.clone(), m.nombre.clone()))
-            .collect();
         let palette = self.theme.palette;
         let other = self.theme_other.palette;
         let dark = self.theme.dark;
@@ -804,6 +811,20 @@ impl App {
         if !drawn.contains(&true) {
             return;
         }
+        // Fork ft TonyMorony: installed plugins for the toolbar/cards
+        // (id, nombre, es_web). 0.6.8: built only when a layer will
+        // actually draw — it used to clone every name (and trigger
+        // the 2 s manifest rescan check) on every render frame,
+        // drawn or not, on the thread that pumps web-widget input.
+        // `es_web` tells the card painter the page fills the whole
+        // card, with no grip strip to name.
+        let plugin_names: Vec<(String, String, bool)> = self
+            .plugins
+            .manifests()
+            .iter()
+            .filter(|m| !self.config.plugins_desactivados.contains(&m.id))
+            .map(|m| (m.id.clone(), m.nombre.clone(), m.tipo == "web"))
+            .collect();
         // Where only widgets that follow the music move, only they are
         // drawn again.
         let alone = !self.desk_editing
@@ -1008,11 +1029,20 @@ impl App {
     }
 
     /// Fork ft TonyMorony: keeps the plugin WebView2 overlays over their
-    /// cards (below the native grip strip). ft.14: while editing they
-    /// stay visible but click-through (content shows, native drag/
-    /// resize take the clicks); hidden only while covered.
+    /// cards (below the native grip strip; since 0.6.8 a web card has
+    /// no strip and its page fills the whole card). ft.14: while
+    /// editing they stay visible but click-through (content shows,
+    /// native drag/resize take the clicks); hidden only while covered.
     pub(super) fn sync_plugins(&mut self) {
         self.asignar_instancias();
+        // 0.6.8: plugin id -> tipo, for the grip-strip rule
+        // (`plugins::grip_para`: web cards have no strip).
+        let tipos: std::collections::HashMap<String, String> = self
+            .plugins
+            .manifests()
+            .iter()
+            .map(|m| (m.id.clone(), m.tipo.clone()))
+            .collect();
         let mut desired = Vec::new();
         if self.config.desktop.enabled {
             for desk in &self.desks {
@@ -1027,11 +1057,17 @@ impl App {
                     {
                         continue;
                     }
-                    let grip = crate::plugins::GRIP;
-                    let x = desk.rect.left + ((r.x + 2.0) * desk.scale).round() as i32;
+                    // 0.6.8: web = whole card, edge to edge; the
+                    // rest keep the grip strip + 2 px inset.
+                    let grip = crate::plugins::grip_para(
+                        tipos.get(&widget.plugin).map_or("", String::as_str),
+                    );
+                    let es_web = grip == 0.0;
+                    let inset = if es_web { 0.0 } else { 2.0 };
+                    let x = desk.rect.left + ((r.x + inset) * desk.scale).round() as i32;
                     let y = desk.rect.top + ((r.y + grip) * desk.scale).round() as i32;
-                    let w = ((r.w - 4.0).max(1.0) * desk.scale).round() as i32;
-                    let h = ((r.h - grip - 2.0).max(1.0) * desk.scale).round() as i32;
+                    let w = ((r.w - 2.0 * inset).max(1.0) * desk.scale).round() as i32;
+                    let h = ((r.h - grip - inset).max(1.0) * desk.scale).round() as i32;
                     desired.push(crate::plugins::Desired {
                         plugin: widget.plugin.clone(),
                         instancia: widget.instancia.clone(),
@@ -1094,7 +1130,7 @@ impl App {
         i: usize,
         alone: bool,
         now: Instant,
-        plugin_names: &[(String, String)],
+        plugin_names: &[(String, String, bool)],
     ) -> bool {
         if !alone {
             return false;
@@ -1504,12 +1540,22 @@ impl App {
         };
         if let Some((plugin, instancia, r)) = plugin_card {
             let desk = &self.desks[i];
-            let grip = crate::plugins::GRIP;
+            // 0.6.8: same geometry as `sync_plugins` — a web card's
+            // page fills the whole card while it is dragged too.
+            let grip = crate::plugins::grip_para(
+                self.plugins
+                    .manifests()
+                    .iter()
+                    .find(|m| m.id == plugin)
+                    .map_or("", |m| m.tipo.as_str()),
+            );
+            let es_web = grip == 0.0;
+            let inset = if es_web { 0.0 } else { 2.0 };
             let rect = (
-                desk.rect.left + ((r.x + 2.0) * desk.scale).round() as i32,
+                desk.rect.left + ((r.x + inset) * desk.scale).round() as i32,
                 desk.rect.top + ((r.y + grip) * desk.scale).round() as i32,
-                ((r.w - 4.0).max(1.0) * desk.scale).round() as i32,
-                ((r.h - grip - 2.0).max(1.0) * desk.scale).round() as i32,
+                ((r.w - 2.0 * inset).max(1.0) * desk.scale).round() as i32,
+                ((r.h - grip - inset).max(1.0) * desk.scale).round() as i32,
             );
             let radio = (Tokens::for_scale(&self.config, desk.scale)
                 .rounding

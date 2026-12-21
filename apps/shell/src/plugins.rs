@@ -3,8 +3,12 @@
 //! A plugin is a folder under `%APPDATA%\Novanner\plugins\`
 //! with a `manifest.json` and an HTML entry point. A desktop widget of
 //! kind `plugin` names the folder in its `plugin` field; the shell draws
-//! the native card and its grip strip, and this host keeps a WebView2
-//! overlay window over the rest of the card. The overlay is *unowned*
+//! the native card and, for HTML/app plugins, its grip strip, and this
+//! host keeps a WebView2 overlay window over the rest of the card.
+//! Since 0.6.8 a `tipo: "web"` card has NO grip strip at all (Tony: the
+//! red-dot + "Página web" band over the page was in the way): the page
+//! fills the whole card and the card moves from edit mode, where the
+//! overlay is click-through and the whole card drags. The overlay is *unowned*
 //! and activatable (ft.10): clicking it gives the WebView2 real
 //! keyboard focus, and because no desktop layer owns it, activating it
 //! cannot raise a full-screen layer and leave a monitor black (ft.9's
@@ -111,15 +115,40 @@ use wry::{
 
 /// Height of the native grip strip at the top of a plugin card (logical
 /// pixels): the shell draws the plugin's name there and dragging it moves
-/// the widget; the web view covers the rest.
+/// the widget; the web view covers the rest. HTML and app cards keep it;
+/// web cards lost it in 0.6.8 (see `grip_para`).
 pub const GRIP: f32 = 24.0;
+
+/// 0.6.8: grip-strip height for a plugin `tipo`. Web cards have none:
+/// the page occupies the whole card, with no reserved band and no
+/// title over it (Tony's request). Moving a web card happens in
+/// desktop edit mode, where the overlay is click-through and the
+/// whole card is the drag handle — no strip stealing clicks from the
+/// page. HTML/app cards keep the strip exactly as before.
+pub fn grip_para(tipo: &str) -> f32 {
+    if tipo == "web" { 0.0 } else { GRIP }
+}
 
 /// 0.6.1: browser arguments for the single shared WebView2 environment.
 /// Every webview in the environment must pass the SAME arguments or
 /// WebView2 refuses to share it. wry's default also disables
 /// `msSmartScreenProtection`; we deliberately do not: only the mini-menu
 /// features stay off, no security feature is weakened.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+///
+/// 0.6.8: `CalculateNativeWinOcclusion` also goes off. Chromium's
+/// native-window occlusion detection decides a renderer is hidden by
+/// walking the z-order of ordinary top-level windows; a desktop
+/// widget overlay sunk just in front of a full-screen desktop layer,
+/// clipped to a rounded region and sharing the screen with an owned
+/// ⚙ popup, is exactly the shape it misjudges — and an "occluded"
+/// renderer throttles its repaint/timers, which is Tony's symptom
+/// (he types a word and it appears all at once). Turning the
+/// detection off does not keep hidden pages running at full tilt:
+/// while the desktop is covered the shell still sets
+/// `IsVisible=false` + low memory (0.5.3 suspension), which is
+/// WebView2's own documented throttle signal.
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion";
 
 /// Height of a hidden native app bar's hover strip (logical pixels,
 /// ft.16, `tipo: "app"` only).
@@ -567,14 +596,47 @@ struct ControlesWeb {
     tamano_mediano: HWND,
     tamano_grande: HWND,
     pista: HWND,
-    firma: String,
+    /// 0.6.8: last refresh signature as plain fields, compared
+    /// without allocating. It used to be a `format!` string rebuilt
+    /// on every sync (every render frame and every 33 ms panel poll)
+    /// on the same thread that pumps the page's keyboard input.
+    firma: Option<FirmaWeb>,
     /// 0.6.5: last layout signature; layout is a no-op while it
     /// holds, so a still ⚙/panel never repaints (Tony: el ☰
-    /// parpadeaba en la 0.6.4).
-    firma_layout: String,
+    /// parpadeaba en la 0.6.4). Plain fields since 0.6.8, same
+    /// reason as `firma`.
+    firma_layout: Option<FirmaLayout>,
     /// The ⚙ button was shown at least once (logged once per
     /// instance).
     anunciado: bool,
+}
+
+/// 0.6.8: refresh signature of the ⚙ panel labels (see
+/// `ControlesWeb::firma`). Compared field by field; the strings are
+/// only cloned when something actually changed.
+#[derive(PartialEq)]
+struct FirmaWeb {
+    url: String,
+    zoom_bits: u64,
+    barra_visible: bool,
+    panel_abierto: bool,
+    aviso: String,
+    boton_tamano_bits: u32,
+}
+
+/// 0.6.8: layout signature of the ⚙/panel popup (see
+/// `ControlesWeb::firma_layout`).
+#[derive(PartialEq)]
+struct FirmaLayout {
+    rect: (i32, i32, i32, i32),
+    scale_bits: u32,
+    panel_abierto: bool,
+    mostrado: bool,
+    visible: bool,
+    editando: bool,
+    popup_visible: bool,
+    aviso: String,
+    boton_tamano_bits: u32,
 }
 
 /// Actions queued by the ⚙ button / settings panel.
@@ -1647,6 +1709,22 @@ pub struct PluginHost {
     context: Option<WebContext>,
     manifests: Vec<Manifest>,
     scanned: Option<Instant>,
+    /// 0.6.8: bundled plugins sync to APPDATA once per process, not
+    /// on every 2 s rescan. The bundled copies only change when the
+    /// installer updates (which restarts the shell), while the old
+    /// every-scan byte comparison read every bundled manifest/entry
+    /// from disk on the input-pumping thread every couple of
+    /// seconds — and would also overwrite a user's APPDATA edit of
+    /// a bundled plugin within 2 s of making it.
+    incluidos_sincronizados: bool,
+    /// 0.6.8 typing-latency diagnostics since the last cpu-diag
+    /// line: sync calls, their total/worst ms, and how often the
+    /// z-order sink was skipped because a web card had focus.
+    diag_syncs: u32,
+    diag_sync_ms: u64,
+    diag_sync_max_ms: u64,
+    diag_sink_omitidos: u32,
+    diag_ultimo_log_ms: u64,
     tema_json: String,
     /// Bridge requests from the pages: (plugin id, instance, JSON).
     inbox: Receiver<(String, String, String)>,
@@ -1674,6 +1752,12 @@ impl PluginHost {
             context: None,
             manifests: Vec::new(),
             scanned: None,
+            incluidos_sincronizados: false,
+            diag_syncs: 0,
+            diag_sync_ms: 0,
+            diag_sync_max_ms: 0,
+            diag_sink_omitidos: 0,
+            diag_ultimo_log_ms: 0,
             tema_json: String::new(),
             inbox,
             outbox,
@@ -1689,11 +1773,66 @@ impl PluginHost {
             .scanned
             .is_none_or(|at| at.elapsed() > Duration::from_secs(2))
         {
-            sync_incluidos();
+            // 0.6.8: once per process (see the field). The first
+            // scan still delivers an updated bundled plugin after
+            // an installer update, exactly as ft.13 needed.
+            if !self.incluidos_sincronizados {
+                self.incluidos_sincronizados = true;
+                sync_incluidos();
+            }
             self.manifests = scan();
             self.scanned = Some(Instant::now());
         }
         &self.manifests
+    }
+
+    /// 0.6.8: a web card (or its ⚙ popup) is the foreground window:
+    /// Tony is typing in the page, or about to. The shell gives that
+    /// input priority — desktop/screen animation ticks and the
+    /// z-order sink stand down while it holds, because every one of
+    /// them runs on the same thread that pumps the page's keyboard
+    /// messages, and a blocked pump batches keystrokes into whole
+    /// words appearing at once.
+    pub fn web_enfocado(&self) -> bool {
+        if !self.views.iter().any(|v| v.page.is_some() && v.visible) {
+            return false;
+        }
+        // SAFETY: read-only foreground query.
+        let frente = unsafe { GetForegroundWindow() };
+        self.views.iter().any(|v| {
+            v.page.is_some()
+                && (v.hwnd == frente
+                    || v.controles_web
+                        .as_ref()
+                        .is_some_and(|b| b.ventana == frente))
+        })
+    }
+
+    /// 0.6.8: the light 33 ms poll while a panel is open or a ⚙ is
+    /// hidden: only the cursor/Escape/click checks. It used to run
+    /// the whole desktop `sync_plugins` (desired-list rebuild,
+    /// theme JSON, manifest rescan/clone, z-order sink) thirty
+    /// times a second on the input thread.
+    pub fn sondear_panel_web(&mut self) {
+        self.sondear_cursor();
+    }
+
+    /// 0.6.8: drains the typing-latency counters for the cpu-diag
+    /// line: (syncs, sync total ms, sync worst ms, sinks skipped
+    /// while a web card had focus, a web card has focus now).
+    pub fn diag(&mut self) -> (u32, u64, u64, u32, bool) {
+        let out = (
+            self.diag_syncs,
+            self.diag_sync_ms,
+            self.diag_sync_max_ms,
+            self.diag_sink_omitidos,
+            self.web_enfocado(),
+        );
+        self.diag_syncs = 0;
+        self.diag_sync_ms = 0;
+        self.diag_sync_max_ms = 0;
+        self.diag_sink_omitidos = 0;
+        out
     }
 
     /// Keeps the overlay cards matching what the desktop wants: creates,
@@ -1746,64 +1885,11 @@ impl PluginHost {
         std::mem::take(&mut self.quitar)
     }
 
-    pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
-        // 0.6.2: sync runs on every rendered frame; parsing the theme
-        // JSON each time was pure waste. Only when it changed.
-        let tema_cambio = tema_json != self.tema_json;
-        // ft.15: native app controls paint with the theme colours.
-        if tema_cambio && let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json) {
-            let hex = |k: &str, defecto: u32| {
-                tema[k]
-                    .as_str()
-                    .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
-                    .unwrap_or(defecto)
-            };
-            COLORES.with(|c| {
-                *c.borrow_mut() = Colores {
-                    superficie: hex("superficie", Colores::DEFECTO.superficie),
-                    texto: hex("texto", Colores::DEFECTO.texto),
-                    primario: hex("primario", Colores::DEFECTO.primario),
-                    sobre_primario: hex("sobrePrimario", Colores::DEFECTO.sobre_primario),
-                    borde: hex("borde", Colores::DEFECTO.borde),
-                    texto_suave: hex("textoSuave", Colores::DEFECTO.texto_suave),
-                }
-            });
-        }
-        self.answer();
-        // Fork ft.11: vista viva clicks bring the real app forward;
-        // app cards poll for their window / the app closing.
-        let clics: Vec<isize> = CLICS.with(|c| c.borrow_mut().drain(..).collect());
-        for clic in clics {
-            if let Some(view) = self.views.iter().find(|v| v.hwnd.0 as isize == clic) {
-                if let Some(app) = &view.app {
-                    if app.modo_efectivo == "vista" {
-                        app.traer_frente();
-                    }
-                }
-            }
-        }
-        let reclamadas = self.reclamadas();
-        for view in &mut self.views {
-            let overlay = view.hwnd;
-            let cambio = match &mut view.app {
-                Some(app) => app.sondear(overlay, &reclamadas),
-                None => false,
-            };
-            if cambio {
-                place(view);
-                if let Some(nativa) = &mut view.nativa {
-                    nativa.firma.clear();
-                }
-            }
-        }
-        // ft.15: native app-card actions (selector/bar/menu).
-        let acciones: Vec<(isize, AccionApp)> =
-            ACCIONES.with(|a| a.borrow_mut().drain(..).collect());
-        for (hwnd, accion) in acciones {
-            if let Some(index) = self.views.iter().position(|v| v.hwnd.0 as isize == hwnd) {
-                self.aplicar_accion(index, accion);
-            }
-        }
+    /// Cursor/Escape/click checks for hidden app bars, open web
+    /// panels and hidden ⚙ buttons. Split out of `sync` in 0.6.8
+    /// so the 33 ms poll can run only this (see
+    /// `sondear_panel_web`).
+    fn sondear_cursor(&mut self) {
         // ft.16: hover strip of a hidden app bar — poll the cursor
         // instead of mouse tracking on a child the embedded app
         // covers. In the top strip: reveal; below the revealed bar:
@@ -1923,6 +2009,70 @@ impl PluginHost {
                 }
             }
         }
+    }
+
+    pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
+        // 0.6.8: time every sync for the typing-latency diag; a
+        // slow one on this thread is keystrokes queueing up.
+        let sync_inicio = Instant::now();
+        // 0.6.2: sync runs on every rendered frame; parsing the theme
+        // JSON each time was pure waste. Only when it changed.
+        let tema_cambio = tema_json != self.tema_json;
+        // ft.15: native app controls paint with the theme colours.
+        if tema_cambio && let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json) {
+            let hex = |k: &str, defecto: u32| {
+                tema[k]
+                    .as_str()
+                    .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
+                    .unwrap_or(defecto)
+            };
+            COLORES.with(|c| {
+                *c.borrow_mut() = Colores {
+                    superficie: hex("superficie", Colores::DEFECTO.superficie),
+                    texto: hex("texto", Colores::DEFECTO.texto),
+                    primario: hex("primario", Colores::DEFECTO.primario),
+                    sobre_primario: hex("sobrePrimario", Colores::DEFECTO.sobre_primario),
+                    borde: hex("borde", Colores::DEFECTO.borde),
+                    texto_suave: hex("textoSuave", Colores::DEFECTO.texto_suave),
+                }
+            });
+        }
+        self.answer();
+        // Fork ft.11: vista viva clicks bring the real app forward;
+        // app cards poll for their window / the app closing.
+        let clics: Vec<isize> = CLICS.with(|c| c.borrow_mut().drain(..).collect());
+        for clic in clics {
+            if let Some(view) = self.views.iter().find(|v| v.hwnd.0 as isize == clic) {
+                if let Some(app) = &view.app {
+                    if app.modo_efectivo == "vista" {
+                        app.traer_frente();
+                    }
+                }
+            }
+        }
+        let reclamadas = self.reclamadas();
+        for view in &mut self.views {
+            let overlay = view.hwnd;
+            let cambio = match &mut view.app {
+                Some(app) => app.sondear(overlay, &reclamadas),
+                None => false,
+            };
+            if cambio {
+                place(view);
+                if let Some(nativa) = &mut view.nativa {
+                    nativa.firma.clear();
+                }
+            }
+        }
+        // ft.15: native app-card actions (selector/bar/menu).
+        let acciones: Vec<(isize, AccionApp)> =
+            ACCIONES.with(|a| a.borrow_mut().drain(..).collect());
+        for (hwnd, accion) in acciones {
+            if let Some(index) = self.views.iter().position(|v| v.hwnd.0 as isize == hwnd) {
+                self.aplicar_accion(index, accion);
+            }
+        }
+        self.sondear_cursor();
         // 0.6.2: native web-bar actions.
         let acciones_web: Vec<(isize, AccionWeb)> =
             ACCIONES_WEB.with(|a| a.borrow_mut().drain(..).collect());
@@ -1937,7 +2087,15 @@ impl PluginHost {
                 self.refrescar_nativa(index);
             }
         }
-        let manifests = self.manifests().to_vec();
+        // 0.6.8: only (id, stamp) pairs, not a clone of every
+        // manifest (strings, paths, permission lists) on every
+        // sync. A card being created clones its one manifest below.
+        self.manifests();
+        let sellos: Vec<(String, Option<SystemTime>)> = self
+            .manifests
+            .iter()
+            .map(|m| (m.id.clone(), m.stamp))
+            .collect();
         // Match existing views to desired cards by plugin, in order.
         let mut taken = vec![false; self.views.len()];
         let mut plan: Vec<Option<usize>> = Vec::with_capacity(desired.len());
@@ -1951,10 +2109,10 @@ impl PluginHost {
                         && v.plugin == want.plugin
                         && v.instancia == want.instancia
                         && v.owner == want.owner
-                        && manifests
+                        && sellos
                             .iter()
-                            .find(|m| m.id == want.plugin)
-                            .is_some_and(|m| m.stamp == v.manifest.stamp)
+                            .find(|(id, _)| *id == want.plugin)
+                            .is_some_and(|(_, stamp)| *stamp == v.manifest.stamp)
                 })
                 .map(|(i, _)| i);
             if let Some(i) = found {
@@ -1977,10 +2135,15 @@ impl PluginHost {
         // by identity of plugin+owner order is fragile, so instead walk
         // desired again and claim views afresh.
         let mut claimed = vec![false; self.views.len()];
+        // 0.6.8: while a web card has focus, no z-order sinking at
+        // all (see `web_enfocado`); it resumes the sync after focus
+        // leaves. Counted for the diag line.
+        let enfocado = self.web_enfocado();
+        let mut sink_omitidos = 0u32;
         for want in desired {
-            let Some(manifest) = manifests.iter().find(|m| m.id == want.plugin) else {
+            if !sellos.iter().any(|(id, _)| *id == want.plugin) {
                 continue;
-            };
+            }
             let at = self
                 .views
                 .iter()
@@ -1997,7 +2160,13 @@ impl PluginHost {
                     claimed[i] = true;
                     i
                 }
-                None => match self.create(manifest, want, tema_json) {
+                None => match self
+                    .manifests
+                    .iter()
+                    .find(|m| m.id == want.plugin)
+                    .cloned()
+                    .and_then(|manifest| self.create(&manifest, want, tema_json))
+                {
                     Some(view) => {
                         self.views.push(view);
                         claimed.push(true);
@@ -2124,7 +2293,11 @@ impl PluginHost {
             }
             refrescar_controles_web(view);
             if view.visible {
-                sink_above_desk(view);
+                if enfocado {
+                    sink_omitidos += 1;
+                } else {
+                    sink_above_desk(view);
+                }
             }
             // 0.6.3: self-heal the ⚙/panel popup like the overlay
             // above — a card that should show its ⚙ (or panel) whose
@@ -2150,6 +2323,7 @@ impl PluginHost {
                 }
             }
         }
+        self.diag_sink_omitidos += sink_omitidos;
         if tema_cambio {
             self.tema_json = tema_json.to_string();
             // Native bars repaint with the new theme colours.
@@ -2178,6 +2352,21 @@ impl PluginHost {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+        }
+        // 0.6.8: typing-latency diag (counts/times only, no URLs or
+        // personal data). A sync over 50 ms is named in the log at
+        // most every 10 s, with whether a web card had focus.
+        let ms = sync_inicio.elapsed().as_millis() as u64;
+        self.diag_syncs += 1;
+        self.diag_sync_ms += ms;
+        self.diag_sync_max_ms = self.diag_sync_max_ms.max(ms);
+        let ahora_ms = self.inicio.elapsed().as_millis() as u64;
+        if ms >= 50 && ahora_ms.saturating_sub(self.diag_ultimo_log_ms) >= 10_000 {
+            self.diag_ultimo_log_ms = ahora_ms;
+            norbanner_shell::log::line(&format!(
+                "latencia web: sync de plugins tardo {ms} ms (web_enfocado={})",
+                self.web_enfocado()
+            ));
         }
     }
 
@@ -3238,8 +3427,14 @@ fn sink_above_desk(view: &View) {
                     siguiente,
                     &mut clase,
                 );
-                if len <= 0 || String::from_utf16_lossy(&clase[..len as usize]) != "NovannerPlugin"
-                {
+                // 0.6.8: compare in place; this walk runs per sync
+                // and used to allocate a String per neighbour.
+                const NUESTRA: &[u16] = &[
+                    'N' as u16, 'o' as u16, 'v' as u16, 'a' as u16, 'n' as u16, 'n' as u16,
+                    'e' as u16, 'r' as u16, 'P' as u16, 'l' as u16, 'u' as u16, 'g' as u16,
+                    'i' as u16, 'n' as u16,
+                ];
+                if len <= 0 || &clase[..len as usize] != NUESTRA {
                     break;
                 }
                 cursor = siguiente;
@@ -3325,9 +3520,18 @@ fn place(view: &mut View) {
         );
         // ft.12: clip the overlay to the native card's rounded shape
         // so square corners never stick out past the card's corners.
+        // 0.6.8: a web card's overlay IS the whole card (no grip
+        // strip), so its region is the card's own rounded rect;
+        // HTML/app overlays still sit below their strip, inset 2 px.
         if view.radio > 0 {
-            let inset = (2.0 * view.scale).round() as i32;
-            let grip = (GRIP * view.scale).round() as i32;
+            let (inset, grip) = if view.page.is_some() {
+                (0, 0)
+            } else {
+                (
+                    (2.0 * view.scale).round() as i32,
+                    (GRIP * view.scale).round() as i32,
+                )
+            };
             let region = CreateRoundRectRgn(
                 -inset,
                 -grip,
@@ -3707,8 +3911,8 @@ fn crear_controles_web(
                 ID_WEB_ETIQUETA,
                 font_etiqueta,
             ),
-            firma: String::new(),
-            firma_layout: String::new(),
+            firma: None,
+            firma_layout: None,
             anunciado: false,
         };
         if !controles.direccion.is_invalid() {
@@ -3785,20 +3989,34 @@ fn layout_controles_web(view: &mut View) {
     // una vez, sin ciclo.
     // SAFETY: read-only visibility query on our own popup.
     let popup_visible = unsafe { IsWindowVisible(b.ventana).as_bool() };
-    let firma = format!(
-        "{x},{y},{w},{h}|{}|{}|{mostrado}|{}|{}|{popup_visible}|{}|{}",
-        s.to_bits(),
-        view.panel_abierto,
-        view.visible,
-        view.editando,
-        view.aviso,
-        view.boton_tamano.to_bits(),
-    );
-    if firma == b.firma_layout {
+    // 0.6.8: compare without allocating (the aviso string is only
+    // cloned into the stored signature when the layout changes).
+    let igual = b.firma_layout.as_ref().is_some_and(|f| {
+        f.rect == (x, y, w, h)
+            && f.scale_bits == s.to_bits()
+            && f.panel_abierto == view.panel_abierto
+            && f.mostrado == mostrado
+            && f.visible == view.visible
+            && f.editando == view.editando
+            && f.popup_visible == popup_visible
+            && f.aviso == view.aviso
+            && f.boton_tamano_bits == view.boton_tamano.to_bits()
+    });
+    if igual {
         return;
     }
     if let Some(b) = &mut view.controles_web {
-        b.firma_layout = firma;
+        b.firma_layout = Some(FirmaLayout {
+            rect: (x, y, w, h),
+            scale_bits: s.to_bits(),
+            panel_abierto: view.panel_abierto,
+            mostrado,
+            visible: view.visible,
+            editando: view.editando,
+            popup_visible,
+            aviso: view.aviso.clone(),
+            boton_tamano_bits: view.boton_tamano.to_bits(),
+        });
     }
     let Some(b) = &view.controles_web else { return };
     let mostrar = |hwnd: HWND, visible: bool, cx: i32, cy: i32, ancho: i32, alto: i32| {
@@ -4065,20 +4283,30 @@ fn refrescar_controles_web(view: &mut View) {
     if view.controles_web.is_none() {
         return;
     }
-    let firma = format!(
-        "{}|{}|{}|{}|{}|{}",
-        view.url,
-        view.zoom,
-        view.barra_visible,
-        view.panel_abierto,
-        view.aviso,
-        view.boton_tamano.to_bits()
-    );
-    let Some(b) = &mut view.controles_web else { return };
-    if firma == b.firma {
+    // 0.6.8: compare without allocating; clone into the stored
+    // signature only on a real change.
+    let igual = view.controles_web.as_ref().is_some_and(|b| {
+        b.firma.as_ref().is_some_and(|f| {
+            f.url == view.url
+                && f.zoom_bits == view.zoom.to_bits()
+                && f.barra_visible == view.barra_visible
+                && f.panel_abierto == view.panel_abierto
+                && f.aviso == view.aviso
+                && f.boton_tamano_bits == view.boton_tamano.to_bits()
+        })
+    });
+    if igual {
         return;
     }
-    b.firma = firma;
+    let Some(b) = &mut view.controles_web else { return };
+    b.firma = Some(FirmaWeb {
+        url: view.url.clone(),
+        zoom_bits: view.zoom.to_bits(),
+        barra_visible: view.barra_visible,
+        panel_abierto: view.panel_abierto,
+        aviso: view.aviso.clone(),
+        boton_tamano_bits: view.boton_tamano.to_bits(),
+    });
     let texto = |hwnd: HWND, valor: &str| {
         let valor = windows::core::HSTRING::from(valor);
         // SAFETY: our own controls.
@@ -4197,9 +4425,16 @@ fn cerrar_panel(view: &mut View, devolver_foco: bool) {
     place(view);
     refrescar_controles_web(view);
     if devolver_foco {
-        // SAFETY: our own overlay window.
-        unsafe {
-            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(view.hwnd));
+        // 0.6.8: focus the page's WebView itself, not just the
+        // overlay window around it, so typing lands in the page at
+        // once after closing the panel.
+        if let Some(page) = &view.page {
+            let _ = page.focus();
+        } else {
+            // SAFETY: our own overlay window.
+            unsafe {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(view.hwnd));
+            }
         }
     }
 }
@@ -4243,7 +4478,7 @@ impl PluginHost {
                 // The panel stays open after Ir (zoom/reload next);
                 // firma clear restores the real URL in the field.
                 if let Some(b) = &mut view.controles_web {
-                    b.firma.clear();
+                    b.firma = None;
                 }
             }
             AccionWeb::Recargar => {
@@ -4297,7 +4532,7 @@ impl PluginHost {
             AccionWeb::Escape => {
                 // Restore the real URL in the field and close.
                 if let Some(b) = &mut view.controles_web {
-                    b.firma.clear();
+                    b.firma = None;
                 }
                 cerrar_panel(view, true);
             }
@@ -5033,6 +5268,28 @@ mod tests {
         assert_eq!(ancho, 284);
         // DPI scale multiplies both.
         assert_eq!(tamano_panel(1600, 2.0, false), (736, 696));
+    }
+
+    #[test]
+    fn web_sin_franja_de_agarre() {
+        // 0.6.8: the web page fills the whole card; HTML/app cards
+        // keep their grip strip (Tony only asked for the web card).
+        assert_eq!(grip_para("web"), 0.0);
+        assert_eq!(grip_para("html"), GRIP);
+        assert_eq!(grip_para("app"), GRIP);
+        assert_eq!(grip_para(""), GRIP);
+    }
+
+    #[test]
+    fn args_webview_sin_deteccion_de_oclusion() {
+        // 0.6.8: Chromium must not throttle the page as "occluded"
+        // for sitting in a desktop-widget z-order; suspension via
+        // IsVisible=false still applies while covered. The shared
+        // environment needs identical args everywhere, which the
+        // single const guarantees.
+        assert!(BROWSER_ARGS.contains("CalculateNativeWinOcclusion"));
+        assert!(BROWSER_ARGS.contains("msWebOOUI"));
+        assert!(!BROWSER_ARGS.contains("msSmartScreenProtection"));
     }
 
     #[test]

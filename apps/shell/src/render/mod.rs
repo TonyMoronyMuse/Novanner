@@ -217,7 +217,7 @@ impl Gpu {
         parts: Option<&[RECT]>,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
-        self.frame_over(surface, Some(scene), dpi, parts, content)
+        self.frame_over(surface, Some(scene), dpi, parts, true, content)
     }
 
     /// Draws one frame of `content` alone over a transparent surface (the
@@ -228,7 +228,10 @@ impl Gpu {
         dpi: f32,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
-        self.frame_over(surface, None, dpi, None, content)
+        // 0.6.8: no vsync wait on the desktop layer (see
+        // `frame_over`): presenting it must never stall the thread
+        // that pumps web-widget keyboard input.
+        self.frame_over(surface, None, dpi, None, false, content)
     }
 
     /// As `frame_clear`, with only `parts` changed: the rest keeps what it
@@ -240,7 +243,7 @@ impl Gpu {
         parts: &[RECT],
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
-        self.frame_over(surface, None, dpi, Some(parts), content)
+        self.frame_over(surface, None, dpi, Some(parts), false, content)
     }
 
     fn frame_over(
@@ -249,6 +252,7 @@ impl Gpu {
         scene: Option<&BlobScene>,
         dpi: f32,
         parts: Option<&[RECT]>,
+        vsync: bool,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
         if surface.views.is_none() {
@@ -292,7 +296,16 @@ impl Gpu {
         // SAFETY: Releases the target so ResizeBuffers can succeed.
         unsafe { self.dc.SetTarget(None) };
         drawn.context("Direct2D could not draw")?;
-        let sync = u32::from(!cfg!(test));
+        // 0.6.8: the bar/frame surfaces keep the vsync wait (their
+        // animation is paced by it); the desktop layer presents
+        // without waiting. Its swap chain is a DirectComposition
+        // flip-sequential chain, so DWM still composes it on the
+        // refresh — no tearing — but `Present(1)` with two buffers
+        // could block this thread for a refresh or more per layer,
+        // and this is the thread that pumps the keyboard messages
+        // of a web widget being typed in: blocked here, keystrokes
+        // queue and the word appears all at once (Tony, 0.6.7).
+        let sync = u32::from(vsync && !cfg!(test));
         let shown = match parts {
             Some(parts) => {
                 let mut rects = parts.to_vec();

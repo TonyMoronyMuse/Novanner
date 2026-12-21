@@ -127,7 +127,7 @@ pub struct DeskExtras<'a> {
     /// Fork ft TonyMorony: installed web plugins (id, nombre) the
     /// toolbar can add and plugin cards are named from. Kept out of
     /// `DeskView` so it stays `Copy` (upstream inspector).
-    pub plugins: &'a [(String, String)],
+    pub plugins: &'a [(String, String, bool)],
 }
 
 /// How long an icon's hover effect takes to come in or go.
@@ -456,7 +456,7 @@ fn draw_one(
     bounds: Rect,
     view: DeskView,
     palettes: (Palette, Palette, bool),
-    plugins: &[(String, String)],
+    plugins: &[(String, String, bool)],
 ) -> Option<Rect> {
     // Each widget in the palette that reads over what is behind it.
     let palette = palette_for(ui, widget, bounds, r, palettes);
@@ -636,7 +636,7 @@ pub fn draw_region(
     fences: &[Fence],
     regions: &[Rect],
     palettes: (Palette, Palette, bool),
-    plugins: &[(String, String)],
+    plugins: &[(String, String, bool)],
     hover: Option<(&str, f32)>,
 ) {
     for &region in regions {
@@ -1144,31 +1144,42 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
 }
 
 /// The card behind a widget: frosted wallpaper, a solid surface, or none.
-/// Fork ft TonyMorony: the native part of a plugin card — the grip strip
-/// with the plugin's name (dragging it moves the widget). The WebView2
-/// overlay covers the rest, visible but click-through while editing
-/// (ft.14); this native text only shows if the overlay cannot paint,
-/// and it names the plugin itself, never a generic 'Plugin web'.
-fn plugin_card(ui: &mut Ui, widget: &Widget, r: Rect, plugins: &[(String, String)], editing: bool) {
+/// Fork ft TonyMorony: the native part of a plugin card — for HTML/app
+/// plugins the grip strip with the plugin's name (dragging it moves
+/// the widget); since 0.6.8 a web card has no strip at all (Tony: no
+/// red dot + "Página web" band over the page), the page fills the
+/// whole card and it moves from edit mode. The WebView2 overlay
+/// covers the rest, visible but click-through while editing (ft.14);
+/// this native text only shows if the overlay cannot paint, and it
+/// names the plugin itself, never a generic 'Plugin web'.
+fn plugin_card(
+    ui: &mut Ui,
+    widget: &Widget,
+    r: Rect,
+    plugins: &[(String, String, bool)],
+    editing: bool,
+) {
     let p = *ui.pal;
-    let grip = crate::plugins::GRIP;
-    let name = plugins
-        .iter()
-        .find(|(id, _)| *id == widget.plugin)
-        .map(|(_, nombre)| nombre.clone())
+    let encontrado = plugins.iter().find(|(id, _, _)| *id == widget.plugin);
+    let es_web = encontrado.is_some_and(|(_, _, web)| *web);
+    let grip = if es_web { 0.0 } else { crate::plugins::GRIP };
+    let name = encontrado
+        .map(|(_, nombre, _)| nombre.clone())
         .unwrap_or_else(|| widget.plugin.clone());
-    // Red dot (Tony) + name, left aligned in the strip.
-    ui.p.rect(
-        Rect::new(r.x + 12.0, r.y + grip / 2.0 - 3.5, 7.0, 7.0),
-        3.5,
-        Color::from_u32(0xE61414),
-    );
-    ui.p.text(
-        &name,
-        Rect::new(r.x + 26.0, r.y, (r.w - 38.0).max(1.0), grip),
-        TextStyle::new(12.5).weight(650.0),
-        p.on_surface.with_alpha(0.85),
-    );
+    if !es_web {
+        // Red dot (Tony) + name, left aligned in the strip.
+        ui.p.rect(
+            Rect::new(r.x + 12.0, r.y + grip / 2.0 - 3.5, 7.0, 7.0),
+            3.5,
+            Color::from_u32(0xE61414),
+        );
+        ui.p.text(
+            &name,
+            Rect::new(r.x + 26.0, r.y, (r.w - 38.0).max(1.0), grip),
+            TextStyle::new(12.5).weight(650.0),
+            p.on_surface.with_alpha(0.85),
+        );
+    }
     if editing {
         let alto = (r.h - grip).max(1.0);
         ui.p.text(
@@ -4479,7 +4490,7 @@ fn toolbar(
     bounds: Rect,
     safe: Rect,
     screen: u32,
-    plugins: &[(String, String)],
+    plugins: &[(String, String, bool)],
 ) -> Rect {
     let p = *ui.pal;
     let s = text();
@@ -4501,7 +4512,7 @@ fn toolbar(
         .iter()
         .map(|(name, _)| ui.p.measure(name, style).0 + 46.0)
         .collect();
-    for (_, nombre) in plugin_chips {
+    for (_, nombre, _) in plugin_chips {
         widths.push(ui.p.measure(nombre, style).0 + 46.0);
     }
     widths.push(ui.p.measure(s.desk_done, style).0 + 36.0);
@@ -4550,7 +4561,7 @@ fn toolbar(
         }
         x += widths[i] + gap;
     }
-    for (j, (id, nombre)) in plugin_chips.iter().enumerate() {
+    for (j, (id, nombre, _)) in plugin_chips.iter().enumerate() {
         let chip = Rect::new(x, bar.y + 10.0, widths[kinds.len() + j], chip_h);
         ui.p.rect(
             chip,

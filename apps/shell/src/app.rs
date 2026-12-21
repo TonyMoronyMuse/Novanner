@@ -1147,6 +1147,12 @@ pub struct App {
     diag_parts: u32,
     diag_draw_ms: u64,
     diag_draw_max_ms: u64,
+    /// 0.6.8 typing-latency diag: worst whole `render` and worst
+    /// per-second housekeeping since the last cpu-diag line. Both
+    /// run on the thread that pumps web-widget keyboard input, so
+    /// a big number here is keystrokes arriving in batches.
+    diag_render_max_ms: u64,
+    diag_second_max_ms: u64,
     /// When the drip liquid last moved on.
     drip_last: Option<Instant>,
     /// Follows Claude Code's logs between refreshes, on a worker.
@@ -1395,6 +1401,8 @@ impl App {
             diag_parts: 0,
             diag_draw_ms: 0,
             diag_draw_max_ms: 0,
+            diag_render_max_ms: 0,
+            diag_second_max_ms: 0,
             drip_last: None,
             claude: Arc::default(),
             claude_busy: Arc::default(),
@@ -6152,6 +6160,12 @@ impl App {
                     let every = Duration::from_millis(every.into());
                     let centre = self.screens.iter().any(|s| s.session.wanted);
                     let due = dashboard_music || now.duration_since(self.music_tick) >= every;
+                    // 0.6.8: while Tony types in a web widget, the
+                    // neon/bar music redraws stand down (same
+                    // input-thread reasoning as the desktop tick);
+                    // the dashboard/session pages keep theirs, as
+                    // they are what he is looking at then.
+                    let tecleando_web = self.plugins.web_enfocado();
                     if due && (neon || bar_music || dashboard_music || centre) {
                         self.music_tick = now;
                         for screen in &mut self.screens {
@@ -6162,7 +6176,9 @@ impl App {
                                 );
                             screen.dirty |=
                                 !screen.is_fullscreen && (music_page || screen.session.wanted);
-                            screen.tick |= !screen.is_fullscreen && (neon || bar_music);
+                            screen.tick |= !screen.is_fullscreen
+                                && (neon || bar_music)
+                                && !tecleando_web;
                         }
                     }
                 }
@@ -6235,10 +6251,11 @@ impl App {
                 }
                 // 0.6.6: an open web settings panel closes on a click
                 // outside or Escape, and a hidden ⚙ reveals itself on
-                // a corner hover; those checks live in `sync_plugins`,
-                // which otherwise only runs inside render.
+                // a corner hover. 0.6.8: only those cursor checks
+                // run here — the whole `sync_plugins` thirty times a
+                // second was work on the input thread for nothing.
                 if self.plugins.panel_web_activo() {
-                    self.sync_plugins();
+                    self.plugins.sondear_panel_web();
                 }
             }
             Event::Timer(TIMER_SECOND) => {
@@ -7046,6 +7063,7 @@ impl App {
 
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
+        let second_inicio = Instant::now();
         // 0.6.2: once a minute, what could keep the main process
         // busy, in novanner.log (no personal data). Tony's shell sat
         // at ~6% CPU; this names the suspects on his machine.
@@ -7056,8 +7074,13 @@ impl App {
             // drawing actually cost since the last line (whole vs
             // partial frames, total/worst draw ms, pace stretch).
             let reason = self.desk_anim_reason(now);
+            // 0.6.8: typing-latency fields — plugin sync count/
+            // total/worst, sinks skipped while typing, whether a
+            // web card has focus, worst render and worst second.
+            let (syncs, sync_ms, sync_max_ms, sink_omitidos, web_enfocado) =
+                self.plugins.diag();
             norbanner_shell::log::line(&format!(
-                "cpu diag: poll={} spectrum={} desk_anim={} desk_anim_ms={} screens_animating={} desks_dirty={} media_playing={} reason={} whole={} parts={} draw_ms={} draw_max_ms={} pace={}%",
+                "cpu diag: poll={} spectrum={} desk_anim={} desk_anim_ms={} screens_animating={} desks_dirty={} media_playing={} reason={} whole={} parts={} draw_ms={} draw_max_ms={} pace={}% syncs={} sync_ms={} sync_max_ms={} sink_omitidos={} web_enfocado={} render_max_ms={} second_max_ms={}",
                 self.poll_running,
                 self.spectrum.is_some(),
                 self.desk_anim,
@@ -7074,11 +7097,20 @@ impl App {
                 self.diag_draw_ms,
                 self.diag_draw_max_ms,
                 crate::pace::slow_percent(),
+                syncs,
+                sync_ms,
+                sync_max_ms,
+                sink_omitidos,
+                web_enfocado,
+                self.diag_render_max_ms,
+                self.diag_second_max_ms,
             ));
             self.diag_whole = 0;
             self.diag_parts = 0;
             self.diag_draw_ms = 0;
             self.diag_draw_max_ms = 0;
+            self.diag_render_max_ms = 0;
+            self.diag_second_max_ms = 0;
         }
         self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
@@ -7181,7 +7213,7 @@ impl App {
         if recycle_visible && self.state.icons.refresh_recycle_bin() {
             self.mark_all_dirty();
         }
-        self.desk_second(minute_changed);
+        let muestreado_en_escritorio = self.desk_second(minute_changed);
         // 0.6.1: the battery level moves slowly; asking Windows every
         // second bought nothing. Every five seconds (and at once while
         // the plug animation is up, so plugging in still reacts fast).
@@ -7207,18 +7239,24 @@ impl App {
                 )
         });
         if resources_visible {
-            let usage = self.sampler.sample();
-            if usage != self.state.usage {
-                self.state.usage = usage;
-                for screen in &mut self.screens {
-                    if screen.dashboard.wanted
-                        && matches!(
-                            screen.dash_state.page,
-                            crate::modules::dashboard::Page::Dashboard
-                        )
-                    {
-                        screen.dirty = true;
-                    }
+            // 0.6.8: one sample per second, shared. If the desktop's
+            // system widget already sampled in this same tick, the
+            // meters reuse it; sampling again here, microseconds
+            // later, produced a near-zero CPU delta that overwrote
+            // the good value with 0% (Tony's dashboard). RAM/disk
+            // are instantaneous and were never wrong. Closed, the
+            // dashboard samples nothing, as before.
+            if !muestreado_en_escritorio {
+                self.state.usage = self.sampler.sample();
+            }
+            for screen in &mut self.screens {
+                if screen.dashboard.wanted
+                    && matches!(
+                        screen.dash_state.page,
+                        crate::modules::dashboard::Page::Dashboard
+                    )
+                {
+                    screen.dirty = true;
                 }
             }
         }
@@ -7268,6 +7306,9 @@ impl App {
                 && tracker::foreground_is_fullscreen(screen.rect);
             screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
         }
+        self.diag_second_max_ms = self
+            .diag_second_max_ms
+            .max(second_inicio.elapsed().as_millis() as u64);
     }
 
     fn poll_pointer(&mut self) {
@@ -7771,6 +7812,7 @@ impl App {
     }
 
     pub fn render(&mut self) -> bool {
+        let render_inicio = Instant::now();
         let now = Instant::now();
         let media_dashboard_visible = self.screens.iter().any(|s| {
             s.dashboard.wanted
@@ -7940,6 +7982,9 @@ impl App {
                 }
             }
         }
+        self.diag_render_max_ms = self
+            .diag_render_max_ms
+            .max(render_inicio.elapsed().as_millis() as u64);
         animating
     }
 

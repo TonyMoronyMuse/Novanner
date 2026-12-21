@@ -6,6 +6,77 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.6.8] — Novanner by TonyMorony
+
+### Español
+
+- **Sin barra «Página web»**: la tarjeta web ya no lleva la franja
+  superior con el punto rojo y el título «Página web». La página
+  ocupa toda la tarjeta, de borde a borde, y el botón ⚙ y su panel
+  quedan igual que en la 0.6.7 (tamaño 32/40/52, fuente Rubik,
+  fijar/ocultar, aviso de descargas). La tarjeta se mueve y se
+  redimensiona desde el modo edición del escritorio, donde toda la
+  tarjeta es el agarre. El widget Aplicación y los plugins HTML
+  conservan su franja, como antes.
+- **Escribir en el widget web, letra por letra**: al teclear en la
+  página, la palabra ya no debería aparecer de golpe al terminarla.
+  Se cortó el trabajo que competía con el teclado en el mismo hilo
+  que recibe las teclas: Chromium ya no puede dar la página por
+  «tapada» y frenar su repintado por el orden de ventanas propio de
+  un widget de escritorio; la capa del escritorio se presenta sin
+  esperar al refresco de pantalla; mientras escribes en el widget,
+  la animación del escritorio y el neón/barra de música se quedan
+  quietos y el widget no se reordena bajo las demás ventanas; el
+  sondeo del panel ⚙ ya no rehace toda la sincronización de
+  plugins 30 veces por segundo; y los plugins incluidos se
+  sincronizan una vez al arrancar, no releyendo sus archivos del
+  disco cada 2 segundos. Si aun así hubiera latencia, la línea
+  `cpu diag` de `novanner.log` ahora trae los tiempos de
+  sincronización, render y tareas por segundo para nombrar al
+  culpable.
+
+- **Medidores del panel en vivo**: el medidor de CPU del panel
+  desplegado se quedaba en 0 % (con RAM y disco correctos). El
+  widget de sistema del escritorio y el panel muestreaban la carga
+  dos veces en el mismo segundo, y la segunda muestra, microsegundos
+  después, no tenía diferencia de tiempo que medir: pisaba el valor
+  bueno con un 0 %. Ahora hay una sola muestra por segundo,
+  compartida, y el medidor ignora muestras demasiado seguidas en
+  vez de inventarse un cero. Con el panel cerrado no se muestrea
+  nada, como antes.
+
+### English
+
+- **No "Página web" bar**: the web card no longer carries the top
+  strip with the red dot and the "Página web" title. The page fills
+  the whole card, edge to edge, and the ⚙ button and its panel stay
+  exactly as in 0.6.7 (32/40/52 size, Rubik font, pin/hide,
+  download aviso). The card moves and resizes from desktop edit
+  mode, where the whole card is the drag handle. The app widget and
+  HTML plugins keep their strip, as before.
+- **Typing in the web widget, letter by letter**: a word should no
+  longer appear all at once when you finish it. The work competing
+  with the keyboard on the very thread that receives the keys was
+  cut: Chromium can no longer judge the page "occluded" and
+  throttle its repaint because of the desktop-widget z-order; the
+  desktop layer presents without waiting for the screen refresh;
+  while you type in the widget, desktop animation and the
+  neon/music bar stand still and the widget is not re-sunk under
+  other windows; the ⚙ panel poll no longer redoes the whole
+  plugin sync thirty times a second; and bundled plugins sync once
+  at startup instead of re-reading their files from disk every two
+  seconds. If latency remains, the `cpu diag` line in
+  `novanner.log` now carries sync, render and per-second timings
+  to name the culprit.
+- **Live panel meters**: the deployed panel's CPU meter sat at 0%
+  (with RAM and disk correct). The desktop's system widget and the
+  panel sampled the load twice in the same second, and the second
+  sample, microseconds later, had no time difference to measure:
+  it overwrote the good value with 0%. Now there is one shared
+  sample per second, and the meter ignores too-close samples
+  instead of inventing a zero. With the panel closed nothing is
+  sampled, as before.
+
 ## [0.6.7] — Novanner by TonyMorony
 
 ### Español

@@ -220,8 +220,12 @@ pasar el cursor por la esquina superior derecha. Su tamaño
 (Pequeño 32 / Mediano 40 / Grande 52 px, `botonTamano`) se elige en
 el propio panel y se guarda por instancia. Un clic fuera del
 panel, Escape o la ✕ lo cierra y el shell avisa con
-`panelAbierto: false` en el estado. La franja nativa de agarre del
-shell sigue arriba para mover el widget.
+`panelAbierto: false` en el estado. Desde la 0.6.8 la tarjeta web
+no tiene franja nativa de agarre ni título («Página web» con punto
+rojo): la página ocupa toda la tarjeta, de borde a borde, y la
+tarjeta se mueve y redimensiona desde el modo edición del
+escritorio (ahí el overlay deja pasar los clics y toda la tarjeta
+es el agarre). Los plugins HTML y tipo `app` conservan su franja.
 
 **Enlaces y descargas (ft.17).** En la vista web, un enlace normal
 navega dentro del widget; uno en ventana nueva (`target=_blank`,
