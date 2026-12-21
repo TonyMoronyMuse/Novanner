@@ -28,15 +28,18 @@
 //! plugin's files reloads its card.
 //!
 //! A manifest with `"tipo": "web"` is a native web view instead: the
-//! plugin's HTML is only the control bar on top of the card, and the
-//! shell renders the page itself in a second WebView2 below it, as a
+//! shell renders the page itself in a WebView2 filling the card, as a
 //! top-level navigation (no iframe, so sites that send
-//! `X-Frame-Options` / CSP `frame-ancestors` still load). The bar
-//! drives it through `Novanner.vistaWeb(...)`: navigate, reload,
-//! real WebView2 zoom, and hide/show the bar (collapsed to a hover
-//! strip, the page taking the whole card). The page keeps a persistent
-//! profile under `%APPDATA%\Novanner\webview\<plugin>\`,
-//! so logins survive restarts.
+//! `X-Frame-Options` / CSP `frame-ancestors` still load), and since
+//! 0.6.6 the only chrome over it is a discreet ⚙ button in the
+//! top-right corner. Clicking it opens a styled native settings
+//! panel (address, reload, real WebView2 zoom, open in browser, pin
+//! or hide the ⚙ button, download aviso) floating over the page,
+//! which never moves. Before 0.6.6 that was a full-width control bar
+//! with a hamburger (0.5.1–0.6.5); Tony found it ugly and cramped
+//! and asked for the ⚙ + panel instead. The page keeps a persistent
+//! profile in the one shared WebView2 environment (0.6.1), so logins
+//! survive restarts.
 //!
 //! A manifest with `"tipo": "app"` (ft.11, needs the `incrustar-app`
 //! permission) is an installed application in the card, and since
@@ -118,15 +121,17 @@ pub const GRIP: f32 = 24.0;
 /// features stay off, no security feature is weakened.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
-/// Height of a `tipo: "web"` plugin's control bar (logical pixels).
-/// 0.5.1: the bar floats OVER the page (the page always takes the
-/// whole card); collapsed it is just the hamburger button in the
-/// top-right corner (`BOTON_MENU` square), no hover strip — hovering
-/// the top used to reveal the bar and shove the page down (Tony).
-pub const BARRA: f32 = 52.0;
+/// Height of a hidden native app bar's hover strip (logical pixels,
+/// ft.16, `tipo: "app"` only).
 pub const BARRA_OCULTA: f32 = 14.0;
-/// Side of the collapsed hamburger button (logical pixels).
-pub const BOTON_MENU: f32 = 40.0;
+/// Side of the ⚙ settings button of a `tipo: "web"` card (logical
+/// pixels, 0.6.6): a circular chip inset from the top-right corner,
+/// floating over the page, which always takes the whole card and
+/// never moves (0.5.1 behaviour, kept).
+pub const BOTON_CONFIG: f32 = 40.0;
+/// Width of the ⚙ settings panel (logical pixels, 0.6.6), clamped to
+/// the card on narrow widgets.
+pub const PANEL_ANCHO: f32 = 368.0;
 
 const CLASS: PCWSTR = w!("NovannerPlugin");
 /// Not in the windows crate's messaging list under this name.
@@ -450,12 +455,12 @@ struct View {
     manifest: Manifest,
     hwnd: HWND,
     owner: HWND,
-    /// The plugin's HTML: the whole card, or just the control bar of a
-    /// `tipo: "web"` plugin. `None` for `tipo: "app"` (ft.15: native,
-    /// no WebView2 at all).
+    /// The plugin's HTML face. `None` for `tipo: "app"` (ft.15:
+    /// native, no WebView2 at all) and `tipo: "web"` (0.6.2: native
+    /// ⚙ button + panel, no renderer of its own).
     webview: Option<WebView>,
     /// The page itself (`tipo: "web"` only), top-level navigation in
-    /// its own WebView2 under the control bar.
+    /// its own WebView2 filling the card.
     page: Option<WebView>,
     rect: (i32, i32, i32, i32),
     visible: bool,
@@ -474,27 +479,38 @@ struct View {
     // `tipo: "web"` state, persisted in the plugin's config.json.
     url: String,
     zoom: f64,
-    /// Bar pinned visible; when false it collapses to the hamburger
-    /// button in the top-right corner (0.5.1).
+    /// ⚙ button pinned visible (persisted as `barraVisible`, the
+    /// 0.5.1–0.6.5 bar pin, migrated in place: true was "bar pinned",
+    /// now "⚙ always shown"; false was "collapsed to the hamburger",
+    /// now "⚙ hidden, revealed by hovering the top-right corner" —
+    /// never stranded with no way back into the panel).
     barra_visible: bool,
-    /// Bar temporarily expanded over the page by the hamburger button.
-    barra_expandida: bool,
+    /// Settings panel open over the page (0.6.6; was the expanded
+    /// control bar). Not persisted.
+    panel_abierto: bool,
+    /// ⚙ temporarily revealed by hovering the corner while unpinned.
+    boton_revelado: bool,
     /// `tipo: "app"` state (ft.11): the embedded / thumbnailed app.
     app: Option<crate::plugin_app::AppWidget>,
     /// ft.15 native selector/bar controls (`tipo: "app"` only).
     nativa: Option<Nativa>,
-    /// 0.6.2: native control bar (`tipo: "web"` only). Before, the
-    /// bar was its own WebView2 renderer per widget (the two
-    /// "Página web" 10.4 MB processes in Tony's Task Manager).
-    barra_web: Option<BarraWeb>,
-    /// Download aviso shown under the native bar, and until when.
+    /// 0.6.6: native ⚙ button + settings panel (`tipo: "web"` only).
+    /// Before 0.6.2 the controls were their own WebView2 renderer per
+    /// widget (the two "Página web" 10.4 MB processes in Tony's Task
+    /// Manager); 0.6.2–0.6.5 they were a native control bar.
+    controles_web: Option<ControlesWeb>,
+    /// Download aviso: a badge on the ⚙ button plus a line inside
+    /// the panel, until when. It never opens the panel by itself.
     aviso: String,
     aviso_hasta: Option<Instant>,
 }
 
-/// 0.6.2: native Win32 controls of a web card's bar — hamburger,
-/// address, go, reload, zoom, open externally, pin eye, download
-/// aviso. No renderer of its own.
+/// 0.6.6: native Win32 controls of a web card — the ⚙ button and,
+/// in the same popup grown to panel size, title + ✕, address + Ir,
+/// reload, open in browser, zoom, pin/hide the ⚙, download aviso.
+/// No renderer of its own (0.6.2) and no full-width bar any more:
+/// Tony asked for a settings button opening a proper panel instead
+/// of the cramped hamburger bar (0.6.5).
 ///
 /// 0.6.3: the controls live in their own popup window OWNED by the
 /// card overlay, not as children of it. As children (0.6.2) they
@@ -503,36 +519,47 @@ struct View {
 /// raises its window when the page loads or takes focus, and Tony's
 /// hamburger simply vanished under the page. An owned window is
 /// always above its owner (and everything inside it) by construction,
-/// so the bar is visible whenever the card is.
-struct BarraWeb {
+/// so the ⚙/panel is visible whenever the card is. One popup morphs
+/// between the ⚙ chip and the panel, anchored to the top-right
+/// corner; the page underneath never moves or resizes.
+struct ControlesWeb {
     ventana: HWND,
-    menu: HWND,
+    config: HWND,
+    cerrar: HWND,
+    titulo: HWND,
+    etiqueta_dir: HWND,
     direccion: HWND,
     ir: HWND,
+    aviso: HWND,
     recargar: HWND,
+    externo: HWND,
+    etiqueta_zoom: HWND,
     zoom_menos: HWND,
     zoom_pct: HWND,
     zoom_mas: HWND,
-    externo: HWND,
-    ojo: HWND,
-    aviso: HWND,
+    etiqueta_pin: HWND,
+    pin: HWND,
+    pista: HWND,
     firma: String,
     /// 0.6.5: last layout signature; layout is a no-op while it
-    /// holds, so a still bar never repaints (Tony: el ☰ parpadeaba).
+    /// holds, so a still ⚙/panel never repaints (Tony: el ☰
+    /// parpadeaba en la 0.6.4).
     firma_layout: String,
-    /// The bar was shown at least once (logged once per instance).
-    anunciada: bool,
+    /// The ⚙ button was shown at least once (logged once per
+    /// instance).
+    anunciado: bool,
 }
 
-/// Actions queued by the native web bar.
+/// Actions queued by the ⚙ button / settings panel.
 #[derive(Clone, Debug)]
 enum AccionWeb {
-    Menu,
+    Config,
+    Cerrar,
     Ir,
     Recargar,
     Zoom(f64),
     Externo,
-    Ojo,
+    Pin,
     Escape,
 }
 
@@ -603,7 +630,7 @@ const ID_CAMBIAR: usize = 109;
 const ID_NORMAL: usize = 110;
 const ID_CERRAR: usize = 111;
 const ID_REABRIR: usize = 112;
-const ID_WEB_MENU: usize = 120;
+const ID_WEB_CONFIG: usize = 120;
 const ID_WEB_DIRECCION: usize = 121;
 const ID_WEB_IR: usize = 122;
 const ID_WEB_RECARGAR: usize = 123;
@@ -611,7 +638,11 @@ const ID_WEB_ZOOM_MENOS: usize = 124;
 const ID_WEB_ZOOM_PCT: usize = 125;
 const ID_WEB_ZOOM_MAS: usize = 126;
 const ID_WEB_EXTERNO: usize = 127;
-const ID_WEB_OJO: usize = 128;
+const ID_WEB_PIN: usize = 128;
+const ID_WEB_CERRAR: usize = 129;
+const ID_WEB_TITULO: usize = 130;
+const ID_WEB_ETIQUETA: usize = 131;
+const ID_WEB_AVISO: usize = 132;
 const EN_CHANGE: usize = 0x0300;
 const LBN_DBLCLK: usize = 2;
 
@@ -676,22 +707,24 @@ thread_local! {
     static ACCIONES: RefCell<Vec<(isize, AccionApp)>> = const { RefCell::new(Vec::new()) };
     /// Overlay hwnds that are native app cards (themed background).
     static NATIVAS: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
-    /// 0.6.2: native web-bar actions (overlay hwnd, action).
+    /// 0.6.2: ⚙/panel actions (overlay hwnd, action).
     static ACCIONES_WEB: RefCell<Vec<(isize, AccionWeb)>> = const { RefCell::new(Vec::new()) };
     /// Original window procs of subclassed address edits, by edit hwnd.
     static PROCESOS_EDIT: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
-    /// 0.6.3: web-bar popup hwnd -> its card overlay hwnd, so actions
+    /// 0.6.3: ⚙/panel popup hwnd -> its card overlay hwnd, so actions
     /// queued from the popup find their view.
-    static BARRA_VENTANA: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+    static POPUP_WEB: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     /// Theme colours for native controls (0.6.4: the whole palette
-    /// roles the web bar needs, so its owner-drawn buttons follow the
+    /// roles the panel needs, so its owner-drawn buttons follow the
     /// active Novanner theme instead of Win32's white defaults).
     static COLORES: RefCell<Colores> = const { RefCell::new(Colores::DEFECTO) };
-    /// Original procs of subclassed owner-drawn web-bar buttons.
+    /// Original procs of subclassed owner-drawn panel buttons.
     static PROCESOS_BOTON: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
-    /// Web-bar buttons the pointer is over (hover fill).
+    /// Panel buttons the pointer is over (hover fill).
     static BOTON_HOVER: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
-    /// 0.6.5: address-well geometry per bar popup (rect + radius in
+    /// 0.6.6: ⚙ buttons carrying the download badge (aviso active).
+    static BOTON_BADGE: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// 0.6.5: address-well geometry per panel popup (rect + radius in
     /// popup client px), drawn antialiased behind the EDIT in
     /// WM_ERASEBKGND; the EDIT sits inset inside it so its square
     /// corners never poke past the rounded well.
@@ -702,7 +735,7 @@ thread_local! {
 /// The card overlay a window belongs to: itself, or its owner card
 /// for a web-bar popup (0.6.3).
 fn overlay_de(hwnd: HWND) -> isize {
-    BARRA_VENTANA.with(|m| {
+    POPUP_WEB.with(|m| {
         m.borrow()
             .get(&(hwnd.0 as isize))
             .copied()
@@ -711,7 +744,8 @@ fn overlay_de(hwnd: HWND) -> isize {
 }
 
 /// 0.6.2: address edit subclass — Enter navigates, Escape restores
-/// the current URL and folds the bar. Everything else is the edit's.
+/// the current URL and closes the panel. Everything else is the
+/// edit's.
 unsafe extern "system" fn direccion_proc(
     hwnd: HWND,
     msg: u32,
@@ -747,7 +781,7 @@ unsafe extern "system" fn direccion_proc(
     }
 }
 
-/// 0.6.4: hover tracking for the owner-drawn web-bar buttons, so
+/// 0.6.4: hover tracking for the owner-drawn ⚙/panel buttons, so
 /// the themed fill can brighten under the pointer. Everything else
 /// is the BUTTON proc's (clicks, keyboard, focus).
 unsafe extern "system" fn boton_proc(
@@ -803,11 +837,14 @@ unsafe extern "system" fn boton_proc(
     }
 }
 
-/// 0.6.4: one web-bar button, owner-drawn in the active theme:
-/// rounded pill stepped up from the bar surface, brighter on hover,
-/// the theme accent while pressed, accent outline on keyboard
-/// focus. Before, plain BUTTON controls ignored WM_CTLCOLORBTN
-/// under visual styles and stayed Win32 white (Tony, 0.6.3).
+/// 0.6.4: one ⚙/panel button, owner-drawn in the active theme:
+/// rounded pill stepped up from the panel surface, brighter on
+/// hover, the theme accent while pressed, accent outline on
+/// keyboard focus. Before, plain BUTTON controls ignored
+/// WM_CTLCOLORBTN under visual styles and stayed Win32 white
+/// (Tony, 0.6.3). 0.6.6: the ⚙ button draws a real antialiased
+/// gear (not a font glyph, whose weight/size varies by fallback
+/// font) plus the download badge while an aviso is active.
 fn dibujar_boton(item: &DRAWITEMSTRUCT) {
     let colores = COLORES.with(|c| *c.borrow());
     let pressed = item.itemState.0 & ODS_SELECTED.0 != 0;
@@ -860,7 +897,9 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
         // 0.6.5: píldora con antialiasing GDI+ (la RoundRect de GDI
         // era la escalera que Tony veía pixelada); GDI solo de
         // respaldo si GDI+ no arranca.
-        let radio = ((r.bottom - r.top) / 2).clamp(4, 20);
+        // 0.6.6: no 20px cap — the ⚙ chip must stay a circle at any
+        // DPI scale, and panel buttons are full pills.
+        let radio = ((r.bottom - r.top) / 2).max(4);
         let suave = gdiplus_aa::rect_redondeado(
             hdc.0,
             (r.left, r.top, r.right, r.bottom),
@@ -883,34 +922,72 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio * 2, radio * 2);
             (brush, pen, old_brush, old_pen)
         };
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
-        // The control's own font (the theme family, set at creation).
-        let fuente = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
-        let old_font = if fuente.0 != 0 {
-            SelectObject(
+        // 0.6.6: the ⚙ button is a drawn gear, not text.
+        let es_config = GetDlgCtrlID(item.hwndItem) as usize == ID_WEB_CONFIG;
+        if es_config {
+            let dibujado = gdiplus_aa::engranaje(
+                hdc.0,
+                (r.left, r.top, r.right, r.bottom),
+                ink,
+                fill,
+            );
+            if !dibujado {
+                // GDI+ unavailable: the glyph as a last resort.
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
+                let mut texto: Vec<u16> = "⚙".encode_utf16().collect();
+                let mut rect = r;
+                DrawTextW(
+                    hdc,
+                    &mut texto,
+                    &mut rect,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+                );
+            }
+            // Download badge: accent dot with a surface ring, so a
+            // finished/failed download is visible without opening
+            // the panel (the aviso text lives inside it).
+            if BOTON_BADGE.with(|b| b.borrow().contains(&(item.hwndItem.0 as isize))) {
+                let radio_badge = ((r.bottom - r.top) as f32 * 0.15).clamp(4.0, 7.0);
+                gdiplus_aa::circulo(
+                    hdc.0,
+                    r.right as f32 - radio_badge - 2.0,
+                    r.top as f32 + radio_badge + 2.0,
+                    radio_badge,
+                    colores.primario,
+                    colores.superficie,
+                );
+            }
+        } else {
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
+            // The control's own font (the theme family, set at creation).
+            let fuente = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+            let old_font = if fuente.0 != 0 {
+                SelectObject(
+                    hdc,
+                    windows::Win32::Graphics::Gdi::HGDIOBJ(fuente.0 as *mut core::ffi::c_void),
+                )
+            } else {
+                windows::Win32::Graphics::Gdi::HGDIOBJ::default()
+            };
+            let mut buffer = [0u16; 64];
+            let len = GetWindowTextW(item.hwndItem, &mut buffer);
+            let mut texto: Vec<u16> = if len > 0 {
+                buffer[..len as usize].to_vec()
+            } else {
+                Vec::new()
+            };
+            let mut rect = r;
+            DrawTextW(
                 hdc,
-                windows::Win32::Graphics::Gdi::HGDIOBJ(fuente.0 as *mut core::ffi::c_void),
-            )
-        } else {
-            windows::Win32::Graphics::Gdi::HGDIOBJ::default()
-        };
-        let mut buffer = [0u16; 64];
-        let len = GetWindowTextW(item.hwndItem, &mut buffer);
-        let mut texto: Vec<u16> = if len > 0 {
-            buffer[..len as usize].to_vec()
-        } else {
-            Vec::new()
-        };
-        let mut rect = r;
-        DrawTextW(
-            hdc,
-            &mut texto,
-            &mut rect,
-            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
-        );
-        if fuente.0 != 0 {
-            SelectObject(hdc, old_font);
+                &mut texto,
+                &mut rect,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+            );
+            if fuente.0 != 0 {
+                SelectObject(hdc, old_font);
+            }
         }
         if !suave {
             SelectObject(hdc, old_brush);
@@ -990,8 +1067,11 @@ unsafe extern "system" fn plugin_proc(
                 (ID_NORMAL, _) => cola(AccionApp::Normal),
                 (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
                 (ID_REABRIR, _) => cola(AccionApp::Reabrir),
-                (ID_WEB_MENU, _) => {
-                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Menu)))
+                (ID_WEB_CONFIG, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Config)))
+                }
+                (ID_WEB_CERRAR, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Cerrar)))
                 }
                 (ID_WEB_IR, _) => {
                     ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Ir)))
@@ -1011,8 +1091,8 @@ unsafe extern "system" fn plugin_proc(
                 (ID_WEB_EXTERNO, _) => {
                     ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Externo)))
                 }
-                (ID_WEB_OJO, _) => {
-                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Ojo)))
+                (ID_WEB_PIN, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Pin)))
                 }
                 _ => {}
             }
@@ -1027,15 +1107,18 @@ unsafe extern "system" fn plugin_proc(
         }
         // ft.15: theme colours for the native controls. 0.6.4: the
         // address/search fields get their own darker well so they
-        // read as fields on the bar, and the download aviso uses
-        // the soft text role.
+        // read as fields. 0.6.6 panel: title in full text, labels,
+        // hint and download aviso in the soft role — nothing left
+        // in raw Win32 white.
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
             let colores = COLORES.with(|c| *c.borrow());
             // SAFETY: lparam is the control asking for colours.
             let id = unsafe { GetDlgCtrlID(HWND(lparam.0 as *mut core::ffi::c_void)) } as usize;
             let (fondo, texto) = if msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX {
                 (colores.campo(), colores.texto)
-            } else if id == 0 && msg == WM_CTLCOLORSTATIC {
+            } else if msg == WM_CTLCOLORSTATIC
+                && (id == 0 || id == ID_WEB_ETIQUETA || id == ID_WEB_AVISO)
+            {
                 (colores.superficie, colores.texto_suave)
             } else {
                 (colores.superficie, colores.texto)
@@ -1076,7 +1159,7 @@ unsafe extern "system" fn plugin_proc(
                     // 0.6.5: el pozo de la dirección, redondeado con
                     // AA detrás del EDIT (antes el EDIT llevaba una
                     // región dentada). Solo en el popup de la barra.
-                    if BARRA_VENTANA.with(|m| m.borrow().contains_key(&(hwnd.0 as isize)))
+                    if POPUP_WEB.with(|m| m.borrow().contains_key(&(hwnd.0 as isize)))
                         && let Some((pozo, radio)) =
                             POZO_DIRECCION.with(|p| p.borrow().get(&(hwnd.0 as isize)).copied())
                     {
@@ -1141,7 +1224,7 @@ fn brush_de(rgb: u32) -> isize {
 /// AntiAlias (la misma API plana que ya usa gaming_overlay.rs, sin
 /// dependencias nuevas) y las esquinas del popup las redondea DWM
 /// (`DWMWA_WINDOW_CORNER_PREFERENCE`), que compone con AA. El texto
-/// sigue con DrawTextW/ClearType y su font-linking para ☰ ⟳ ↗.
+/// sigue con DrawTextW/ClearType y su font-linking para ⟳ ↗ ✕.
 /// Si GDI+ no arranca, se cae al dibujo GDI de la 0.6.4.
 mod gdiplus_aa {
     use std::ffi::c_void;
@@ -1184,6 +1267,25 @@ mod gdiplus_aa {
         fn GdipCreatePen1(argb: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
         fn GdipDeletePen(pen: *mut c_void) -> i32;
         fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipAddPathPolygon(
+            path: *mut c_void,
+            points: *const PuntoF,
+            count: i32,
+        ) -> i32;
+        fn GdipAddPathEllipse(
+            path: *mut c_void,
+            x: f32,
+            y: f32,
+            width: f32,
+            height: f32,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PuntoF {
+        x: f32,
+        y: f32,
     }
 
     fn arrancado() -> bool {
@@ -1275,10 +1377,152 @@ mod gdiplus_aa {
             hecho
         }
     }
+
+    /// 0.6.6: an antialiased gear centred in `rect` — eight teeth as
+    /// one computed polygon, centre hole punched with the button's
+    /// own fill colour (the pill behind it is uniform, so the punch
+    /// is invisible). Colours are 0xRRGGBB. Returns false if GDI+ is
+    /// unavailable (caller falls back to the ⚙ glyph).
+    pub fn engranaje(
+        hdc: *mut c_void,
+        rect: (i32, i32, i32, i32),
+        ink: u32,
+        fondo: u32,
+    ) -> bool {
+        if !arrancado() {
+            return false;
+        }
+        let (x, y, right, bottom) = rect;
+        let lado = (right - x).min(bottom - y) as f32;
+        if lado < 8.0 {
+            return false;
+        }
+        let (cx, cy) = ((x + right) as f32 / 2.0, (y + bottom) as f32 / 2.0);
+        let r_punta = lado * 0.34;
+        let r_raiz = lado * 0.255;
+        let r_hueco = lado * 0.115;
+        // One simple polygon around the gear: per tooth, root ->
+        // tip -> tip -> root. Angular half-widths in radians.
+        let mut puntos: Vec<PuntoF> = Vec::with_capacity(32);
+        for diente in 0..8 {
+            let a = diente as f32 * std::f32::consts::FRAC_PI_4;
+            for (radio, da) in [
+                (r_raiz, -0.21),
+                (r_punta, -0.115),
+                (r_punta, 0.115),
+                (r_raiz, 0.21),
+            ] {
+                let angulo = a + da;
+                puntos.push(PuntoF {
+                    x: cx + radio * angulo.cos(),
+                    y: cy + radio * angulo.sin(),
+                });
+            }
+        }
+        // SAFETY: every GDI+ object made here is deleted before
+        // returning, on success and on failure alike.
+        unsafe {
+            let mut graphics: *mut c_void = std::ptr::null_mut();
+            if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
+                return false;
+            }
+            GdipSetSmoothingMode(graphics, 4);
+            GdipSetPixelOffsetMode(graphics, 4);
+            let mut hecho = false;
+            let mut path: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
+                if GdipAddPathPolygon(path, puntos.as_ptr(), puntos.len() as i32) == 0 {
+                    let mut brush: *mut c_void = std::ptr::null_mut();
+                    if GdipCreateSolidFill(0xFF00_0000 | ink, &mut brush) == 0
+                        && !brush.is_null()
+                    {
+                        hecho = GdipFillPath(graphics, brush, path) == 0;
+                        GdipDeleteBrush(brush);
+                    }
+                }
+                GdipDeletePath(path);
+            }
+            if hecho {
+                // Centre hole, punched with the pill's fill.
+                let mut hueco: *mut c_void = std::ptr::null_mut();
+                if GdipCreatePath(0, &mut hueco) == 0 && !hueco.is_null() {
+                    if GdipAddPathEllipse(
+                        hueco,
+                        cx - r_hueco,
+                        cy - r_hueco,
+                        r_hueco * 2.0,
+                        r_hueco * 2.0,
+                    ) == 0
+                    {
+                        let mut brush: *mut c_void = std::ptr::null_mut();
+                        if GdipCreateSolidFill(0xFF00_0000 | fondo, &mut brush) == 0
+                            && !brush.is_null()
+                        {
+                            hecho = GdipFillPath(graphics, brush, hueco) == 0;
+                            GdipDeleteBrush(brush);
+                        }
+                    }
+                    GdipDeletePath(hueco);
+                }
+            }
+            GdipDeleteGraphics(graphics);
+            hecho
+        }
+    }
+
+    /// 0.6.6: antialiased filled circle with a 1.5px ring (the ⚙
+    /// download badge). Colours are 0xRRGGBB.
+    pub fn circulo(
+        hdc: *mut c_void,
+        cx: f32,
+        cy: f32,
+        radio: f32,
+        fill: u32,
+        edge: u32,
+    ) -> bool {
+        if !arrancado() || radio < 1.0 {
+            return false;
+        }
+        // SAFETY: every GDI+ object made here is deleted before
+        // returning, on success and on failure alike.
+        unsafe {
+            let mut graphics: *mut c_void = std::ptr::null_mut();
+            if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
+                return false;
+            }
+            GdipSetSmoothingMode(graphics, 4);
+            GdipSetPixelOffsetMode(graphics, 4);
+            let mut hecho = false;
+            let mut path: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
+                if GdipAddPathEllipse(path, cx - radio, cy - radio, radio * 2.0, radio * 2.0)
+                    == 0
+                {
+                    let mut brush: *mut c_void = std::ptr::null_mut();
+                    if GdipCreateSolidFill(0xFF00_0000 | fill, &mut brush) == 0
+                        && !brush.is_null()
+                    {
+                        hecho = GdipFillPath(graphics, brush, path) == 0;
+                        GdipDeleteBrush(brush);
+                    }
+                    let mut pen: *mut c_void = std::ptr::null_mut();
+                    if GdipCreatePen1(0xFF00_0000 | edge, 1.5, 2, &mut pen) == 0
+                        && !pen.is_null()
+                    {
+                        hecho &= GdipDrawPath(graphics, pen, path) == 0;
+                        GdipDeletePen(pen);
+                    }
+                }
+                GdipDeletePath(path);
+            }
+            GdipDeleteGraphics(graphics);
+            hecho
+        }
+    }
 }
 
 /// 0.6.5: esquinas redondeadas compuestas por DWM (con AA) para el
-/// popup de la barra, en vez de la región dentada de la 0.6.4, y
+/// popup del ⚙/panel, en vez de la región dentada de la 0.6.4, y
 /// borde del color del tema. En Windows sin soporte (10) el atributo
 /// falla en silencio y las esquinas quedan rectas, sin romperse.
 fn esquinas_dwm(hwnd: HWND) {
@@ -1414,8 +1658,8 @@ impl PluginHost {
         }
     }
 
-    /// 0.6.3: native-control actions are waiting (a hamburger click,
-    /// an app-card button). The shell only renders when something
+    /// 0.6.3: native-control actions are waiting (a ⚙ click, an
+    /// app-card button). The shell only renders when something
     /// wants a frame, and `sync` — which drains these — runs from
     /// render; without this a click on a quiet desktop waited for
     /// the next unrelated frame.
@@ -1425,13 +1669,18 @@ impl PluginHost {
             || CLICS.with(|c| !c.borrow().is_empty())
     }
 
-    /// 0.6.3: a web bar is temporarily expanded; the pointer poll
-    /// must stay alive so a click outside folds it at once (0.5.1)
-    /// instead of at the next unrelated frame.
-    pub fn barra_expandida(&self) -> bool {
-        self.views
-            .iter()
-            .any(|v| v.visible && v.page.is_some() && !v.barra_visible && v.barra_expandida)
+    /// 0.6.6: the pointer poll must stay alive while a settings
+    /// panel is open (click outside / Escape closes it at once,
+    /// 0.5.1 behaviour) or while a ⚙ button is hidden by its pin
+    /// (hovering the corner reveals it). Otherwise sync only runs
+    /// on render frames and both would lag on a quiet desktop.
+    pub fn panel_web_activo(&self) -> bool {
+        self.views.iter().any(|v| {
+            v.visible
+                && !v.editando
+                && v.page.is_some()
+                && (v.panel_abierto || !v.barra_visible)
+        })
     }
 
     /// App windows already claimed by a card, so two cards never
@@ -1510,13 +1759,14 @@ impl PluginHost {
         // instead of mouse tracking on a child the embedded app
         // covers. In the top strip: reveal; below the revealed bar:
         // fold back. Pinned/editing: untouched. 0.5.3: only poll
-        // when some card actually needs the cursor (hidden app bar
-        // or expanded web bar); sync runs every frame.
+        // when some card actually needs the cursor (hidden app bar,
+        // open settings panel, or a ⚙ hidden by its pin waiting for
+        // a corner hover, 0.6.6); sync runs every frame.
         let necesita_cursor = self.views.iter().any(|v| {
             v.visible
                 && !v.editando
                 && ((v.app.as_ref().is_some_and(|a| !a.panel && !a.barra_visible))
-                    || (v.page.is_some() && !v.barra_visible && v.barra_expandida))
+                    || (v.page.is_some() && (v.panel_abierto || !v.barra_visible)))
         });
         if necesita_cursor {
             let mut punto = POINT::default();
@@ -1551,41 +1801,74 @@ impl PluginHost {
                         place(view);
                     }
                 }
-                // 0.5.1: a web bar expanded from the hamburger folds
-                // back on a click outside the bar strip (on the page
-                // or anywhere else); the hamburger itself toggles it
-                // from the HTML. No hover reveal any more.
-                // SAFETY: read-only key state query.
+                // 0.6.6: the settings panel closes on Escape or a
+                // click outside it (on the page or anywhere else),
+                // pinned ⚙ or not — the old bar only folded when
+                // unpinned, a panel is a flyout either way. The ✕
+                // and the ⚙ itself are inside the panel rect, so
+                // their clicks reach their buttons, not this check.
                 // SAFETY: read-only key state query.
                 let escape = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
                 if escape {
                     for view in &mut self.views {
-                        if view.page.is_some() && !view.barra_visible && view.barra_expandida {
-                            view.barra_expandida = false;
-                            place(view);
-                            refrescar_barra_web(view);
+                        if view.page.is_some() && view.panel_abierto && !view.editando {
+                            cerrar_panel(view, true);
                         }
                     }
                 }
+                // SAFETY: read-only key state query.
                 let clic = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
                 if clic {
                     for view in &mut self.views {
-                        if view.page.is_none()
-                            || view.barra_visible
-                            || !view.barra_expandida
-                            || view.editando
-                        {
+                        if view.page.is_none() || !view.panel_abierto || view.editando {
                             continue;
                         }
-                        let (x, y, w, _h) = view.rect;
-                        let barra = (BARRA * view.scale).round() as i32;
-                        let dentro =
-                            punto.x >= x && punto.x < x + w && punto.y >= y && punto.y < y + barra;
+                        let (px_, py, pw, ph) = rect_panel(view);
+                        let dentro = punto.x >= px_
+                            && punto.x < px_ + pw
+                            && punto.y >= py
+                            && punto.y < py + ph;
                         if !dentro {
-                            view.barra_expandida = false;
-                            place(view);
-                            refrescar_barra_web(view);
+                            // No focus steal: that click was for
+                            // whatever is under it.
+                            cerrar_panel(view, false);
                         }
+                    }
+                }
+                // 0.6.6: a ⚙ hidden by its pin reveals itself while
+                // the cursor is in the card's top-right corner zone
+                // (or on the button itself), and hides again when
+                // it leaves — hiding must never strand the panel
+                // with no way back in.
+                for view in &mut self.views {
+                    if view.page.is_none()
+                        || view.barra_visible
+                        || view.panel_abierto
+                        || view.editando
+                        || !view.visible
+                    {
+                        if view.boton_revelado {
+                            view.boton_revelado = false;
+                            place(view);
+                        }
+                        continue;
+                    }
+                    let (x, y, w, _h) = view.rect;
+                    let zona = (64.0 * view.scale).round() as i32;
+                    let en_esquina = punto.x >= x + w - zona
+                        && punto.x < x + w
+                        && punto.y >= y
+                        && punto.y < y + zona;
+                    let (bx, by, blado, _) = rect_boton(view);
+                    let margen = (10.0 * view.scale).round() as i32;
+                    let sobre_boton = punto.x >= bx - margen
+                        && punto.x < bx + blado + margen
+                        && punto.y >= by - margen
+                        && punto.y < by + blado + margen;
+                    let revelado = en_esquina || (view.boton_revelado && sobre_boton);
+                    if revelado != view.boton_revelado {
+                        view.boton_revelado = revelado;
+                        place(view);
                     }
                 }
             }
@@ -1721,6 +2004,19 @@ impl PluginHost {
                         "fuera de edicion; overlay interactivo"
                     }
                 ));
+                // 0.6.6: entering edit mode closes the settings
+                // panel (dragging/resizing the card with it open
+                // would fight the native drag); the ⚙ stays visible
+                // while editing so the card reads as a web widget.
+                // Outside edit mode the panel simply follows the
+                // card through `place`.
+                if want.editando && view.panel_abierto {
+                    view.panel_abierto = false;
+                    norbanner_shell::log::line(&format!(
+                        "plugin web {}/{}: panel cerrado al entrar en edicion",
+                        view.plugin, view.instancia
+                    ));
+                }
                 place(view);
             }
             if view.visible != want.visible {
@@ -1744,7 +2040,11 @@ impl PluginHost {
             // moment the desktop shows again. Session, page and
             // scroll stay put: hiding throttles timers, animations
             // and rendering, it does not navigate away. 0.5.4: only
-            // once the first load finished — loading wins.
+            // once the first load finished — loading wins. 0.6.6:
+            // the ⚙/panel is native, so suspension cannot break it:
+            // covered, the popup hides with the card and the page
+            // suspends as before; back on the desktop the panel is
+            // still as the user left it.
             let ahora_ms = self.inicio.elapsed().as_millis() as u64;
             let puede_suspender = (view.webview.is_none() || view.cara_cargada)
                 && (view.page.is_none() || view.pagina_cargada);
@@ -1763,32 +2063,38 @@ impl PluginHost {
                 .aviso_hasta
                 .is_some_and(|hasta| Instant::now() >= hasta)
             {
+                // 0.6.6: the badge and the panel's aviso line go
+                // away; the panel itself stays as the user left it
+                // (the old bar folded itself here, a panel must not
+                // close under the user's hands).
                 view.aviso_hasta = None;
                 view.aviso.clear();
-                if !view.barra_visible {
-                    view.barra_expandida = false;
-                }
                 place(view);
+                refrescar_controles_web(view);
             }
-            refrescar_barra_web(view);
+            refrescar_controles_web(view);
             if view.visible {
                 sink_above_desk(view);
             }
-            // 0.6.3: self-heal the web bar popup like the overlay
-            // above — a card that should show its hamburger/bar whose
+            // 0.6.3: self-heal the ⚙/panel popup like the overlay
+            // above — a card that should show its ⚙ (or panel) whose
             // popup is hidden gets it back, logged per instance. The
             // popup is owned by the overlay, so it cannot sit under
             // the page; this only covers it being hidden outright.
-            if let Some(b) = &view.barra_web {
+            // 0.6.6: a ⚙ hidden by its pin is legitimately hidden,
+            // so the expectation is `boton_mostrado`, not just the
+            // card's visibility.
+            if let Some(b) = &view.controles_web {
                 // SAFETY: read-only visibility query on our own popup.
                 let mostrada = unsafe { IsWindowVisible(b.ventana).as_bool() };
-                if mostrada != view.visible {
+                let esperada = view.visible && boton_mostrado(view);
+                if mostrada != esperada {
                     norbanner_shell::log::line(&format!(
-                        "plugin web {}/{}: barra {} debiendo {}; recolocando",
+                        "plugin web {}/{}: boton/panel {} debiendo {}; recolocando",
                         view.plugin,
                         view.instancia,
-                        if mostrada { "visible" } else { "oculta" },
-                        if view.visible { "verse" } else { "ocultarse" }
+                        if mostrada { "visible" } else { "oculto" },
+                        if esperada { "verse" } else { "ocultarse" }
                     ));
                     place(view);
                 }
@@ -1800,12 +2106,12 @@ impl PluginHost {
             // 0.6.4: all children too — invalidating the popup alone
             // left the owner-drawn buttons in the old theme.
             for view in &self.views {
-                if view.nativa.is_some() || view.barra_web.is_some() {
+                if view.nativa.is_some() || view.controles_web.is_some() {
                     // SAFETY: our own windows (overlay + bar popup).
                     unsafe {
                         let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
                         let _ = RedrawWindow(Some(view.hwnd), None, None, flags);
-                        if let Some(b) = &view.barra_web {
+                        if let Some(b) = &view.controles_web {
                             // 0.6.5: el borde DWM sigue al tema nuevo.
                             esquinas_dwm(b.ventana);
                             let _ = RedrawWindow(Some(b.ventana), None, None, flags);
@@ -2398,10 +2704,11 @@ impl PluginHost {
             url,
             zoom,
             barra_visible,
-            barra_expandida: false,
+            panel_abierto: false,
+            boton_revelado: false,
             app,
             nativa: None,
-            barra_web: None,
+            controles_web: None,
             aviso: String::new(),
             aviso_hasta: None,
         };
@@ -2409,14 +2716,14 @@ impl PluginHost {
             view.nativa = crear_nativa(hwnd, want.scale, tema_json);
         }
         if view.page.is_some() {
-            view.barra_web = crear_barra_web(
+            view.controles_web = crear_controles_web(
                 hwnd,
                 &view.plugin.clone(),
                 &view.instancia.clone(),
                 want.scale,
                 tema_json,
             );
-            // No bar face to load: suspension only waits for the page.
+            // No HTML face to load: suspension only waits for the page.
             view.cara_cargada = true;
         }
         if view.app.is_some() {
@@ -2439,10 +2746,10 @@ impl PluginHost {
         place(&mut view);
         if view.webview.is_some() || view.page.is_some() {
             norbanner_shell::log::line(&format!(
-                "plugin web {}/{}: creado, cargando (barra nativa {}, pagina {})",
+                "plugin web {}/{}: creado, cargando (boton de configuracion {}, pagina {})",
                 view.plugin,
                 view.instancia,
-                view.barra_web.is_some(),
+                view.controles_web.is_some(),
                 view.page.is_some()
             ));
         }
@@ -2472,7 +2779,7 @@ impl PluginHost {
                 if !view.cara_cargada {
                     view.cara_cargada = true;
                     norbanner_shell::log::line(&format!(
-                        "plugin web {}/{}: barra/cara cargada",
+                        "plugin web {}/{}: cara cargada",
                         view.plugin, view.instancia
                     ));
                 }
@@ -2499,7 +2806,11 @@ impl PluginHost {
                 continue;
             }
             if metodo == "_descarga" {
-                // 0.6.2: the aviso lives in the native bar now.
+                // 0.6.6: the aviso is a badge on the ⚙ button plus
+                // a line inside the panel. It never opens the panel
+                // by itself (the old bar expanded itself here); a
+                // ⚙ hidden by its pin shows while the aviso lasts
+                // so the badge is actually seen.
                 let view = &mut self.views[index];
                 let nombre = args["nombre"].as_str().unwrap_or("archivo");
                 let estado = args["estado"].as_str().unwrap_or_default();
@@ -2512,11 +2823,8 @@ impl PluginHost {
                     Instant::now()
                         + Duration::from_millis(if estado == "iniciada" { 2500 } else { 4500 }),
                 );
-                if !view.barra_visible {
-                    view.barra_expandida = true;
-                }
                 place(view);
-                refrescar_barra_web(view);
+                refrescar_controles_web(view);
                 continue;
             }
             let result = if metodo == "vistaWeb" {
@@ -2707,13 +3015,17 @@ fn descarga_terminada(
     );
 }
 
-/// Current `tipo: "web"` state, as the control bar sees it.
+/// Current `tipo: "web"` state, as the bridge sees it. The
+/// `barraVisible`/`barraExpandida` keys keep their pre-0.6.6 names
+/// (pin / panel open now) so existing plugins keep working;
+/// `panelAbierto` is the same fact under its new name.
 fn estado_vista_web(view: &View) -> serde_json::Value {
     serde_json::json!({
         "url": view.url,
         "zoom": view.zoom,
         "barraVisible": view.barra_visible,
-        "barraExpandida": view.barra_expandida,
+        "barraExpandida": view.panel_abierto,
+        "panelAbierto": view.panel_abierto,
     })
 }
 
@@ -2730,9 +3042,9 @@ fn guardar_vista_web(view: &View) {
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
-/// 0.6.2: refreshes the native bar with the web-view state.
+/// 0.6.2: refreshes the ⚙/panel with the web-view state.
 fn avisar_vista_web(view: &mut View) {
-    refrescar_barra_web(view);
+    refrescar_controles_web(view);
 }
 
 /// Normalizes what Tony typed in the address box, like the old
@@ -2760,7 +3072,7 @@ fn normalizar_url(texto: &str) -> Option<String> {
 }
 
 /// `Novanner.vistaWeb({accion, ...})`: drives the native page view
-/// of a `tipo: "web"` plugin from its control bar.
+/// of a `tipo: "web"` plugin from the bridge.
 fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     if view.page.is_none() {
         return Err("este plugin no es de tipo web".into());
@@ -2791,18 +3103,22 @@ fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Va
             }
             guardar_vista_web(view);
         }
-        // Pin/unpin the bar (persisted); unpinned it collapses to the
-        // hover strip and the page takes the whole card.
+        // Pin/hide the ⚙ button (persisted as `barraVisible`);
+        // hidden, it reveals itself on a corner hover (0.6.6).
         "barra" => {
             view.barra_visible = args["visible"].as_bool().unwrap_or(true);
-            view.barra_expandida = false;
             guardar_vista_web(view);
             place(view);
+            refrescar_controles_web(view);
         }
-        // Hovering the strip expands the bar for a moment (not saved).
+        // Open/close the settings panel (not saved). No focus
+        // steal: this comes from a page, not from Tony's click.
         "barraTemporal" => {
-            view.barra_expandida = args["expandida"].as_bool().unwrap_or(false);
-            place(view);
+            if args["expandida"].as_bool().unwrap_or(false) {
+                abrir_panel(view, false);
+            } else {
+                cerrar_panel(view, false);
+            }
         }
         otra => return Err(format!("acción vistaWeb desconocida: {otra}")),
     }
@@ -2813,13 +3129,25 @@ fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Va
 /// gives the WebView2 keyboard focus), so once it is no longer the
 /// foreground window, sink it back to just in front of its desktop
 /// layer — behind applications, like a desktop widget. While it IS
-/// the foreground (Tony typing in the page or the URL bar) it stays
-/// where activation put it. Cheap check first: already sitting
-/// directly in front of the layer means nothing to do.
+/// the foreground (Tony typing in the page) it stays where
+/// activation put it, and so does an open settings panel (0.6.6:
+/// sinking the overlay would drag its owned popup behind the app
+/// Tony is typing over; the click that closes the panel lets the
+/// sink resume). Cheap check first: already sitting directly in
+/// front of the layer means nothing to do.
 fn sink_above_desk(view: &View) {
+    if view.panel_abierto {
+        return;
+    }
     // SAFETY: read-only queries plus z-order of our own window.
     unsafe {
-        if GetForegroundWindow() == view.hwnd {
+        let frente = GetForegroundWindow();
+        if frente == view.hwnd
+            || view
+                .controles_web
+                .as_ref()
+                .is_some_and(|b| b.ventana == frente)
+        {
             return;
         }
         if GetWindow(view.hwnd, GW_HWNDNEXT).ok() == Some(view.owner) {
@@ -2988,15 +3316,13 @@ fn place(view: &mut View) {
             }
         }
         Some(page) => {
-            // 0.5.1: the page always takes the whole card; the
-            // control bar floats over its top (pinned or expanded
-            // from the hamburger), and collapsed the controls shrink
-            // to the hamburger button in the top-right corner.
-            // Revealing the bar never moves the page (Tony).
-            // 0.6.2: the bar is native controls, raised above the
-            // page where they overlap; no renderer of its own.
+            // 0.5.1: the page always takes the whole card and never
+            // moves. 0.6.6: over it floats only the ⚙ button in the
+            // top-right corner and, when open, its settings panel —
+            // native controls in an owned popup (0.6.3), no renderer
+            // of their own (0.6.2).
             let _ = page.set_bounds(bounds(0, h));
-            layout_barra_web(view);
+            layout_controles_web(view);
         }
     }
 }
@@ -3034,25 +3360,82 @@ fn guardar_app(view: &View) {
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
-/// 0.6.2: creates the native controls of a web card's bar, themed
-/// like the app card's (ft.15). The address edit is subclassed for
+/// 0.6.6: is the ⚙ button shown? Pinned (`barraVisible`, migrated
+/// from the old bar pin), panel open, revealed by a corner hover,
+/// editing the desktop, or a download aviso still active (so its
+/// badge is seen). Pure, so the pin migration is testable.
+fn boton_config_mostrado(
+    fijado: bool,
+    panel_abierto: bool,
+    revelado: bool,
+    editando: bool,
+    aviso_activo: bool,
+) -> bool {
+    fijado || panel_abierto || revelado || editando || aviso_activo
+}
+
+fn boton_mostrado(view: &View) -> bool {
+    boton_config_mostrado(
+        view.barra_visible,
+        view.panel_abierto,
+        view.boton_revelado,
+        view.editando,
+        view.aviso_hasta.is_some() && !view.aviso.is_empty(),
+    )
+}
+
+/// 0.6.6: panel size in physical px for a card `ancho_tarjeta` wide:
+/// `PANEL_ANCHO` logical, clamped to the card with margins on narrow
+/// widgets; height fits the rows (plus the aviso line when present).
+/// Pure, so narrow/wide layout is testable.
+fn tamano_panel(ancho_tarjeta: i32, scale: f32, con_aviso: bool) -> (i32, i32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let maximo = (ancho_tarjeta - px(16.0)).max(px(160.0));
+    let ancho = px(PANEL_ANCHO).min(maximo);
+    let alto = px(if con_aviso { 332.0 } else { 300.0 });
+    (ancho, alto)
+}
+
+/// Screen rect of the ⚙ chip: inset from the card's top-right
+/// corner, floating over the page.
+fn rect_boton(view: &View) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = view.rect;
+    let px = |v: f32| (v * view.scale).round() as i32;
+    let lado = px(BOTON_CONFIG).clamp(1, w.max(1).min(h.max(1)));
+    (x + w - px(10.0) - lado, y + px(10.0), lado, lado)
+}
+
+/// Screen rect of the open panel: same top-right anchor as the ⚙
+/// chip, growing left and down over the page, which never moves.
+fn rect_panel(view: &View) -> (i32, i32, i32, i32) {
+    let (x, y, w, _h) = view.rect;
+    let px = |v: f32| (v * view.scale).round() as i32;
+    let con_aviso = view.aviso_hasta.is_some() && !view.aviso.is_empty();
+    let (ancho, alto) = tamano_panel(w, view.scale, con_aviso);
+    let vx = (x + w - px(10.0) - ancho).max(x + px(8.0));
+    (vx, y + px(10.0), ancho, alto)
+}
+
+/// 0.6.6: creates the ⚙ button + settings panel controls, themed
+/// like the app card's (ft.15): shell font family, theme colours,
+/// owner-drawn pill buttons. The address edit is subclassed for
 /// Enter/Escape. 0.6.3: they live in a popup window owned by the
-/// overlay (see `BarraWeb`), so the page's WebView2 child can never
-/// cover them.
-fn crear_barra_web(
+/// overlay (see `ControlesWeb`), so the page's WebView2 child can
+/// never cover them.
+fn crear_controles_web(
     overlay: HWND,
     plugin: &str,
     instancia: &str,
     scale: f32,
     tema_json: &str,
-) -> Option<BarraWeb> {
+) -> Option<ControlesWeb> {
     let fuente = serde_json::from_str::<serde_json::Value>(tema_json)
         .ok()
         .and_then(|t| t["fuente"].as_str().map(str::to_string))
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| "Segoe UI".into());
-    // SAFETY: creating our own popup and child controls; font kept
-    // for the card's life (small, one per web card).
+    // SAFETY: creating our own popup and child controls; fonts kept
+    // for the card's life (small, three per web card).
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
         // Owned by the overlay: always above it (and its WebView2
@@ -3060,7 +3443,7 @@ fn crear_barra_web(
         let ventana = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CLASS,
-            w!("Novanner barra web"),
+            w!("Novanner configuracion web"),
             WS_POPUP,
             0,
             0,
@@ -3077,28 +3460,38 @@ fn crear_barra_web(
         });
         // 0.6.5: esquinas DWM con AA desde el nacimiento del popup.
         esquinas_dwm(ventana);
-        BARRA_VENTANA.with(|m| {
+        POPUP_WEB.with(|m| {
             m.borrow_mut()
                 .insert(ventana.0 as isize, overlay.0 as isize);
         });
         let familia = windows::core::HSTRING::from(fuente.as_str());
-        let font = CreateFontW(
-            -((13.0 * scale).round() as i32),
-            0,
-            0,
-            0,
-            500,
-            0,
-            0,
-            0,
-            windows::Win32::Graphics::Gdi::FONT_CHARSET(1),
-            windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
-            windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
-            windows::Win32::Graphics::Gdi::FONT_QUALITY(5),
-            0,
-            PCWSTR(familia.as_ptr()),
-        );
-        let control = |clase: PCWSTR, texto: &str, estilo: u32, id: usize| -> HWND {
+        let hacer_fuente = |tamano: f32, peso: i32| {
+            CreateFontW(
+                -((tamano * scale).round() as i32),
+                0,
+                0,
+                0,
+                peso,
+                0,
+                0,
+                0,
+                windows::Win32::Graphics::Gdi::FONT_CHARSET(1),
+                windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_QUALITY(5),
+                0,
+                PCWSTR(familia.as_ptr()),
+            )
+        };
+        let font = hacer_fuente(13.0, 500);
+        let font_titulo = hacer_fuente(15.0, 600);
+        let font_etiqueta = hacer_fuente(12.0, 500);
+        let control = |clase: PCWSTR,
+                       texto: &str,
+                       estilo: u32,
+                       id: usize,
+                       fuente: windows::Win32::Graphics::Gdi::HFONT|
+         -> HWND {
             let texto = windows::core::HSTRING::from(texto);
             let hwnd = CreateWindowExW(
                 Default::default(),
@@ -3117,134 +3510,160 @@ fn crear_barra_web(
                 None,
             )
             .unwrap_or_default();
-            if !hwnd.is_invalid() && !font.is_invalid() {
+            if !hwnd.is_invalid() && !fuente.is_invalid() {
                 let _ = SendMessageW(
                     hwnd,
                     WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
+                    Some(WPARAM(fuente.0 as usize)),
                     Some(LPARAM(1)),
                 );
             }
             hwnd
         };
-        let barra = BarraWeb {
-            ventana,
-            menu: control(
+        // SS_CENTERIMAGE (0x0200) vertically centres labels in their
+        // row; SS_ENDELLIPSIS (0x4000) trims long aviso/hint text.
+        const CENTRADA: u32 = 0x0200;
+        const ELLIPSIS: u32 = 0x4000;
+        let boton = |texto: &str, id: usize| {
+            control(
                 w!("BUTTON"),
-                "☰",
+                texto,
                 WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_MENU,
+                id,
+                font,
+            )
+        };
+        let controles = ControlesWeb {
+            ventana,
+            // Text is only the GDI+ fallback glyph; normally the
+            // gear is drawn (see `dibujar_boton`).
+            config: boton("⚙", ID_WEB_CONFIG),
+            cerrar: boton("✕", ID_WEB_CERRAR),
+            titulo: control(
+                w!("STATIC"),
+                "Configuración",
+                CENTRADA,
+                ID_WEB_TITULO,
+                font_titulo,
             ),
-            // 0.6.4: no WS_BORDER (its white frame); the themed
-            // well colour from WM_CTLCOLOREDIT is the field.
+            etiqueta_dir: control(
+                w!("STATIC"),
+                "Dirección",
+                CENTRADA,
+                ID_WEB_ETIQUETA,
+                font_etiqueta,
+            ),
+            // No WS_BORDER (its white frame); the themed well colour
+            // from WM_CTLCOLOREDIT is the field (0.6.4).
             direccion: control(
                 w!("EDIT"),
                 "",
                 WS_TABSTOP.0 | 0x0080, // ES_AUTOHSCROLL
                 ID_WEB_DIRECCION,
+                font,
             ),
-            ir: control(w!("BUTTON"), "Ir", WS_TABSTOP.0 | BS_OWNERDRAW as u32, ID_WEB_IR),
-            recargar: control(
-                w!("BUTTON"),
-                "⟳",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_RECARGAR,
+            ir: boton("Ir", ID_WEB_IR),
+            aviso: control(
+                w!("STATIC"),
+                "",
+                CENTRADA | ELLIPSIS,
+                ID_WEB_AVISO,
+                font_etiqueta,
             ),
-            zoom_menos: control(
-                w!("BUTTON"),
-                "−",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_ZOOM_MENOS,
+            recargar: boton("⟳  Recargar", ID_WEB_RECARGAR),
+            externo: boton("↗  Abrir en navegador", ID_WEB_EXTERNO),
+            etiqueta_zoom: control(
+                w!("STATIC"),
+                "Zoom",
+                CENTRADA,
+                ID_WEB_ETIQUETA,
+                font_etiqueta,
             ),
-            zoom_pct: control(
-                w!("BUTTON"),
-                "100 %",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_ZOOM_PCT,
+            zoom_menos: boton("−", ID_WEB_ZOOM_MENOS),
+            zoom_pct: boton("100 %", ID_WEB_ZOOM_PCT),
+            zoom_mas: boton("+", ID_WEB_ZOOM_MAS),
+            etiqueta_pin: control(
+                w!("STATIC"),
+                "Botón de configuración",
+                CENTRADA | ELLIPSIS,
+                ID_WEB_ETIQUETA,
+                font_etiqueta,
             ),
-            zoom_mas: control(
-                w!("BUTTON"),
-                "+",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_ZOOM_MAS,
+            pin: boton("Fijado", ID_WEB_PIN),
+            pista: control(
+                w!("STATIC"),
+                "",
+                CENTRADA | ELLIPSIS,
+                ID_WEB_ETIQUETA,
+                font_etiqueta,
             ),
-            externo: control(
-                w!("BUTTON"),
-                "↗",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_EXTERNO,
-            ),
-            ojo: control(
-                w!("BUTTON"),
-                "Ocultar",
-                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
-                ID_WEB_OJO,
-            ),
-            aviso: control(w!("STATIC"), "", 0, 0),
             firma: String::new(),
             firma_layout: String::new(),
-            anunciada: false,
+            anunciado: false,
         };
-        if !barra.direccion.is_invalid() {
+        if !controles.direccion.is_invalid() {
             let viejo = SetWindowLongPtrW(
-                barra.direccion,
+                controles.direccion,
                 GWLP_WNDPROC,
                 direccion_proc as *const () as isize,
             );
             PROCESOS_EDIT.with(|p| {
-                p.borrow_mut().insert(barra.direccion.0 as isize, viejo);
+                p.borrow_mut().insert(controles.direccion.0 as isize, viejo);
             });
-        }
-        if !barra.direccion.is_invalid() {
             // EM_SETMARGINS: breathing room inside the address well.
             let margen = ((8.0 * scale).round() as isize).clamp(4, 24);
             let _ = SendMessageW(
-                barra.direccion,
+                controles.direccion,
                 0x00D3,
                 Some(WPARAM(3)), // EC_LEFTMARGIN | EC_RIGHTMARGIN
                 Some(LPARAM(margen | (margen << 16))),
             );
         }
         // 0.6.4: hover tracking on the owner-drawn buttons.
-        for boton in [
-            barra.menu,
-            barra.ir,
-            barra.recargar,
-            barra.zoom_menos,
-            barra.zoom_pct,
-            barra.zoom_mas,
-            barra.externo,
-            barra.ojo,
+        for boton_hwnd in [
+            controles.config,
+            controles.cerrar,
+            controles.ir,
+            controles.recargar,
+            controles.zoom_menos,
+            controles.zoom_pct,
+            controles.zoom_mas,
+            controles.externo,
+            controles.pin,
         ] {
-            if !boton.is_invalid() {
-                let viejo =
-                    SetWindowLongPtrW(boton, GWLP_WNDPROC, boton_proc as *const () as isize);
+            if !boton_hwnd.is_invalid() {
+                let viejo = SetWindowLongPtrW(
+                    boton_hwnd,
+                    GWLP_WNDPROC,
+                    boton_proc as *const () as isize,
+                );
                 PROCESOS_BOTON.with(|p| {
-                    p.borrow_mut().insert(boton.0 as isize, viejo);
+                    p.borrow_mut().insert(boton_hwnd.0 as isize, viejo);
                 });
             }
         }
         norbanner_shell::log::line(&format!(
-            "plugin web {plugin}/{instancia}: barra nativa creada (ventana propia sobre la pagina, sin WebView)"
+            "plugin web {plugin}/{instancia}: boton de configuracion creado (ventana propia sobre la pagina, sin WebView)"
         ));
-        Some(barra)
+        Some(controles)
     }
 }
 
-/// Positions/shows the native web bar popup over the card: collapsed
-/// only the ☰ in the top-right corner; pinned/expanded/editing the
-/// full row floats over the page top, which never moves (0.5.1
-/// behaviour). The popup is owned by the overlay, so it stays above
-/// the page's WebView2 child by construction (0.6.3); it follows the
-/// card on drags through `place`, hides with it, and is click-through
-/// while editing, like the overlay.
-fn layout_barra_web(view: &mut View) {
-    let Some(b) = &view.barra_web else { return };
+/// Positions/shows the ⚙/panel popup over the card (0.6.6): panel
+/// open, the popup is the panel anchored top-right; closed, it is
+/// just the circular ⚙ chip in the corner — or hidden entirely
+/// while the pin hides it and no hover/aviso reveals it. The page
+/// never moves. The popup is owned by the overlay, so it stays
+/// above the page's WebView2 child by construction (0.6.3); it
+/// follows the card on drags through `place`, hides with it, and is
+/// click-through while editing, like the overlay.
+fn layout_controles_web(view: &mut View) {
+    let Some(b) = &view.controles_web else { return };
     let (x, y, w, h) = view.rect;
     let s = view.scale;
     let px = |v: f32| (v * s).round() as i32;
-    let desplegada = view.barra_visible || view.barra_expandida || view.editando;
-    // 0.6.5: con la barra quieta, layout no toca nada. Antes cada
+    let mostrado = boton_mostrado(view);
+    // 0.6.5: con el ⚙/panel quieto, layout no toca nada. Antes cada
     // llamada movía hijos, re-mostrabas el popup e invalidaba con
     // erase: cualquier churn de sync/z-order se veía como parpadeo
     // del ☰ (Tony, 0.6.4). La firma incluye la visibilidad real del
@@ -3254,8 +3673,9 @@ fn layout_barra_web(view: &mut View) {
     // SAFETY: read-only visibility query on our own popup.
     let popup_visible = unsafe { IsWindowVisible(b.ventana).as_bool() };
     let firma = format!(
-        "{x},{y},{w},{h}|{}|{desplegada}|{}|{}|{popup_visible}|{}",
+        "{x},{y},{w},{h}|{}|{}|{mostrado}|{}|{}|{popup_visible}|{}",
         s.to_bits(),
+        view.panel_abierto,
         view.visible,
         view.editando,
         view.aviso,
@@ -3263,21 +3683,12 @@ fn layout_barra_web(view: &mut View) {
     if firma == b.firma_layout {
         return;
     }
-    if let Some(b) = &mut view.barra_web {
+    if let Some(b) = &mut view.controles_web {
         b.firma_layout = firma;
     }
-    let Some(b) = &view.barra_web else { return };
-    let lado = px(BOTON_MENU).clamp(1, w.max(1).min(h.max(1)));
-    let barra = px(BARRA).clamp(1, h.max(1));
-    let con_aviso = desplegada && !view.aviso.is_empty() && view.aviso_hasta.is_some();
-    // The popup's place on screen and the controls inside it.
-    let (vx, vy, vw, vh) = if desplegada {
-        (x, y, w.max(1), barra + if con_aviso { px(30.0) } else { 0 })
-    } else {
-        (x + (w - lado).max(0), y, lado, lado)
-    };
+    let Some(b) = &view.controles_web else { return };
     let mostrar = |hwnd: HWND, visible: bool, cx: i32, cy: i32, ancho: i32, alto: i32| {
-        // SAFETY: our own child controls inside the bar popup.
+        // SAFETY: our own child controls inside the popup.
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -3291,47 +3702,66 @@ fn layout_barra_web(view: &mut View) {
             let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
         }
     };
-    if !desplegada {
+    let (vx, vy, vw, vh) = if view.panel_abierto {
+        rect_panel(view)
+    } else {
+        rect_boton(view)
+    };
+    if !view.panel_abierto {
         for hwnd in [
+            b.cerrar,
+            b.titulo,
+            b.etiqueta_dir,
             b.direccion,
             b.ir,
+            b.aviso,
             b.recargar,
+            b.externo,
+            b.etiqueta_zoom,
             b.zoom_menos,
             b.zoom_pct,
             b.zoom_mas,
-            b.externo,
-            b.ojo,
-            b.aviso,
+            b.etiqueta_pin,
+            b.pin,
+            b.pista,
         ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
-        mostrar(b.menu, true, 0, 0, lado, lado);
+        mostrar(b.config, true, 0, 0, vw, vh);
+        POZO_DIRECCION.with(|p| {
+            p.borrow_mut().remove(&(b.ventana.0 as isize));
+        });
     } else {
-        let pad = px(8.0);
-        let by = px(9.0);
-        let bh = (barra - px(18.0)).max(px(20.0));
-        // From the right: ☰, ojo, externo, zoom+, %, zoom-, recargar, Ir.
-        let mut cx = w - pad;
-        let boton = |hwnd: HWND, ancho: f32, cx: &mut i32| {
-            *cx -= px(ancho);
-            mostrar(hwnd, true, *cx, by, px(ancho), bh);
-            *cx -= px(5.0);
-        };
-        boton(b.menu, 34.0, &mut cx);
-        boton(b.ojo, 62.0, &mut cx);
-        boton(b.externo, 32.0, &mut cx);
-        boton(b.zoom_mas, 28.0, &mut cx);
-        boton(b.zoom_pct, 52.0, &mut cx);
-        boton(b.zoom_menos, 28.0, &mut cx);
-        boton(b.recargar, 32.0, &mut cx);
-        boton(b.ir, 40.0, &mut cx);
-        let ancho_dir = (cx - pad).max(px(60.0));
+        // Panel rows, generous spacing (logical px, see
+        // `tamano_panel` for the total height).
+        let pad = px(16.0);
+        let ancho_util = (vw - 2 * pad).max(px(80.0));
+        let mut cy = pad;
+        // Header: title left, ✕ right.
+        let lado_cerrar = px(32.0);
+        mostrar(b.config, false, 0, 0, 1, 1);
+        mostrar(
+            b.titulo,
+            true,
+            pad,
+            cy,
+            (ancho_util - lado_cerrar - px(8.0)).max(1),
+            lado_cerrar,
+        );
+        mostrar(b.cerrar, true, vw - pad - lado_cerrar, cy, lado_cerrar, lado_cerrar);
+        cy += lado_cerrar + px(10.0);
+        // Address: label, then well + Ir.
+        mostrar(b.etiqueta_dir, true, pad, cy, ancho_util, px(16.0));
+        cy += px(16.0) + px(4.0);
+        let alto_dir = px(38.0);
+        let ancho_ir = px(58.0);
+        let ancho_dir = (ancho_util - ancho_ir - px(8.0)).max(px(60.0));
         // 0.6.5: sin región dentada en el EDIT. El pozo redondeado se
         // dibuja con AA detrás (WM_ERASEBKGND) y el EDIT va metido
         // `d` px dentro: con d >= 0.3*radio su esquina cuadrada queda
         // siempre dentro de la curva, y como su fondo es el mismo
         // color campo, no se ve costura.
-        let radio = (bh / 2).clamp(4, px(12.0).max(4));
+        let radio = (alto_dir / 2).clamp(4, px(12.0).max(4));
         let d = ((radio as f32 * 0.3).ceil() as i32).max(2);
         POZO_DIRECCION.with(|p| {
             p.borrow_mut().insert(
@@ -3339,9 +3769,9 @@ fn layout_barra_web(view: &mut View) {
                 (
                     RECT {
                         left: pad,
-                        top: by,
+                        top: cy,
                         right: pad + ancho_dir,
-                        bottom: by + bh,
+                        bottom: cy + alto_dir,
                     },
                     radio,
                 ),
@@ -3351,18 +3781,76 @@ fn layout_barra_web(view: &mut View) {
             b.direccion,
             true,
             pad + d,
-            by + d,
+            cy + d,
             (ancho_dir - 2 * d).max(1),
-            (bh - 2 * d).max(1),
+            (alto_dir - 2 * d).max(1),
+        );
+        mostrar(b.ir, true, pad + ancho_dir + px(8.0), cy, ancho_ir, alto_dir);
+        cy += alto_dir + px(12.0);
+        // Download aviso line, only while one is active.
+        let con_aviso = view.aviso_hasta.is_some() && !view.aviso.is_empty();
+        mostrar(b.aviso, con_aviso, pad, cy, ancho_util, px(22.0));
+        if con_aviso {
+            cy += px(22.0) + px(10.0);
+        }
+        // Reload / open in browser, side by side.
+        let alto_boton = px(38.0);
+        let mitad = (ancho_util - px(8.0)) / 2;
+        mostrar(b.recargar, true, pad, cy, mitad, alto_boton);
+        mostrar(
+            b.externo,
+            true,
+            pad + mitad + px(8.0),
+            cy,
+            ancho_util - mitad - px(8.0),
+            alto_boton,
+        );
+        cy += alto_boton + px(12.0);
+        // Zoom: label left, − / % / + group right.
+        let alto_zoom = px(36.0);
+        let ancho_menos = px(38.0);
+        let ancho_pct = px(66.0);
+        let ancho_grupo = ancho_menos * 2 + ancho_pct + px(12.0);
+        mostrar(
+            b.etiqueta_zoom,
+            true,
+            pad,
+            cy,
+            (ancho_util - ancho_grupo - px(8.0)).max(1),
+            alto_zoom,
+        );
+        let gx = pad + ancho_util - ancho_grupo;
+        mostrar(b.zoom_menos, true, gx, cy, ancho_menos, alto_zoom);
+        mostrar(
+            b.zoom_pct,
+            true,
+            gx + ancho_menos + px(6.0),
+            cy,
+            ancho_pct,
+            alto_zoom,
         );
         mostrar(
-            b.aviso,
-            con_aviso,
-            pad,
-            barra + px(4.0),
-            w - 2 * pad,
-            px(22.0),
+            b.zoom_mas,
+            true,
+            gx + ancho_menos + ancho_pct + px(12.0),
+            cy,
+            ancho_menos,
+            alto_zoom,
         );
+        cy += alto_zoom + px(12.0);
+        // Pin/hide the ⚙: label left, state button right, hint below.
+        let ancho_pin = px(96.0);
+        mostrar(
+            b.etiqueta_pin,
+            true,
+            pad,
+            cy,
+            (ancho_util - ancho_pin - px(8.0)).max(1),
+            alto_zoom,
+        );
+        mostrar(b.pin, true, pad + ancho_util - ancho_pin, cy, ancho_pin, alto_zoom);
+        cy += alto_zoom + px(6.0);
+        mostrar(b.pista, true, pad, cy, ancho_util, px(16.0));
     }
     // SAFETY: our own popup; just above the overlay (owned, so never
     // below it), click-through while editing like the overlay.
@@ -3385,58 +3873,54 @@ fn layout_barra_web(view: &mut View) {
             vh,
             SWP_NOACTIVATE,
         );
-        // 0.6.5: esquinas redondeadas por DWM con AA (chip ☰ y barra
-        // desplegada), sin la región dentada de la 0.6.4. Se reafirma
-        // en cada layout por si el tema cambió el color del borde.
+        // 0.6.5: esquinas redondeadas por DWM con AA (chip y panel),
+        // sin la región dentada de la 0.6.4. Se reafirma en cada
+        // layout por si el tema cambió el color del borde.
         esquinas_dwm(b.ventana);
-        if !desplegada {
-            POZO_DIRECCION.with(|p| {
-                p.borrow_mut().remove(&(b.ventana.0 as isize));
-            });
-        }
         let _ = ShowWindow(
             b.ventana,
-            if view.visible {
+            if view.visible && mostrado {
                 SW_SHOWNOACTIVATE
             } else {
                 SW_HIDE
             },
         );
-        if view.visible {
+        if view.visible && mostrado {
             // 0.6.5: único repintado del fondo, y solo cuando la
-            // firma de layout cambió (arriba); quieta, no repinta.
+            // firma de layout cambió (arriba); quieto, no repinta.
             let _ = InvalidateRect(Some(b.ventana), None, true);
         }
     }
     if view.visible
-        && let Some(b) = &mut view.barra_web
-        && !b.anunciada
+        && mostrado
+        && let Some(b) = &mut view.controles_web
+        && !b.anunciado
     {
-        b.anunciada = true;
+        b.anunciado = true;
         norbanner_shell::log::line(&format!(
-            "plugin web {}/{}: barra visible sobre la pagina ({})",
+            "plugin web {}/{}: boton de configuracion visible sobre la pagina ({})",
             view.plugin,
             view.instancia,
-            if desplegada {
-                "desplegada"
+            if view.barra_visible {
+                "fijado"
             } else {
-                "hamburguesa"
+                "oculto, se revela en la esquina"
             }
         ));
     }
 }
 
-/// Keeps the native bar's labels in step with the web state. The
-/// address is not overwritten while Tony is typing in it.
-fn refrescar_barra_web(view: &mut View) {
-    if view.barra_web.is_none() {
+/// Keeps the panel's labels in step with the web state. The address
+/// is not overwritten while Tony is typing in it.
+fn refrescar_controles_web(view: &mut View) {
+    if view.controles_web.is_none() {
         return;
     }
     let firma = format!(
         "{}|{}|{}|{}|{}",
-        view.url, view.zoom, view.barra_visible, view.barra_expandida, view.aviso
+        view.url, view.zoom, view.barra_visible, view.panel_abierto, view.aviso
     );
-    let Some(b) = &mut view.barra_web else { return };
+    let Some(b) = &mut view.controles_web else { return };
     if firma == b.firma {
         return;
     }
@@ -3455,33 +3939,113 @@ fn refrescar_barra_web(view: &mut View) {
     }
     texto(b.zoom_pct, &format!("{} %", view.zoom.round() as i64));
     texto(
-        b.ojo,
+        b.pin,
         if view.barra_visible {
-            "Ocultar"
+            "Fijado"
         } else {
-            "Fijar"
+            "Oculto"
+        },
+    );
+    texto(
+        b.pista,
+        if view.barra_visible {
+            "El botón ⚙ se ve siempre en la esquina."
+        } else {
+            "Oculto: aparece al pasar el cursor por la esquina."
         },
     );
     texto(b.aviso, &view.aviso);
-    layout_barra_web(view);
+    // Download badge on the ⚙ while an aviso is active; repaint the
+    // chip only when the badge actually toggles.
+    let con_badge = view.aviso_hasta.is_some() && !view.aviso.is_empty();
+    let cambio_badge = BOTON_BADGE.with(|badge| {
+        let mut badge = badge.borrow_mut();
+        if con_badge {
+            badge.insert(b.config.0 as isize)
+        } else {
+            badge.remove(&(b.config.0 as isize))
+        }
+    });
+    if cambio_badge {
+        // SAFETY: repainting our own button, no erase (owner-draw).
+        unsafe {
+            let _ = InvalidateRect(Some(b.config), None, false);
+        }
+    }
+    layout_controles_web(view);
+}
+
+/// 0.6.6: opens the settings panel over the page. `enfocar` (Tony
+/// clicked the ⚙) puts the keyboard in the address field with the
+/// URL selected, ready to type over; a bridge-opened panel never
+/// steals focus.
+fn abrir_panel(view: &mut View, enfocar: bool) {
+    if view.panel_abierto {
+        return;
+    }
+    view.panel_abierto = true;
+    norbanner_shell::log::line(&format!(
+        "plugin web {}/{}: panel de configuracion abierto",
+        view.plugin, view.instancia
+    ));
+    place(view);
+    refrescar_controles_web(view);
+    if enfocar && let Some(b) = &view.controles_web {
+        // SAFETY: our own popup and edit; EM_SETSEL selects all.
+        unsafe {
+            let _ = SetForegroundWindow(b.ventana);
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(b.direccion));
+            let _ = SendMessageW(
+                b.direccion,
+                0x00B1, // EM_SETSEL
+                Some(WPARAM(0)),
+                Some(LPARAM(-1)),
+            );
+        }
+    }
+}
+
+/// 0.6.6: closes the settings panel back to the ⚙ chip.
+/// `devolver_foco` (✕, Escape, ⚙ toggle) hands the keyboard back to
+/// the card; a click outside must not steal the focus that click
+/// was for.
+fn cerrar_panel(view: &mut View, devolver_foco: bool) {
+    if !view.panel_abierto {
+        return;
+    }
+    view.panel_abierto = false;
+    norbanner_shell::log::line(&format!(
+        "plugin web {}/{}: panel de configuracion cerrado",
+        view.plugin, view.instancia
+    ));
+    place(view);
+    refrescar_controles_web(view);
+    if devolver_foco {
+        // SAFETY: our own overlay window.
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(view.hwnd));
+        }
+    }
 }
 
 impl PluginHost {
-    /// 0.6.2: one native web-bar action.
+    /// 0.6.6: one ⚙/panel action.
     fn aplicar_accion_web(&mut self, index: usize, accion: AccionWeb) {
         let view = &mut self.views[index];
         if view.page.is_none() {
             return;
         }
         match accion {
-            AccionWeb::Menu => {
-                if !view.barra_visible {
-                    view.barra_expandida = !view.barra_expandida;
-                    place(view);
+            AccionWeb::Config => {
+                if view.panel_abierto {
+                    cerrar_panel(view, true);
+                } else {
+                    abrir_panel(view, true);
                 }
             }
+            AccionWeb::Cerrar => cerrar_panel(view, true),
             AccionWeb::Ir => {
-                let texto = view.barra_web.as_ref().map(|b| {
+                let texto = view.controles_web.as_ref().map(|b| {
                     // SAFETY: reading our own edit control's text.
                     unsafe {
                         let mut buffer = [0u16; 2048];
@@ -3500,7 +4064,9 @@ impl PluginHost {
                     }
                     guardar_vista_web(view);
                 }
-                if let Some(b) = &mut view.barra_web {
+                // The panel stays open after Ir (zoom/reload next);
+                // firma clear restores the real URL in the field.
+                if let Some(b) = &mut view.controles_web {
                     b.firma.clear();
                 }
             }
@@ -3525,28 +4091,32 @@ impl PluginHost {
                     abrir_externo(&view.url.clone());
                 }
             }
-            AccionWeb::Ojo => {
+            AccionWeb::Pin => {
                 view.barra_visible = !view.barra_visible;
-                if !view.barra_visible {
-                    view.barra_expandida = false;
-                }
                 guardar_vista_web(view);
+                norbanner_shell::log::line(&format!(
+                    "plugin web {}/{}: boton de configuracion {}",
+                    view.plugin,
+                    view.instancia,
+                    if view.barra_visible {
+                        "fijado"
+                    } else {
+                        "oculto (se revela en la esquina)"
+                    }
+                ));
                 place(view);
             }
             AccionWeb::Escape => {
-                if let Some(b) = &mut view.barra_web {
+                // Restore the real URL in the field and close.
+                if let Some(b) = &mut view.controles_web {
                     b.firma.clear();
                 }
-                if !view.barra_visible && view.barra_expandida {
-                    view.barra_expandida = false;
-                    place(view);
-                }
+                cerrar_panel(view, true);
             }
         }
-        refrescar_barra_web(view);
+        refrescar_controles_web(view);
     }
 }
-
 /// ft.15: creates the native controls of an app card (selector +
 /// bar), themed like the rename dialog (ft.8): shell font family,
 /// theme colours via WM_CTLCOLOR*. Visible at once — no paint
@@ -3954,18 +4524,19 @@ fn destroy(mut view: View) {
     NATIVAS.with(|n| {
         n.borrow_mut().remove(&(view.hwnd.0 as isize));
     });
-    // 0.6.3: the web-bar popup is owned by the overlay and dies with
-    // it; just forget the bookkeeping.
-    if let Some(b) = &view.barra_web {
+    // 0.6.3: the ⚙/panel popup is owned by the overlay and dies
+    // with it; just forget the bookkeeping.
+    if let Some(b) = &view.controles_web {
         for boton in [
-            b.menu,
+            b.config,
+            b.cerrar,
             b.ir,
             b.recargar,
             b.zoom_menos,
             b.zoom_pct,
             b.zoom_mas,
             b.externo,
-            b.ojo,
+            b.pin,
         ] {
             PROCESOS_BOTON.with(|p| {
                 p.borrow_mut().remove(&(boton.0 as isize));
@@ -3974,13 +4545,19 @@ fn destroy(mut view: View) {
                 h.borrow_mut().remove(&(boton.0 as isize));
             });
         }
+        BOTON_BADGE.with(|badge| {
+            badge.borrow_mut().remove(&(b.config.0 as isize));
+        });
         PROCESOS_EDIT.with(|p| {
             p.borrow_mut().remove(&(b.direccion.0 as isize));
+        });
+        POZO_DIRECCION.with(|p| {
+            p.borrow_mut().remove(&(b.ventana.0 as isize));
         });
         NATIVAS.with(|n| {
             n.borrow_mut().remove(&(b.ventana.0 as isize));
         });
-        BARRA_VENTANA.with(|m| {
+        POPUP_WEB.with(|m| {
             m.borrow_mut().remove(&(b.ventana.0 as isize));
         });
     }
@@ -4241,6 +4818,32 @@ mod tests {
         assert_eq!(normalizar_url("file:///C:/secreto"), None);
         assert_eq!(normalizar_url("sinpunto"), None);
         assert_eq!(normalizar_url(""), None);
+    }
+
+    #[test]
+    fn pin_boton_config_migracion() {
+        // barraVisible=true (bar pinned, pre-0.6.6) -> ⚙ always shown.
+        assert!(boton_config_mostrado(true, false, false, false, false));
+        // barraVisible=false (collapsed to the hamburger) -> ⚙ hidden
+        // at rest, but never stranded: corner hover, editing and a
+        // download aviso all reveal it, and an open panel keeps it.
+        assert!(!boton_config_mostrado(false, false, false, false, false));
+        assert!(boton_config_mostrado(false, false, true, false, false));
+        assert!(boton_config_mostrado(false, false, false, true, false));
+        assert!(boton_config_mostrado(false, false, false, false, true));
+        assert!(boton_config_mostrado(false, true, false, false, false));
+    }
+
+    #[test]
+    fn tamano_panel_estrecho_y_ancho() {
+        // Wide card: full panel width, aviso adds its row.
+        assert_eq!(tamano_panel(800, 1.0, false), (368, 300));
+        assert_eq!(tamano_panel(800, 1.0, true), (368, 332));
+        // Narrow card: clamped inside the card with margins.
+        let (ancho, _) = tamano_panel(300, 1.0, false);
+        assert_eq!(ancho, 284);
+        // DPI scale multiplies both.
+        assert_eq!(tamano_panel(1600, 2.0, false), (736, 600));
     }
 
     #[test]

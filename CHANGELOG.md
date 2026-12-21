@@ -6,6 +6,46 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.6.6] — Novanner by TonyMorony
+
+### Español
+
+- **Botón de configuración ⚙ + panel estilizado en el widget web**:
+  fuera la hamburguesa ☰ y la barra desplegable (0.5.1–0.6.5), que
+  se veía fea y apretada. Ahora un solo botón ⚙ discreto arriba a la
+  derecha (engranaje dibujado con antialiasing, colores del tema,
+  sin parpadeo) abre una ventana de configuración con espacio y
+  estilo Novanner: dirección + Ir (Enter navega, Escape cierra),
+  recargar, zoom −/%/+ (clic en % = 100), abrir en navegador y
+  fijar/ocultar el propio botón. Cierra con clic fuera, Escape o ✕.
+  La página nunca se mueve ni se redimensiona; el panel flota encima
+  en la misma ventana propia de siempre, sin WebView extra.
+- **El pin se respeta**: si tenías la barra fijada, el ⚙ se ve
+  siempre; si la tenías colapsada, el ⚙ queda oculto y aparece al
+  pasar el cursor por la esquina. Las descargas avisan con un punto
+  en el botón y el texto dentro del panel, sin abrirlo solas. Al
+  entrar en modo edición el panel se cierra; la suspensión al taparse
+  el escritorio sigue igual.
+
+### English
+
+- **⚙ settings button + styled panel on the web widget**: the ☰
+  hamburger and the drop-down bar (0.5.1–0.6.5) are gone — they
+  looked ugly and cramped. One discreet ⚙ button in the top-right
+  corner (antialiased drawn gear, theme colours, no flicker) now
+  opens a roomy Novanner-styled settings panel: address + Go
+  (Enter navigates, Escape closes), reload, zoom −/%/+ (click % =
+  100), open in browser, and pin/hide the button itself. It closes
+  on outside click, Escape or ✕. The page never moves or resizes;
+  the panel floats over it in the same owned popup as before, no
+  extra WebView.
+- **The pin carries over**: bar pinned before means the ⚙ is always
+  shown; bar collapsed means the ⚙ hides and reveals itself when
+  the cursor visits the corner. Downloads badge the button and show
+  their text inside the panel, never opening it on their own.
+  Entering edit mode closes the panel; covered-desktop suspension
+  is unchanged.
+
 ## [0.6.5] — Novanner by TonyMorony
 
 ### Español

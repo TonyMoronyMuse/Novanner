@@ -188,35 +188,37 @@ window.addEventListener("novanner-tema", (e) => aplicarTema(e.detail));
 
 ### 3.1 Plugins tipo `web`: la página la carga el shell
 
-Con `"tipo": "web"` en el manifest, tu HTML deja de ser la tarjeta
-entera: es solo la **barra de controles** de arriba (52 px; 14 px
-cuando está oculta) y el shell renderiza la página en un segundo
-WebView2 debajo, como **navegación principal, sin iframe**. Así cargan
-muse.ai, Google y cualquier sitio que bloquee marcos, la navegación y
-el login funcionan como en un navegador, y la sesión persiste en
-`%APPDATA%\Novanner\webview\<id>\` entre reinicios. El
-puente `Novanner` **no** se inyecta en la página, solo en tu barra.
+Con `"tipo": "web"` en el manifest, el shell renderiza la página en
+un WebView2 que llena la tarjeta, como **navegación principal, sin
+iframe**. Así cargan muse.ai, Google y cualquier sitio que bloquee
+marcos, la navegación y el login funcionan como en un navegador, y la
+sesión persiste en el entorno WebView2 compartido entre reinicios.
+Desde la 0.6.2 los controles son nativos del shell (sin HTML ni
+renderer propio) y desde la 0.6.6 son un **botón ⚙** en la esquina
+superior derecha que abre un **panel de configuración** (dirección,
+recargar, zoom, abrir en navegador, fijar/ocultar el botón, aviso de
+descargas). El puente `Novanner` **no** se inyecta en la página.
 
-La barra maneja la vista con `vistaWeb(obj)`, que resuelve el estado
-`{ url, zoom, barraVisible, barraExpandida }` (también persistido en la config de tu instancia):
+La vista se maneja con `vistaWeb(obj)`, que resuelve el estado
+`{ url, zoom, barraVisible, barraExpandida, panelAbierto }` (también persistido en la config de tu instancia):
 
 ```js
 await Novanner.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
 await Novanner.vistaWeb({ accion: "recargar" });
 await Novanner.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
-await Novanner.vistaWeb({ accion: "barra", visible: false }); // ocultar (persistente)
-await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // desplegar sobre la página
+await Novanner.vistaWeb({ accion: "barra", visible: false }); // ocultar el botón ⚙ (persistente; se revela en la esquina)
+await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // abrir el panel sobre la página
 const estado = await Novanner.vistaWeb({ accion: "estado" });
 Novanner.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 ```
 
-La página ocupa siempre toda la tarjeta y la barra flota ENCIMA de
-ella (0.5.1): desplegarla nunca mueve la página. Sin fijar, tu HTML
-se reduce a un botón hamburguesa en la esquina superior derecha
-(40×40 lógicos) que pide `barraTemporal` al tocarlo; un clic fuera
-de la barra la cierra y el shell avisa con `barraExpandida: false`
-en el estado. Nada de revelar por hover. La franja nativa de agarre
-del shell sigue arriba para mover el widget.
+La página ocupa siempre toda la tarjeta y el botón ⚙ / panel flota
+ENCIMA de ella (0.5.1): abrirlo nunca mueve la página. Fijado
+(`barraVisible: true`), el botón se ve siempre; oculto, aparece al
+pasar el cursor por la esquina superior derecha. Un clic fuera del
+panel, Escape o la ✕ lo cierra y el shell avisa con
+`panelAbierto: false` en el estado. La franja nativa de agarre del
+shell sigue arriba para mover el widget.
 
 **Enlaces y descargas (ft.17).** En la vista web, un enlace normal
 navega dentro del widget; uno en ventana nueva (`target=_blank`,
@@ -225,8 +227,9 @@ navegador del sistema; un popup con tamaño (flujo de login OAuth)
 queda como ventana WebView2 compartiendo el perfil, para que la
 sesión vuelva al widget. Las descargas bajan a la carpeta Descargas
 del usuario con su nombre (sin sobrescribir: `nombre (1).exe`) y la
-barra avisa al iniciar y al terminar; el shell también dispara el
-evento `novanner-descarga` (`{estado, nombre}`) en la barra.
+botón ⚙ avisa con un punto y el panel muestra el texto al iniciar y
+al terminar; el shell también dispara el evento `novanner-descarga`
+(`{estado, nombre}`).
 Solo se abren esquemas `http`/`https`/`mailto`; cualquier otro se
 rechaza y queda en el log. El plugin *Página web*
 incluido es la referencia completa de este modo.

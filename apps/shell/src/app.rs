@@ -6233,10 +6233,11 @@ impl App {
                     self.poll_pointer();
                     self.desk_poll();
                 }
-                // 0.6.3: an expanded web bar folds on a click outside
-                // or Escape; that check lives in `sync_plugins`,
+                // 0.6.6: an open web settings panel closes on a click
+                // outside or Escape, and a hidden ⚙ reveals itself on
+                // a corner hover; those checks live in `sync_plugins`,
                 // which otherwise only runs inside render.
-                if self.plugins.barra_expandida() {
+                if self.plugins.panel_web_activo() {
                     self.sync_plugins();
                 }
             }
@@ -7977,10 +7978,10 @@ impl App {
                 .iter()
                 .any(|s| s.drag.is_some() || s.pressed.is_some())
             // 0.6.3: the sliders' edge dwell counts with the mouse
-            // still; the poll must outlive it. Same for an expanded
-            // web bar waiting for a click outside.
+            // still; the poll must outlive it. Same for an open web
+            // settings panel / hidden ⚙ button (0.6.6).
             || self.screens.iter().any(|s| s.osd_dwell.is_some())
-            || self.plugins.barra_expandida()
+            || self.plugins.panel_web_activo()
             || self.desks.iter().any(|d| d.drag.is_some());
         if poll == self.poll_running {
             return;
