@@ -55,12 +55,12 @@ use windows::{
                 CreateWindowExW, DefWindowProcW, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
                 EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
                 EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-                GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, KillTimer,
-                OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-                SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
-                WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE,
-                WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
-                WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                EVENT_SYSTEM_MOVESIZEEND, GetCursorPos, GetForegroundWindow,
+                GetWindowThreadProcessId, KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW,
+                RegisterWindowMessageW, SW_SHOWNORMAL, SetForegroundWindow, SetTimer,
+                WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA,
+                WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -72,6 +72,7 @@ use crate::{
     bluetooth, events,
     events::Event,
     hotkeys::{self, Hooks},
+    live_wallpaper::Live,
     media::{self, Control},
     modules::{Edge, bar, launcher::LauncherState, session::SessionState},
     render::{Gpu, paint},
@@ -123,12 +124,13 @@ const TIMER_WAVE: usize = 7;
 /// Moves what animates on the desktop (a turning record, waves, hover
 /// effects, drop places), only while something does.
 pub(crate) const TIMER_DESK_ANIM: usize = 8;
-/// Makes the user's picture in the bar beat like a heart.
-const TIMER_AVATAR: usize = 9;
-/// Milliseconds between its frames while it beats.
-const AVATAR_EVERY: u32 = 40;
 /// How long nothing must have been open before memory is given back.
 const REST_AFTER: Duration = Duration::from_secs(12);
+/// At rest with more RAM than this, what is not in use goes too.
+const REST_RAM: usize = 64 * 1024 * 1024;
+/// How often it is given back anyway while nothing is open: songs, notices
+/// and menus take some too.
+const REST_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A look at the pointer, a moment after a burst of mouse movement.
 const TIMER_POINTER: usize = 10;
 /// The pointer may have rested long enough on an edge shared with another
@@ -187,6 +189,8 @@ enum Work {
     Logo(IconImage),
     Mascot(u64, Option<Vec<IconImage>>),
     Backdrop(u64, IconImage),
+    /// The colours beside the corners of the windows' hole, per monitor.
+    Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
     /// The apps running in the background, for the tray bubble.
@@ -221,6 +225,8 @@ enum Work {
     Claude(norbanner_shell::claude_usage::Usage),
     /// A picture of a file on the dashboard's shelf.
     ShelfThumb(PathBuf, Option<IconImage>),
+    /// A picture for the shelf was fetched from its link.
+    ShelfKept(Vec<PathBuf>),
     /// A wallpaper's picture for the launcher's gallery.
     WallThumb(PathBuf, Option<IconImage>),
     /// A wallpaper was set (or not).
@@ -261,7 +267,11 @@ unsafe extern "system" fn control_proc(
             }
             LRESULT(isize::from(known))
         }
-        HEALTH_CHECK => LRESULT(1),
+        HEALTH_CHECK => {
+            // Every few seconds, so a still screen notices it too.
+            events::push(Event::CheckGpu);
+            LRESULT(1)
+        }
         // The mouse moved, anywhere (raw input, see `listen_to_mouse`).
         windows::Win32::UI::WindowsAndMessaging::WM_INPUT => {
             if !POINTER_PENDING.swap(true, Ordering::AcqRel) {
@@ -481,6 +491,34 @@ fn song_of(track: &media::Track) -> Option<crate::lyrics::Song> {
     })
 }
 
+/// The monitors with their numbers, 1 on, in the order Windows names them
+/// (`\\\\.\\DISPLAY1`…).
+fn numbered(monitors: impl Iterator<Item = isize>) -> Vec<(isize, u32)> {
+    let mut list: Vec<(isize, u32)> = monitors
+        .map(|monitor| {
+            let mut info = windows::Win32::Graphics::Gdi::MONITORINFOEXW::default();
+            info.monitorInfo.cbSize =
+                size_of::<windows::Win32::Graphics::Gdi::MONITORINFOEXW>() as u32;
+            // SAFETY: The structure says its full size and outlives the call.
+            let found = unsafe {
+                GetMonitorInfoW(
+                    HMONITOR(monitor as *mut _),
+                    (&raw mut info).cast::<MONITORINFO>(),
+                )
+            };
+            let name = String::from_utf16_lossy(&info.szDevice);
+            let digits: String = name.chars().filter(char::is_ascii_digit).collect();
+            let number = digits.parse().unwrap_or(u32::MAX);
+            (monitor, if found.as_bool() { number } else { u32::MAX })
+        })
+        .collect();
+    list.sort_by_key(|(_, number)| *number);
+    for (place, (_, number)) in list.iter_mut().enumerate() {
+        *number = place as u32 + 1;
+    }
+    list
+}
+
 fn monitors() -> Vec<(isize, RECT, f32)> {
     unsafe extern "system" fn each(
         monitor: HMONITOR,
@@ -597,6 +635,8 @@ fn battery_click_outside(
 
 /// Menu ids from here on put an app in an app folder (or take it out).
 const FOLDER_ITEMS: u32 = 100;
+/// Those from here on take it to another monitor (by its number).
+const MONITOR_ITEMS: u32 = 50;
 
 /// Whether the desktop item `id` can be let go at `drop`: the bar takes
 /// programs, a folder any file or folder too (not the Recycle Bin and other
@@ -1094,9 +1134,8 @@ pub struct App {
     /// The desktop's animation timer runs, and how often.
     desk_anim: bool,
     desk_anim_ms: u32,
-    /// When the drip liquid last moved on, and when it was last saved.
+    /// When the drip liquid last moved on.
     drip_last: Option<Instant>,
-    drip_saved: Instant,
     /// Follows Claude Code's logs between refreshes, on a worker.
     claude: Arc<std::sync::Mutex<norbanner_shell::claude_usage::Tracker>>,
     claude_busy: Arc<std::sync::atomic::AtomicBool>,
@@ -1154,11 +1193,8 @@ pub struct App {
     pointer_seen: Instant,
     pointer_polled: Option<Instant>,
     pointer_timer: bool,
-    /// Whether the pointer poll and the avatar's beat run now.
+    /// Whether the pointer poll runs now.
     poll_running: bool,
-    avatar_running: bool,
-    /// Its timer waits for the next heartbeat.
-    avatar_rests: bool,
     /// When to give back the memory that opening things took: a while after
     /// the last of them closed.
     rest_at: Option<Instant>,
@@ -1236,6 +1272,9 @@ pub struct App {
     /// When the Bluetooth panel last looked.
     bluetooth_looked: Option<Instant>,
     pub quit: bool,
+    /// Quitting because the graphics card went away: the guard brings the
+    /// shell back.
+    pub gpu_lost: bool,
     /// Quitting to go back to Windows: the taskbar is given back and File
     /// Explorer restarted on the way out.
     return_to_windows: bool,
@@ -1245,7 +1284,7 @@ pub struct App {
     /// Fork ft TonyMorony: the category group key being renamed.
     renaming_group: Option<String>,
     /// The animated wallpaper playing behind the desktop, if any.
-    live: Option<crate::live_wallpaper::Live>,
+    live: Option<Live>,
     /// The launcher commands with a shortcut (id, keys), in the order they
     /// were registered, and the shortcuts Windows refused.
     shortcuts: Vec<(String, String)>,
@@ -1261,7 +1300,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new() -> Result<Self> {
+    /// `recovered`: the guard brings it back after a failure, so it returns
+    /// quietly, without the intro over what the user was doing.
+    pub fn new(recovered: bool) -> Result<Self> {
         let config_path = norbanner_config::default_path();
         let (config, error) = norbanner_config::load_or_default(&config_path);
         if let Some(error) = error {
@@ -1336,7 +1377,6 @@ impl App {
             desk_anim: false,
             desk_anim_ms: 0,
             drip_last: None,
-            drip_saved: Instant::now(),
             claude: Arc::default(),
             claude_busy: Arc::default(),
             tokens,
@@ -1384,8 +1424,6 @@ impl App {
             pointer_polled: None,
             pointer_timer: false,
             poll_running: false,
-            avatar_running: false,
-            avatar_rests: false,
             rest_at: Some(Instant::now() + REST_AFTER),
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
@@ -1425,6 +1463,7 @@ impl App {
             weather_error_logged: None,
             bluetooth_looked: None,
             quit: false,
+            gpu_lost: false,
             return_to_windows: false,
             renaming_folder: None,
             renaming_group: None,
@@ -1465,8 +1504,6 @@ impl App {
         }
         listen_to_mouse(control);
         app.reserve_space();
-        // The liquid the drip widget left last time is still there.
-        app.state.drip.levels = crate::modules::drip::load();
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
@@ -1478,7 +1515,7 @@ impl App {
             app.engine_changed(engine);
         }
         // The intro covers the screens while everything else settles.
-        if app.config.appearance.startup_animation {
+        if app.config.appearance.startup_animation && !recovered {
             app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
             crate::hotkeys::set_star_play(true);
         }
@@ -1490,6 +1527,8 @@ impl App {
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
+            // Dragged somewhere, maybe another monitor.
+            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ];
         let _ = (EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW);
@@ -1547,6 +1586,7 @@ impl App {
                     let _ = tx.send(Work::Avatar(avatar));
                 }
                 notify();
+                crate::pace::in_background();
                 let apps = norbanner_shell::apps::list();
                 // The bar's own pins once it has them, else the taskbar's.
                 let pins = match &own_pins {
@@ -1794,11 +1834,31 @@ impl App {
             SchemeSource::Custom => norbanner_config::parse_hex(&self.config.theme.source_color),
         }
         .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
-        self.theme = Theme::from_source(source, dark, variant);
-        self.theme_other = Theme::from_source(source, !dark, variant);
+        let picked = &self.config.theme;
+        let custom = if picked.source == SchemeSource::Custom {
+            norbanner_theme::Custom {
+                primary: norbanner_config::parse_hex(&picked.source_color),
+                secondary: norbanner_config::parse_hex(&picked.custom_secondary),
+                tertiary: norbanner_config::parse_hex(&picked.custom_tertiary),
+                surface: norbanner_config::parse_hex(&picked.custom_surface),
+                text: norbanner_config::parse_hex(&picked.custom_text),
+            }
+        } else {
+            norbanner_theme::Custom::default()
+        };
+        // The opposite theme is for what needs the other contrast: it takes
+        // the accents, not the background and its text.
+        let accents = norbanner_theme::Custom {
+            surface: None,
+            text: None,
+            ..custom
+        };
+        self.theme = Theme::from_source(source, dark, variant).customized(&custom);
+        self.theme_other =
+            Theme::from_source(source, !self.theme.dark, variant).customized(&accents);
         if self.config.theme.liquid_glass {
-            self.theme.palette = self.theme.palette.liquid(dark);
-            self.theme_other.palette = self.theme_other.palette.liquid(!dark);
+            self.theme = self.theme.liquid(&custom);
+            self.theme_other = self.theme_other.liquid(&accents);
         }
         // The glass bends the sharp wallpaper, which is otherwise loaded
         // only for Norbanner's own desktop.
@@ -1842,6 +1902,7 @@ impl App {
             screen.left_shared = rects.iter().any(|o| o.right == r.left && overlaps_v(o));
             screen.top_shared = rects.iter().any(|o| o.bottom == r.top && overlaps_h(o));
         }
+        self.state.monitors = numbered(self.screens.iter().map(|s| s.monitor));
         Ok(())
     }
 
@@ -1970,6 +2031,7 @@ impl App {
                 None => list.push(DesktopApp {
                     app_id: window.app_id.clone(),
                     windows: vec![window.hwnd],
+                    ..Default::default()
                 }),
             }
         }
@@ -2012,10 +2074,14 @@ impl App {
             let mut front: Vec<DesktopApp> = Vec::new();
             for pin in &self.pins {
                 match list.iter().position(|app| pin.owns(&app.app_id)) {
-                    Some(i) => front.push(list.remove(i)),
+                    Some(i) => front.push(DesktopApp {
+                        pinned: true,
+                        ..list.remove(i)
+                    }),
                     None => front.push(DesktopApp {
                         app_id: pin.id.clone(),
-                        windows: Vec::new(),
+                        pinned: true,
+                        ..Default::default()
                     }),
                 }
             }
@@ -2035,8 +2101,38 @@ impl App {
             }
         }
         self.state.desktop_apps = apps;
+        self.state.window_monitors = self.window_monitors();
         self.sync_window_panels();
         self.mark_all_dirty();
+    }
+
+    /// The monitor each app window is on now. A minimized one is on none: it
+    /// stays where it was last seen, or where it will come back.
+    fn window_monitors(&self) -> HashMap<isize, isize> {
+        use windows::Win32::Graphics::Gdi::{
+            MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow,
+        };
+        let known = |monitor: &isize| self.state.monitors.iter().any(|(m, _)| m == monitor);
+        let windows = self.state.desktop_apps.iter().flatten();
+        windows
+            .flat_map(|app| app.windows.iter().copied())
+            .filter_map(|key| {
+                let hwnd = HWND(key as *mut _);
+                // SAFETY: Read-only queries; a closed window has no monitor.
+                let monitor = unsafe {
+                    if windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool() {
+                        let last = self.state.window_monitors.get(&key).copied();
+                        last.filter(known).or_else(|| {
+                            let rect = tracker::normal_rect(key)?;
+                            Some(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST).0 as isize)
+                        })
+                    } else {
+                        Some(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize)
+                    }
+                };
+                Some((key, monitor.filter(known)?))
+            })
+            .collect()
     }
 
     /// Keeps each open windows panel in step with the app's windows: a
@@ -2045,18 +2141,20 @@ impl App {
     fn sync_window_panels(&mut self) {
         let now = Instant::now();
         let scale = self.config.appearance.anim();
-        let apps = &self.state.desktop_apps;
-        let find = |app_id: &str| {
-            apps.iter()
+        let state = &self.state;
+        let config = &self.config;
+        let find = |app_id: &str, monitor: isize| {
+            state
+                .bar_apps(config, monitor)
+                .into_iter()
                 .flatten()
                 .find(|app| app.app_id == app_id && !app.windows.is_empty())
-                .cloned()
         };
         for screen in &mut self.screens {
             let Some((rect, shown)) = screen.window_app.clone() else {
                 continue;
             };
-            match find(&shown.app_id) {
+            match find(&shown.app_id, screen.monitor) {
                 Some(app) => {
                     if app.windows != shown.windows {
                         screen.window_app = Some((rect, app));
@@ -2219,10 +2317,97 @@ impl App {
             let _ = self.state.icons.get(&active.app_id);
         }
         for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
+            let fullscreen = self.config.bar.hide_in_fullscreen
+                && tracker::foreground_is_fullscreen(screen.rect);
             screen.set_fullscreen(fullscreen, self.config.appearance.anim(), Instant::now());
         }
+        self.see_maximized();
         self.mark_all_dirty();
+    }
+
+    /// Which screens have a maximized window: the frame covers its square
+    /// corners.
+    fn see_maximized(&mut self) {
+        use windows::Win32::{
+            Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
+            UI::WindowsAndMessaging::IsZoomed,
+        };
+        let monitors: Vec<isize> = self
+            .tracker
+            .list()
+            .into_iter()
+            .filter(|w| !w.minimized)
+            .map(|w| HWND(w.hwnd as *mut _))
+            // SAFETY: Read-only queries; a closed window answers no.
+            .filter(|&w| unsafe { IsZoomed(w) }.as_bool())
+            .map(|w| unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) }.0 as isize)
+            .collect();
+        let mut changed = false;
+        for screen in &mut self.screens {
+            let filled = monitors.contains(&screen.monitor);
+            if screen.filled != filled {
+                screen.filled = filled;
+                screen.dirty = true;
+                changed |= filled;
+            }
+        }
+        if changed {
+            self.look_at_corners();
+        }
+    }
+
+    /// Reads, off the UI thread, the colours beside the corners of the hole
+    /// where a maximized window fills it. Over a moving wallpaper they stand
+    /// for the picture there is none of, where the window's square corners
+    /// are covered.
+    fn look_at_corners(&self) {
+        if crate::ui::still_wallpaper(&self.config, &self.state) {
+            return;
+        }
+        let holes: Vec<(isize, [i32; 4])> = self
+            .screens
+            .iter()
+            .filter(|s| s.filled && s.scene.inner.w > 0.0)
+            .map(|s| {
+                let hole = s.scene.inner.scale(s.scale);
+                let (x, y) = (s.rect.left as f32, s.rect.top as f32);
+                let edges = [x + hole.x, y + hole.y, x + hole.right(), y + hole.bottom()];
+                (s.monitor, edges.map(|v| v.round() as i32))
+            })
+            .collect();
+        if holes.is_empty() || full_screen_app() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("corners".into())
+            .spawn(move || {
+                let read = holes
+                    .into_iter()
+                    .map(|(monitor, [left, top, right, bottom])| {
+                        let colours = [
+                            (left, top, -1, -1),
+                            (right, top, 1, -1),
+                            (left, bottom, -1, 1),
+                            (right, bottom, 1, 1),
+                        ]
+                        .map(|(x, y, dx, dy)| {
+                            // On the frame: past the corner, and along each side.
+                            let places = [
+                                (x + dx * 3, y + dy * 3),
+                                (x + dx * 3, y - dy * 8),
+                                (x - dx * 8, y + dy * 3),
+                            ];
+                            norbanner_shell::wallpaper::colour_at(&places)
+                                .map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0])
+                        });
+                        (monitor, colours)
+                    })
+                    .collect();
+                let _ = tx.send(Work::Corners(read));
+                wake(control);
+            });
     }
 
     fn reload_config(&mut self) {
@@ -2374,6 +2559,7 @@ impl App {
         let _ = thread::Builder::new().name("apps".into()).spawn(move || {
             // SAFETY: COM for this worker thread only.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            crate::pace::in_background();
             let apps = norbanner_shell::apps::list();
             let pins = match &own_pins {
                 Some(ids) => norbanner_shell::pins::configured(ids),
@@ -2857,6 +3043,40 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// Puts what was dropped or pasted on the shelf; a picture that is only
+    /// a link is fetched first, on a worker.
+    fn keep_on_shelf(&mut self, taken: crate::draft::Taken) {
+        let crate::draft::Taken { files, picture } = taken;
+        if let Some(link) = picture {
+            let tx = self.work_tx.clone();
+            let control = self.control.0 as isize;
+            let _ = thread::Builder::new()
+                .name("shelf-picture".into())
+                .spawn(move || {
+                    let kept = match crate::draft::fetch(&link) {
+                        Some(path) => {
+                            // Made for the shelf, and not needed now.
+                            for file in files {
+                                let _ = std::fs::remove_file(file);
+                            }
+                            vec![path]
+                        }
+                        None => files,
+                    };
+                    let _ = tx.send(Work::ShelfKept(kept));
+                    wake(control);
+                });
+            return;
+        }
+        if files.is_empty() {
+            return;
+        }
+        self.state.shelf.add(files);
+        self.state.shelf.save();
+        self.request_shelf_thumbs();
+        self.mark_all_dirty();
+    }
+
     /// Reads the shelf's pictures that are not there yet, on a worker.
     fn request_shelf_thumbs(&mut self) {
         let shelf = &self.state.shelf;
@@ -2925,13 +3145,14 @@ impl App {
         const NEW: u32 = 2;
         const CLOSE: u32 = 3;
         const END: u32 = 5;
+        const BRING: u32 = 6;
         let screen = &self.screens[i];
         let tile = screen
             .bar_state
             .app_tiles
             .iter()
             .find(|(rect, _)| rect.contains(lx, ly))
-            .map(|(_, app)| (app.app_id.clone(), app.windows.clone()));
+            .map(|(_, app)| app.clone());
         let on_lyrics = screen
             .hit_at(lx, ly, |k| {
                 matches!(k, HitKind::Scroll(Action::LyricsOffset(_)))
@@ -2941,8 +3162,12 @@ impl App {
             return self.lyrics_menu(i, x, y);
         }
         let mut from_launcher = false;
+        let mut elsewhere = Vec::new();
         let (app_id, windows) = match tile {
-            Some(found) => found,
+            Some(app) => {
+                elsewhere = app.elsewhere;
+                (app.app_id, app.windows)
+            }
             None => {
                 let action = screen
                     .hit_at(lx, ly, |k| matches!(k, HitKind::Click(_)))
@@ -2953,6 +3178,18 @@ impl App {
                 match action {
                     Some(Action::OpenTrayApp(path)) => {
                         return self.tray_menu(i, &path, x, y);
+                    }
+                    Some(Action::OpenFolder(crate::modules::bar::MORE)) => return,
+                    // One of the apps the bar has no room for.
+                    Some(action @ Action::ActivateApp { .. }) => {
+                        let hidden = &screen.bar_state.hidden;
+                        match hidden.iter().find(|(d, app)| app.action(*d) == action) {
+                            Some((_, app)) => {
+                                elsewhere.clone_from(&app.elsewhere);
+                                (app.app_id.clone(), app.windows.clone())
+                            }
+                            None => return,
+                        }
                     }
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
@@ -3084,8 +3321,38 @@ impl App {
                 s.pin_to_bar
             },
         ))];
-        if !windows.is_empty() {
+        if !windows.is_empty() || !elsewhere.is_empty() {
             items.push(Some((NEW, s.new_window)));
+        }
+        // To the other monitors, or here from them.
+        let here = screen.monitor;
+        let others: Vec<(u32, isize, String)> = self
+            .state
+            .monitors
+            .iter()
+            .filter(|(monitor, _)| *monitor != here)
+            .map(|&(monitor, n)| {
+                let label = strings::word("move_to_monitor").replace("{}", &n.to_string());
+                (
+                    MONITOR_ITEMS + n.min(FOLDER_ITEMS - MONITOR_ITEMS - 1),
+                    monitor,
+                    label,
+                )
+            })
+            .collect();
+        if !windows.is_empty() && !others.is_empty() {
+            items.push(None);
+            items.extend(
+                others
+                    .iter()
+                    .map(|(id, _, label)| Some((*id, label.as_str()))),
+            );
+        }
+        if !elsewhere.is_empty() {
+            items.push(None);
+            items.push(Some((BRING, strings::word("bring_here"))));
+        }
+        if !windows.is_empty() {
             items.push(None);
             items.push(Some((
                 CLOSE,
@@ -3112,6 +3379,15 @@ impl App {
             Some(PIN) => self.perform(Action::TogglePin(app_id)),
             Some(n) if n >= FOLDER_ITEMS => {
                 self.toggle_in_folder((n - FOLDER_ITEMS) as usize, &app_id);
+            }
+            Some(BRING) => self.perform(Action::MoveWindows {
+                windows: elsewhere,
+                monitor: here,
+            }),
+            Some(n) if n >= MONITOR_ITEMS => {
+                if let Some(&(_, monitor, _)) = others.iter().find(|(id, _, _)| *id == n) {
+                    self.perform(Action::MoveWindows { windows, monitor });
+                }
             }
             Some(NEW) => self.perform(Action::Launch(app_id)),
             Some(CLOSE) => shell_launcher::close(&windows),
@@ -3181,6 +3457,7 @@ impl App {
             palette: self.theme.palette,
             glass: crate::ui::glass(&self.config, &self.theme.palette)
                 .map(|(_, c)| (self.config.theme.glass_tint, c)),
+            moving: crate::ui::desktop_moves(&self.config, &self.state),
         }
     }
 
@@ -4495,6 +4772,7 @@ impl App {
                 self.state.shelf.save();
                 self.mark_all_dirty();
             }
+            Action::ShelfPaste => self.keep_on_shelf(crate::draft::take_clipboard()),
             Action::ShelfClear => {
                 self.state.shelf.clear();
                 self.state.shelf.save();
@@ -4860,16 +5138,6 @@ impl App {
                 open_uri("ms-settings:privacy-location");
             }
             Action::OpenPlayer => self.open_player(),
-            Action::CleanDrip(screen) => {
-                let level = self.state.drip.level(screen);
-                if level > 0.0 {
-                    self.state
-                        .drip
-                        .draining
-                        .insert(screen, (level, Instant::now()));
-                    self.mark_desks_dirty();
-                }
-            }
             Action::ToggleBluetooth => self.toggle_bluetooth(),
             Action::ToggleBattery => self.toggle_battery(),
             Action::ToggleKeyboard => self.toggle_keyboard(),
@@ -5079,6 +5347,10 @@ impl App {
             }
             Action::FocusWindow(hwnd) => shell_launcher::activate(&[hwnd]),
             Action::CloseWindow(hwnd) => shell_launcher::close(&[hwnd]),
+            // The bars follow within a second (see `tick`).
+            Action::MoveWindows { windows, monitor } => {
+                shell_launcher::move_to_monitor(&windows, monitor);
+            }
             Action::TogglePin(app_id) => self.toggle_pin(&app_id),
             Action::NewFolder => self.ask_folder_name(None),
             Action::OpenFolder(k) => {
@@ -5086,8 +5358,12 @@ impl App {
                     let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
                     screen.bar_state.folder_open = Some(k);
-                    screen.folder.set(true, scale, Instant::now());
                     screen.dirty = true;
+                    // Opened below, unless another panel is in its place.
+                    if k != bar::MORE {
+                        screen.folder.set(true, scale, Instant::now());
+                    }
+                    self.hover(Instant::now());
                 }
             }
             Action::CreateFolder(name) => {
@@ -5242,14 +5518,24 @@ impl App {
     /// put away when it has only one. `new`: another window of it.
     fn app_key(&mut self, index: usize, new: bool) {
         let desktop = self.state.desktops.current;
-        let Some(app) = self
+        // With a bar per monitor, the one under the pointer, or the one
+        // showing the numbers.
+        let monitor = self
             .state
-            .desktop_apps
-            .get(desktop)
-            .and_then(|apps| apps.get(index))
-            .cloned()
-        else {
+            .numbers_on
+            .filter(|_| self.state.app_numbers)
+            .or_else(|| self.pointer_screen().map(|i| self.screens[i].monitor));
+        let Some(app) = monitor.and_then(|monitor| {
+            let mut apps = self.state.bar_apps(&self.config, monitor);
+            let list = apps.get_mut(desktop).filter(|list| index < list.len())?;
+            Some(list.swap_remove(index))
+        }) else {
             return;
+        };
+        let windows = if app.windows.is_empty() {
+            &app.elsewhere
+        } else {
+            &app.windows
         };
         self.close_keyboard_drawers();
         // Windows lets only who had the last input bring a window forward,
@@ -5257,14 +5543,14 @@ impl App {
         shell_launcher::claim_input();
         if new {
             self.perform(Action::Launch(app.app_id));
-        } else if app.windows.is_empty() {
+        } else if windows.is_empty() {
             let now = Instant::now();
             if !starting(self.app_key_launch.as_ref(), &app.app_id, now) {
                 self.app_key_launch = Some((app.app_id.clone(), now));
                 self.perform(Action::Launch(app.app_id));
             }
         } else {
-            self.activate_app(desktop, &app.windows);
+            self.activate_app(desktop, windows);
         }
     }
 
@@ -5272,6 +5558,9 @@ impl App {
     fn show_app_numbers(&mut self, show: bool) {
         if self.state.app_numbers != show {
             self.state.app_numbers = show;
+            self.state.numbers_on = (show && self.state.bars_differ(&self.config))
+                .then(|| self.pointer_screen().map(|i| self.screens[i].monitor))
+                .flatten();
             hotkeys::set_numbers_shown(show);
             self.mark_all_dirty();
         }
@@ -5524,22 +5813,15 @@ impl App {
                 };
                 // An app in the launcher may be dragged onto the bar.
                 screen.launch_drag = match hit.as_ref().map(|h| &h.kind) {
-                    Some(HitKind::Click(Action::LauncherRun(index))) => self
-                        .launcher
-                        .items
-                        .get(*index)
-                        .and_then(|item| match &item.kind {
-                            crate::modules::launcher::Kind::App(id) => Some(id.clone()),
-                            _ => None,
-                        })
-                        .map(|app_id| crate::screen::LaunchDrag {
-                            app_id,
-                            from: (lx, ly),
-                            at: (lx, ly),
-                            moving: false,
-                        }),
+                    Some(HitKind::Click(action)) => self.launcher.app_of(action),
                     _ => None,
-                };
+                }
+                .map(|app_id| crate::screen::LaunchDrag {
+                    app_id,
+                    from: (lx, ly),
+                    at: (lx, ly),
+                    moving: false,
+                });
                 match hit.map(|h| (h.rect, h.kind)) {
                     Some((_, HitKind::Click(action))) => screen.pressed = Some(action),
                     Some((rect, HitKind::VSlider(slider))) => {
@@ -5737,11 +6019,8 @@ impl App {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
             }
-            Event::FilesDropped(paths) => {
-                self.state.shelf.add(paths);
-                self.state.shelf.save();
-                self.request_shelf_thumbs();
-                self.mark_all_dirty();
+            Event::FilesDropped(taken) => {
+                self.keep_on_shelf(taken);
             }
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
@@ -5918,6 +6197,7 @@ impl App {
             }
             Event::Timer(TIMER_SECOND) => {
                 self.second();
+                self.look_at_corners();
                 // Wallpaper Engine starting or closing, while Norbanner runs:
                 // a look at the process list every few seconds (cheap).
                 if self.engine_checked.elapsed() >= ENGINE_CHECK {
@@ -5953,6 +6233,7 @@ impl App {
                     let _ = KillTimer(Some(self.control), TIMER_WINDOWS);
                 }
                 self.refresh_desktops();
+                self.see_maximized();
                 self.keep_desks_low();
                 for desk in &mut self.desks {
                     desk.check_covered();
@@ -5968,36 +6249,6 @@ impl App {
             }
             Event::Timer(TIMER_LYRICS) => self.sync_lyrics(),
             Event::Timer(TIMER_DESK_ANIM) => self.desk_anim_tick(),
-            Event::Timer(TIMER_AVATAR) => {
-                use crate::modules::bar::{HEARTBEAT, HEARTBEAT_STILL, avatar_time};
-                // Only while it beats: between beats the picture is still,
-                // and nothing wakes the shell.
-                let phase = avatar_time() % HEARTBEAT;
-                let rests = phase >= HEARTBEAT_STILL;
-                if rests != self.avatar_rests {
-                    self.avatar_rests = rests;
-                    let next = if rests {
-                        ((HEARTBEAT - phase) * 1000.0) as u32 + 1
-                    } else {
-                        AVATAR_EVERY
-                    };
-                    // SAFETY: Retimes our own window's timer.
-                    unsafe { SetTimer(Some(self.control), TIMER_AVATAR, next, None) };
-                }
-                // The music draws the bar again anyway.
-                let follows =
-                    self.spectrum.is_some() && (self.config.appearance.neon() || self.bar_music());
-                if !rests && !follows {
-                    for screen in &mut self.screens {
-                        if screen.is_fullscreen || screen.bar_state.power.is_none() {
-                            continue;
-                        }
-                        // The control centre shows it too.
-                        screen.dirty |= screen.session.wanted;
-                        screen.beat = true;
-                    }
-                }
-            }
             Event::Timer(TIMER_WAVE) => {
                 for screen in &mut self.screens {
                     screen.dirty |= screen.lyrics.wanted;
@@ -6147,6 +6398,9 @@ impl App {
                     host.keep_first();
                     host.announce();
                 }
+            }
+            Event::CheckGpu => {
+                self.check_gpu();
             }
             Event::Quit => self.quit = true,
         }
@@ -6388,7 +6642,7 @@ impl App {
                         self.drop_old_wallpaper();
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
-                    self.rest_at = Some(now + REST_AFTER);
+                    self.rest_soon();
                     // The animated one it replaces can go now.
                     self.wall_reading = None;
                     self.sync_live();
@@ -6403,11 +6657,15 @@ impl App {
                         self.forget_subject();
                         self.state.subject = Some((number, image.map(Arc::new)));
                         // Looking for it took a lot of memory.
-                        self.rest_at = Some(now + REST_AFTER);
+                        self.rest_soon();
                         self.mark_desks_dirty();
                     }
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
+                Work::ShelfKept(files) => self.keep_on_shelf(crate::draft::Taken {
+                    files,
+                    picture: None,
+                }),
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
                         && self.state.shelf.items.contains(&path)
@@ -6441,6 +6699,22 @@ impl App {
                 }
                 Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
                 Work::Logo(image) => self.state.logo = Some(Arc::new(image)),
+                Work::Corners(read) => {
+                    for (monitor, colours) in read {
+                        for screen in &mut self.screens {
+                            let far = screen
+                                .corners
+                                .iter()
+                                .flatten()
+                                .zip(colours.iter().flatten())
+                                .any(|(old, new)| (old - new).abs() > 0.025);
+                            if screen.monitor == monitor && far {
+                                screen.corners = colours;
+                                screen.dirty = true;
+                            }
+                        }
+                    }
+                }
                 Work::Backdrop(generation, image) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -6633,13 +6907,16 @@ impl App {
         }
     }
 
-    /// Whether the bar shows the music item.
+    /// Whether the bar shows the music item: only along the top or the
+    /// bottom, as a side bar has no room for it.
     fn bar_music(&self) -> bool {
-        self.config
-            .bar
-            .entries
-            .iter()
-            .any(|e| e.enabled && e.id == "music")
+        matches!(self.config.bar.side, Side::Top | Side::Bottom)
+            && self
+                .config
+                .bar
+                .entries
+                .iter()
+                .any(|e| e.enabled && e.id == "music")
     }
 
     /// Starts the sound's analysis while a song plays and an audio
@@ -6658,12 +6935,14 @@ impl App {
             || (self.bar_music() && self.config.appearance.glass())
             || dashboard_music
             || self.screens.iter().any(|s| s.session.wanted)
-            || self
-                .config
-                .desktop
-                .widgets
-                .iter()
-                .any(|w| w.kind == "visualizer");
+            // Not under windows that cover the desktop.
+            || (self.desks.iter().any(|d| !d.covered || d.raised())
+                && self
+                    .config
+                    .desktop
+                    .widgets
+                    .iter()
+                    .any(|w| w.kind == "visualizer"));
         let wanted = playing && shown;
         if wanted == self.spectrum.is_some() {
             return;
@@ -6678,24 +6957,34 @@ impl App {
         }
     }
 
+    /// Something large is gone: its memory goes back after the usual wait.
+    fn rest_soon(&mut self) {
+        self.rest_at = Some(Instant::now() + REST_AFTER);
+    }
+
     /// A while after the last panel closed, the memory they took goes back
     /// to Windows: the pictures Direct2D and the graphics driver keep in
     /// case they are drawn again, and the holes in the heap.
     fn rest(&mut self) {
         let now = Instant::now();
         let open = self.state.overlay.is_some()
-            || self.screens.iter().any(|s| {
-                s.launcher.wanted || s.dashboard.wanted || s.session.wanted || s.animating(now)
-            });
+            || self
+                .screens
+                .iter()
+                .any(|s| s.panel_wanted() || s.animating(now));
         if open {
-            self.rest_at = Some(now + REST_AFTER);
+            self.rest_soon();
         } else if self.rest_at.is_some_and(|at| now >= at) {
-            self.rest_at = None;
+            self.rest_at = Some(now + REST_EVERY);
             // A video needs what it has.
-            if self.live.is_none() {
+            let still = self.live.as_ref().is_none_or(Live::idle);
+            if still {
                 self.gpu.rest();
             }
             norbanner_shell::power::release_heap();
+            if still {
+                norbanner_shell::power::trim_memory_over(REST_RAM);
+            }
         }
     }
 
@@ -6830,6 +7119,12 @@ impl App {
                 }
             }
         }
+        // A window taken to another monitor by its program or by a key.
+        if self.state.bars_differ(&self.config)
+            && self.window_monitors() != self.state.window_monitors
+        {
+            self.refresh_desktops();
+        }
         // A release of the Windows key the hook missed (the lock screen).
         if self.state.app_numbers && !hotkeys::win_held() {
             self.show_app_numbers(false);
@@ -6866,7 +7161,8 @@ impl App {
         // (a video going full screen).
         let now = Instant::now();
         for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
+            let fullscreen = self.config.bar.hide_in_fullscreen
+                && tracker::foreground_is_fullscreen(screen.rect);
             screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
         }
     }
@@ -6950,7 +7246,15 @@ impl App {
                 // Not over an open launcher: the two would collide. Only the
                 // top edge knows whether another monitor shares it.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
-                let reachable = (screen.dashboard.wanted || !shared) && !screen.launcher.wanted;
+                // Nor over the second bar, or its button.
+                let strip = screen.folder.wanted && screen.strip_over(open)
+                    || pointer.is_some_and(|(x, y)| {
+                        let mut tiles = screen.bar_state.folder_tiles.iter();
+                        tiles.any(|(r, k)| *k == bar::MORE && r.contains(x, y))
+                    });
+                let reachable = (screen.dashboard.wanted || !shared)
+                    && !screen.launcher.wanted
+                    && (screen.dashboard.wanted || !strip);
                 // The strip hugs the drawer's own edge of the hole, so it
                 // stays outside the bar when they share a side.
                 let inside = reachable
@@ -7226,17 +7530,40 @@ impl App {
                         .find(|(_, n)| *n == k)
                         .map(|(r, _)| *r)
                 });
-                let over_bubble = screen.folder.wanted
+                // The last hidden app closed, or there is room again.
+                let gone = screen.bar_state.folder_open == Some(crate::modules::bar::MORE)
+                    && screen.bar_state.hidden.is_empty();
+                // The second bar may stand a little off its button: what is
+                // between them is part of it.
+                let mut reach = p.folder.content;
+                if let (Some(_), Some(r)) = (p.strip_open, anchor) {
+                    if matches!(bar_edge, Edge::Left | Edge::Right) {
+                        let end = reach.bottom().max(r.bottom());
+                        reach.y = reach.y.min(r.y);
+                        reach.h = end - reach.y;
+                    } else {
+                        let end = reach.right().max(r.right());
+                        reach.x = reach.x.min(r.x);
+                        reach.w = end - reach.x;
+                    }
+                }
+                let over_bubble = !gone
+                    && screen.folder.wanted
                     && free_for(BarSpot::Folder)
-                    && bubble_reached(pointer, p.folder.content, anchor, bar_edge);
+                    && bubble_reached(pointer, reach, anchor, bar_edge);
                 if let Some((_, k)) = tile
                     && screen.bar_state.folder_open != Some(k)
                 {
                     screen.bar_state.folder_open = Some(k);
                     screen.dirty = true;
                 }
-                let want =
-                    (tile.is_some() || over_bubble) && !panel_open && !screen.launcher.wanted;
+                // The second bar gives way to any panel it would be over.
+                let blocked =
+                    screen.bar_state.folder_open == Some(bar::MORE) && screen.strip_blocked();
+                let want = (tile.is_some() || over_bubble)
+                    && !panel_open
+                    && !screen.launcher.wanted
+                    && !blocked;
                 if want != screen.folder.wanted {
                     screen.folder.set(want, scale, now);
                     screen.dirty = true;
@@ -7308,6 +7635,21 @@ impl App {
 
     /// Draws every screen that changed. Returns whether another frame is
     /// needed right away (something is animating).
+    /// The graphics driver restarted (an update, a heavy app, a card that
+    /// stopped answering): nothing can be drawn with the old device, so the
+    /// guard is asked for a fresh shell.
+    fn check_gpu(&mut self) {
+        if self.gpu_lost || self.quit || !self.gpu.is_lost() {
+            return;
+        }
+        norbanner_shell::log::line("the graphics card was lost; starting again");
+        match crate::guard::request_restart(std::process::id()) {
+            Ok(()) => self.gpu_lost = true,
+            Err(error) => norbanner_shell::log::line(&format!("no restart: {error:#}")),
+        }
+        self.quit = true;
+    }
+
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
         let media_dashboard_visible = self.screens.iter().any(|s| {
@@ -7340,7 +7682,13 @@ impl App {
             .as_ref()
             .is_some_and(|view| crate::modules::lyrics::moving(view, anim_scale, now));
         for screen in &mut self.screens {
-            let want = lyrics_on && on_desktop && !screen.dashboard.wanted && !screen.is_fullscreen;
+            // The second bar goes before the lyrics where both would be.
+            let strip = screen.folder.wanted && screen.strip_over(screen.placements.lyrics_open);
+            let want = lyrics_on
+                && on_desktop
+                && !screen.dashboard.wanted
+                && !screen.is_fullscreen
+                && !strip;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;
@@ -7354,9 +7702,14 @@ impl App {
         self.sync_plugins();
         self.keep_desk_animating(now);
         let mut animating = false;
+        let mut lost = false;
         for screen in &mut self.screens {
             let moving = screen.animating(now);
-            if !(screen.dirty || screen.tick || screen.beat || moving) {
+            // Noted here too: a bubble may come and go within a second.
+            if moving {
+                self.rest_at = Some(now + REST_AFTER);
+            }
+            if !(screen.dirty || screen.tick || moving) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
@@ -7371,12 +7724,13 @@ impl App {
                 now,
             ) {
                 norbanner_shell::log::line(&format!("could not draw: {error:#}"));
-                if self.gpu.is_lost() {
-                    // The guard restarts the shell with a fresh device.
-                    self.quit = true;
-                }
+                lost |= self.gpu.is_lost();
             }
             animating |= screen.animating(now);
+        }
+        self.follow_panels();
+        if lost {
+            self.check_gpu();
         }
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
@@ -7469,10 +7823,10 @@ impl App {
         animating
     }
 
-    /// Runs the quick timers only while something needs them, so an idle
-    /// shell sleeps in its message loop until something happens: the
-    /// pointer poll while the mouse has just moved or something on the
-    /// screens moves on its own, the avatar's beat while it shows.
+    /// Runs the quick timer only while something needs it, so an idle shell
+    /// sleeps in its message loop until something happens: the pointer poll
+    /// while the mouse has just moved or something on the screens moves on
+    /// its own.
     pub fn keep_polling(&mut self) {
         let now = Instant::now();
         let launcher = self.screens.iter().any(|s| s.launcher.wanted);
@@ -7504,26 +7858,16 @@ impl App {
                 .iter()
                 .any(|s| s.drag.is_some() || s.pressed.is_some())
             || self.desks.iter().any(|d| d.drag.is_some());
-        let avatar =
-            self.state.avatar.is_some() && self.screens.iter().any(|s| s.bar_state.power.is_some());
-        for (timer, want, running, every) in [
-            (TIMER_POLL, poll, &mut self.poll_running, 33),
-            (TIMER_AVATAR, avatar, &mut self.avatar_running, AVATAR_EVERY),
-        ] {
-            if want == *running {
-                continue;
-            }
-            *running = want;
-            if timer == TIMER_AVATAR {
-                self.avatar_rests = false;
-            }
-            // SAFETY: Starts or stops a timer on our own window.
-            unsafe {
-                if want {
-                    SetTimer(Some(self.control), timer, every, None);
-                } else {
-                    let _ = KillTimer(Some(self.control), timer);
-                }
+        if poll == self.poll_running {
+            return;
+        }
+        self.poll_running = poll;
+        // SAFETY: Starts or stops a timer on our own window.
+        unsafe {
+            if poll {
+                SetTimer(Some(self.control), TIMER_POLL, 33, None);
+            } else {
+                let _ = KillTimer(Some(self.control), TIMER_POLL);
             }
         }
     }
@@ -7532,7 +7876,7 @@ impl App {
         let now = Instant::now();
         self.screens
             .iter()
-            .any(|s| s.dirty || s.tick || s.beat || s.animating(now))
+            .any(|s| s.dirty || s.tick || s.animating(now))
             || self.desk_wants_frame()
     }
 }

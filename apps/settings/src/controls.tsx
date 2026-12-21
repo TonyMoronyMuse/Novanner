@@ -270,10 +270,12 @@ interface ColourInputProps {
   onChange: (value: string) => void;
 }
 
+/** Native colour picker used by Gaming/crosshair (upstream replaced its
+ * own uses with ColourEditor; this stays for per-layer colours). */
 export function ColourInput({ value, label, onChange }: ColourInputProps) {
   return (
     <label className="colour-input">
-      <input type="color" aria-label={label} value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#9ccbfb"}
+      <input type="color" aria-label={label} value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#00bfff"}
         onChange={(event) => onChange(event.target.value)} />
       <span>{value}</span>
     </label>

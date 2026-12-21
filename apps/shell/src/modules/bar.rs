@@ -21,7 +21,7 @@ use crate::{
     icons,
     layout::{self, Item, Justify},
     render::paint::TextStyle,
-    state::image_key,
+    state::{DesktopApp, image_key},
     ui::Ui,
 };
 
@@ -32,7 +32,7 @@ pub struct BarState {
     selector: Anim,
     selector_shown: bool,
     /// The current workspace's app tiles last frame, for the windows panel.
-    pub app_tiles: Vec<(Rect, crate::state::DesktopApp)>,
+    pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
     pub tray: Option<Rect>,
     /// The network icon last frame, for the Wi-Fi panel.
@@ -46,15 +46,23 @@ pub struct BarState {
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
-    /// How much room there is around it, to the items beside it.
-    pub power_room: f32,
     /// The app folders' tiles last frame (with each folder's place), and
     /// the + that makes one.
     pub folder_tiles: Vec<(Rect, usize)>,
     pub add_folder: Option<Rect>,
-    /// The folder whose bubble is open (or closing).
+    /// The folder whose bubble is open (or closing), or [`MORE`].
     pub folder_open: Option<usize>,
+    /// The apps there was no room for, each with its desktop: the [`MORE`]
+    /// bubble shows them.
+    pub hidden: Vec<(usize, DesktopApp)>,
 }
+
+/// The place, among the app folders', of the button that shows the apps the
+/// bar has no room for.
+pub const MORE: usize = usize::MAX;
+
+/// Each desktop's apps as this bar shows them.
+type Apps = [Vec<DesktopApp>];
 
 impl Default for BarState {
     fn default() -> Self {
@@ -68,10 +76,10 @@ impl Default for BarState {
             keyboard: None,
             battery: None,
             power: None,
-            power_room: 0.0,
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
+            hidden: Vec::new(),
         }
     }
 }
@@ -158,8 +166,19 @@ impl Fit {
 }
 
 /// The two accent colours every gradient runs between.
+/// The bar's two accents, for its gradients: the main colour and the
+/// tertiary, each as it is whenever it stands out on the bar. A tertiary that
+/// does not (a dark grey on a black bar) gives way to a lighter main colour,
+/// so a gradient never fades into the bar.
 fn accents(ui: &Ui) -> (Color, Color) {
-    (ui.pal.primary, ui.pal.tertiary)
+    let ground = ui.pal.surface;
+    let a = ui.pal.primary.legible_large_on(ground);
+    let b = if ui.pal.tertiary.stands_out_on(ground) {
+        ui.pal.tertiary
+    } else {
+        a.towards_ink_of(ground, 0.4)
+    };
+    (a, b)
 }
 
 /// The bar's long axis: vertical on the left and right edges, horizontal on
@@ -199,16 +218,8 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     };
     let spacing = t.spacing.medium;
     let centered = ui.config.bar.centered;
-    // Liquid glass: a bar along the whole edge is one long pane, its items
-    // clear of the pane's round ends.
-    let pane = !centered && ui.p.glass.is_some();
-    let card = panes(ui);
-    let edge = ui.config.border.thickness.max(4.0);
-    let v_padding = if card {
-        edge + t.padding.large
-    } else {
-        t.padding.large * if pane { 2.0 } else { 1.0 }
-    };
+    let v_padding = t.padding.large;
+    let apps = ui.state.bar_apps(ui.config, monitor);
     let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
         music_length(ui, vertical)
     } else {
@@ -223,7 +234,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Spacer | Entry::ActiveWindow => None,
                 Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
-                Entry::Workspaces => Some(workspaces_height(ui, fit)),
+                Entry::Workspaces => Some(workspaces_height(ui, &apps, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
@@ -322,6 +333,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
 
     state.app_tiles.clear();
     state.folder_tiles.clear();
+    state.hidden.clear();
     state.add_folder = None;
     state.tray = None;
     state.network = None;
@@ -329,58 +341,16 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.keyboard = None;
     state.battery = None;
     state.power = None;
-    // With liquid glass the items sit in the frame's own glass, with no edge
-    // around them.
-    let island = centered && ui.p.glass.is_none();
-    if card {
-        // One pane of the menus' glass under all of it, as long as the
-        // frame's inside.
-        let (start, length) = along.span(bar);
-        let pane = along.rect(
-            (start + edge, length - edge * 2.0),
-            (cross_start + 4.0, cross_len - 8.0),
-        );
-        menu_glass(ui, pane, 14.0, false);
-    } else if let Some(first) = island.then(|| slots.iter().flatten().next()).flatten() {
-        // The items in the middle, on a soft glass island.
-        let used = layout::needed(&items, spacing);
-        let pad = t.padding.large;
-        let island = along.rect(
-            (first.0 - pad, used + pad * 2.0),
-            (cross - pad * 0.5, inner + pad),
-        );
-        glass_island(ui, island);
-    } else if pane {
-        let pad = t.padding.large;
-        let (start, length) = along.span(bar);
-        let island = along.rect(
-            (start + pad, length - pad * 2.0),
-            (cross - pad * 0.5, inner + pad),
-        );
-        glass_island(ui, island);
-    }
-    // The groups' panes all at once, before anything on them: each time
-    // glass follows Direct2D's drawing, that has to be finished first.
-    if card {
-        for (entry, slot) in entries.iter().zip(&slots) {
-            let Some(slot) = *slot else { continue };
-            let rect = along.rect(slot, (cross, inner));
-            let round = rect.w.min(rect.h) / 2.0;
-            let radius = match entry {
-                Entry::Workspaces => group_radius(&t, rect),
-                Entry::StatusIcons => round,
-                Entry::Music if !vertical && ui.state.media.is_some() => round,
-                _ => continue,
-            };
-            menu_glass(ui, rect, radius, true);
-        }
-    }
+    // The items sit in the frame itself, whole or gathered in the middle:
+    // the bar is one with it, with no pane, edge or island of its own.
     for (entry, slot) in entries.iter().zip(&slots) {
         let Some(slot) = *slot else { continue };
         let rect = along.rect(slot, (cross, inner));
         match entry {
             Entry::Logo => logo(ui, rect),
-            Entry::Workspaces => workspaces(ui, rect, state, fit, along),
+            Entry::Workspaces => {
+                workspaces(ui, rect, state, &apps, fit, along, monitor);
+            }
             Entry::Spacer => {}
             Entry::ActiveWindow => active_window(ui, rect, along),
             Entry::Tray => {
@@ -392,7 +362,6 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::StatusIcons => status_icons(ui, rect, state, along),
             Entry::Power => {
                 state.power = Some(rect);
-                state.power_room = spacing;
                 power_button(ui, rect);
             }
             Entry::Music => music(ui, rect, along),
@@ -404,47 +373,6 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
 /// read as tiles.
 fn group_radius(t: &crate::tokens::Tokens, rect: Rect) -> f32 {
     t.rounding.medium.min(rect.w / 2.0)
-}
-
-/// Whether the bar and its groups are panes of the menus' glass.
-fn panes(ui: &Ui) -> bool {
-    ui.config.theme.glass_frame == "pane" && ui.p.glass.is_some()
-}
-
-/// A pane of the same glass as the menus, as solid as the bar is asked to
-/// be, with or without (`rim`) its line of light; `false` when the bar is not made of it.
-fn menu_glass(ui: &mut Ui, r: Rect, radius: f32, rim: bool) -> bool {
-    if !panes(ui) {
-        return false;
-    }
-    let whole = ui.p.glass.clone();
-    if let Some((look, _)) = &mut ui.p.glass {
-        // Softened all over, as the menus are, not just along the edge.
-        look.behind = look.wallpaper.clone();
-        look.rimless = !rim;
-        look.pane = 1.0 - ui.config.theme.frame_transparency.clamp(0.0, 1.0);
-    }
-    let drawn = ui.p.lens(r, radius);
-    ui.p.glass = whole;
-    drawn
-}
-
-/// A soft glass island (as macOS's dock): a light frosted pill, a light
-/// top edge and a thin rim.
-fn glass_island(ui: &mut Ui, r: Rect) {
-    let pal = *ui.pal;
-    let radius = r.w.min(r.h) / 2.0;
-    if ui.p.lens(r, radius) {
-        return;
-    }
-    ui.p.glow(r, radius, pal.shadow.with_alpha(0.25), 12.0);
-    ui.p.rect_vgradient(
-        r,
-        radius,
-        pal.on_surface.with_alpha(0.1),
-        pal.on_surface.with_alpha(0.04),
-    );
-    ui.p.outline(r, radius, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.14));
 }
 
 /// How long the music item is: its cover, words and button along a top or
@@ -523,11 +451,7 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.
-    let lit = match (panes(ui), hovered) {
-        (true, false) => 0.0,
-        (false, true) => 0.12,
-        _ => 0.06,
-    };
+    let lit = if hovered { 0.12 } else { 0.06 };
     ui.p.rect(rect, rect.h / 2.0, pal.on_surface.with_alpha(lit));
     let art = cover.inset(side * 0.12);
     draw_cover(ui, art);
@@ -677,10 +601,8 @@ fn logo(ui: &mut Ui, rect: Rect) {
 
 /// The workspaces holding windows, in order. A new one appears as soon as
 /// something opens on it.
-fn visible_desktops(ui: &Ui) -> Vec<usize> {
-    ui.state
-        .desktop_apps
-        .iter()
+fn visible_desktops(apps: &Apps) -> Vec<usize> {
+    apps.iter()
         .enumerate()
         .filter(|(_, apps)| !apps.is_empty())
         .map(|(i, _)| i)
@@ -688,34 +610,47 @@ fn visible_desktops(ui: &Ui) -> Vec<usize> {
 }
 
 /// Side of one app tile in a workspace.
-fn app_cell(t: &crate::tokens::Tokens) -> f32 {
+pub(super) fn app_cell(t: &crate::tokens::Tokens) -> f32 {
     (t.bar_inner * 0.72).round()
 }
 
-fn apps_shown(ui: &Ui, index: usize, fit: Fit) -> usize {
+fn apps_shown(ui: &Ui, apps: &Apps, index: usize, fit: Fit) -> usize {
     if !ui.config.bar.workspaces.show_windows {
         return 0;
     }
-    ui.state
-        .desktop_apps
-        .get(index)
+    apps.get(index)
         .map_or(0, |apps| apps.len().min(fit.max_tiles))
 }
 
-fn item_height(ui: &Ui, index: usize, fit: Fit) -> f32 {
-    let apps = apps_shown(ui, index, fit) as f32;
-    (apps * (app_cell(ui.t) + 2.0) - 2.0).max(0.0)
+/// The apps that do not fit, each with its desktop.
+fn apps_hidden(ui: &Ui, apps: &Apps, fit: Fit) -> Vec<(usize, DesktopApp)> {
+    if !ui.config.bar.workspaces.show_windows {
+        return Vec::new();
+    }
+    let rest = |(i, list): (usize, &Vec<DesktopApp>)| {
+        let rest = list.iter().skip(fit.max_tiles);
+        rest.map(|app| (i, app.clone())).collect::<Vec<_>>()
+    };
+    apps.iter().enumerate().flat_map(rest).collect()
 }
 
-fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
+fn item_height(ui: &Ui, apps: &Apps, index: usize, fit: Fit) -> f32 {
+    let shown = apps_shown(ui, apps, index, fit) as f32;
+    (shown * (app_cell(ui.t) + 2.0) - 2.0).max(0.0)
+}
+
+fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
     let t = ui.t;
-    let groups: Vec<f32> = visible_desktops(ui)
+    let groups: Vec<f32> = visible_desktops(apps)
         .iter()
-        .map(|&i| item_height(ui, i, fit))
+        .map(|&i| item_height(ui, apps, i, fit))
         .filter(|&h| h > 0.0)
         .collect();
-    // The app folders and the + after the apps.
-    let folders = folders_length(ui);
+    // The app folders and the + after the apps, and the button for those
+    // that do not fit.
+    let more =
+        apps.iter().any(|list| list.len() > fit.max_tiles) && ui.config.bar.workspaces.show_windows;
+    let folders = folders_length(ui, more);
     if groups.is_empty() {
         return folders + t.padding.small * 2.0;
     }
@@ -725,9 +660,10 @@ fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
         + t.padding.small * 2.0
 }
 
-/// The length the app folders and the + take along the bar.
-fn folders_length(ui: &Ui) -> f32 {
-    let n = ui.config.bar.folders.len() + 1;
+/// The length the app folders, the + and (with `more`) the button of the
+/// hidden apps take along the bar.
+fn folders_length(ui: &Ui, more: bool) -> f32 {
+    let n = ui.config.bar.folders.len() + 1 + usize::from(more);
     n as f32 * (app_cell(ui.t) + 2.0) - 2.0
 }
 
@@ -736,15 +672,21 @@ fn group_gap(t: &crate::tokens::Tokens) -> f32 {
     t.spacing.medium
 }
 
-fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Along) {
+fn workspaces(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut BarState,
+    apps: &Apps,
+    fit: Fit,
+    along: Along,
+    monitor: isize,
+) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
     let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
-    if !panes(ui) {
-        ui.p.rect(rect, group_radius(&t, rect), ui.layer);
-    }
+    ui.p.rect(rect, group_radius(&t, rect), ui.layer);
     if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
     }
@@ -755,11 +697,11 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let start = along.span(rect).0;
 
     // Lay out each workspace's apps, a divider between workspaces.
-    let mut tiles: Vec<(usize, Rect, crate::state::DesktopApp)> = Vec::new();
+    let mut tiles: Vec<(usize, Rect, DesktopApp)> = Vec::new();
     let mut pos = start + t.padding.small;
     let mut first = true;
-    for i in visible_desktops(ui) {
-        let shown = apps_shown(ui, i, fit);
+    for i in visible_desktops(apps) {
+        let shown = apps_shown(ui, apps, i, fit);
         if shown == 0 {
             continue;
         }
@@ -777,8 +719,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             pos += gap;
         }
         first = false;
-        let apps = ui.state.desktop_apps.get(i).cloned().unwrap_or_default();
-        for app in apps.into_iter().take(shown) {
+        for app in apps[i].iter().take(shown).cloned() {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
@@ -788,7 +729,9 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         }
         pos -= 2.0;
     }
-    // The app folders and the +, after a divider.
+    state.hidden = apps_hidden(ui, apps, fit);
+    let more = (!state.hidden.is_empty()).then_some(MORE);
+    // The app folders and the +, after a divider, then the hidden apps'.
     let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
     {
         if !first {
@@ -804,7 +747,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             ui.p.rect(divider, 0.75, pal.outline_variant);
             pos += gap;
         }
-        for k in 0..=ui.config.bar.folders.len() {
+        for k in (0..=ui.config.bar.folders.len()).chain(more) {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
@@ -819,7 +762,14 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let target = tiles
         .iter()
         .find(|(_, _, app)| front.is_some_and(|hwnd| app.windows.contains(&hwnd)))
-        .map(|(_, tile, _)| match along {
+        .map(|(_, tile, _)| *tile)
+        .or_else(|| {
+            // It is one of those with no room: their button.
+            let hidden = |hwnd| state.hidden.iter().any(|(_, a)| a.windows.contains(&hwnd));
+            let more = folder_tiles.last().filter(|(k, _)| *k == MORE)?;
+            front.is_some_and(hidden).then_some(more.1)
+        })
+        .map(|tile| match along {
             Along::Vertical => tile.y - rect.y,
             Along::Horizontal => tile.x - rect.x,
         });
@@ -847,6 +797,8 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         ui.p.rect_gradient(accent, 1.5, a, b);
     }
 
+    // The numbers show on the bar whose apps the keys open.
+    let numbers = ui.state.app_numbers && ui.state.numbers_on.is_none_or(|shown| shown == monitor);
     let mut number = 0;
     for (i, tile, app) in tiles {
         let here = i == current;
@@ -855,14 +807,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             state.app_tiles.push((tile, app.clone()));
         }
         // A pinned app with no window opens it.
-        let action = if app.windows.is_empty() {
-            Action::Launch(app.app_id.clone())
-        } else {
-            Action::ActivateApp {
-                desktop: i,
-                windows: app.windows.clone(),
-            }
-        };
+        let action = app.action(i);
         let open = !app.windows.is_empty();
         // An open app stands on a tile of its own; a pinned one does not.
         if open && !is_front && here {
@@ -895,28 +840,22 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             ui.p.rect(dot, 1.5, pal.on_surface_variant.with_alpha(opacity * 0.8));
         }
         // How many windows it has, unless the numbers of the keys show.
-        if app.windows.len() > 1 && !ui.state.app_numbers {
-            let text = count_label(app.windows.len());
-            ui.p.faded(if here { 1.0 } else { 0.6 }, |p| {
-                corner_badge(
-                    p,
-                    tile,
-                    Corner::Bottom,
-                    &text,
-                    (pal.primary, pal.on_primary),
-                );
-            });
+        if app.windows.len() > 1 && !numbers {
+            let before = ui.p.opacity;
+            ui.p.opacity = before * if here { 1.0 } else { 0.6 };
+            windows_badge(ui, tile, app.windows.len());
+            ui.p.opacity = before;
         }
         // The Windows key is held: the number that opens it.
         if here {
             number += 1;
-            if ui.state.app_numbers && number <= 9 {
+            if numbers && number <= 9 {
                 let ink = (pal.inverse_surface, pal.inverse_on_surface);
                 corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
             }
         }
     }
-    folders(ui, state, &folder_tiles, side, a);
+    folders(ui, state, &folder_tiles, side, a, along);
 }
 
 /// What the badge of an app with `windows` windows says.
@@ -926,6 +865,12 @@ fn count_label(windows: usize) -> String {
     } else {
         windows.to_string()
     }
+}
+
+/// How many windows an app has, on its tile's lower corner.
+pub(super) fn windows_badge(ui: &mut Ui, tile: Rect, windows: usize) {
+    let ink = (ui.pal.primary, ui.pal.on_primary);
+    corner_badge(ui.p, tile, Corner::Bottom, &count_label(windows), ink);
 }
 
 /// Which of a tile's right corners a badge sits on.
@@ -961,9 +906,43 @@ fn corner_badge(
     p.text(text, badge, style, ink);
 }
 
+/// The button of the apps there is no room for: an arrow to where their
+/// bubble comes out, and how many they are.
+fn more_button(ui: &mut Ui, tile: Rect, side: f32, hidden: usize, along: Along) {
+    let pal = *ui.pal;
+    ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(MORE));
+    ui.p.rect(
+        tile.inset(side * 0.1),
+        side * 0.22,
+        pal.surface_container_highest.fade(0.85),
+    );
+    // Down is the arrow up turned: the font has only that one.
+    let (glyph, turn) = match (along, ui.config.bar.side) {
+        (Along::Vertical, norbanner_config::Side::Right) => (icons::CHEVRON_LEFT, false),
+        (Along::Vertical, _) => (icons::CHEVRON_RIGHT, false),
+        (Along::Horizontal, side) => (
+            icons::EXPAND_LESS,
+            matches!(side, norbanner_config::Side::Top),
+        ),
+    };
+    let (x, y) = tile.center();
+    let size = side * 0.62;
+    ui.p.rotated(if turn { 180.0 } else { 0.0 }, x, y, |p| {
+        p.icon(glyph, x, y, size, 0.0, pal.on_surface);
+    });
+    windows_badge(ui, tile, hidden);
+}
+
 /// The app folders' tiles (up to four of their apps' icons in a square)
 /// and the + that makes one.
-fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32, a: Color) {
+fn folders(
+    ui: &mut Ui,
+    state: &mut BarState,
+    tiles: &[(usize, Rect)],
+    side: f32,
+    a: Color,
+    along: Along,
+) {
     let pal = *ui.pal;
     let count = ui.config.bar.folders.len();
     for &(k, tile) in tiles {
@@ -988,6 +967,10 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             continue;
         }
         state.folder_tiles.push((tile, k));
+        if k == MORE {
+            more_button(ui, tile, side, state.hidden.len(), along);
+            continue;
+        }
         let open = state.folder_open == Some(k) && ui.hovered(tile);
         ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(k));
         let square = tile.inset(side * 0.1);
@@ -1068,8 +1051,9 @@ const DESKTOP_LABEL: &str = "Novanner";
 fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     let active = ui.state.active.clone();
     let t = *ui.t;
-    let (a, b) = accents(ui);
-    // Just the app's name, reading along the bar in the accent gradient.
+    // Just the app's name, reading along the bar in the main colour: plain,
+    // so every letter reads (a gradient faded its end into the bar).
+    let (a, _) = accents(ui);
     let label = active_label(ui);
     let style = TextStyle::new(t.font.normal).weight(600.0);
     let (text_w, _) = ui.p.measure(&label, style);
@@ -1092,7 +1076,7 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             let cy = rect.center().1;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
             ui.p.rotated(90.0, cx, cy, |p| {
-                p.text_gradient(&label, text_rect, style, a, b);
+                p.text(&label, text_rect, style, a);
             });
         }
         Along::Horizontal => {
@@ -1105,7 +1089,7 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             }
             let cx = rect.center().0;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
-            ui.p.text_gradient(&label, text_rect, style, a, b);
+            ui.p.text(&label, text_rect, style, a);
         }
     }
 }
@@ -1145,10 +1129,17 @@ fn clock_height(ui: &Ui, fit: Fit) -> f32 {
     h
 }
 
+/// The weight of the bar clock's digits, hours and minutes alike.
+const CLOCK_WEIGHT: f32 = 650.0;
+
 fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
-    let (a, b) = accents(ui);
+    // Two plain colours that both read on the bar: the hours in the main
+    // colour, the minutes in the text's. A gradient between two accents
+    // faded the hours into the bar when one of them was dark.
+    let (hour_colour, _) = accents(ui);
+    let minute_colour = pal.on_surface;
     let c = ui.config.bar.clock.clone();
     let clock = ui.state.clock;
     ui.button(
@@ -1185,7 +1176,12 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
         let short: String = day.chars().take(3).collect();
         let style = TextStyle::new(t.font.small * 0.85).weight(700.0).center();
         let (tw, _) = ui.p.measure(&short, style);
-        ui.p.text(&short, segment(&mut pos, fit_len(tw, h)), style, b);
+        ui.p.text(
+            &short,
+            segment(&mut pos, fit_len(tw, h)),
+            style,
+            hour_colour,
+        );
     }
     if c.show_date {
         let h = t.font.normal * 1.4;
@@ -1199,36 +1195,42 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
             pal.on_surface_variant,
         );
     }
-    // Big gradient hours over light minutes, with two dots between.
+    // Hours and minutes in one weight, each in its own colour, with two
+    // dots between: a heavy hour beside a thin minute looked like two clocks.
     let line = digit_line(&t);
     let twelve = ui.config.services.use_twelve_hour_clock;
     let size = t.font.large * 1.0;
     let hours = clock.hour_text(twelve);
-    let style = TextStyle::new(size).weight(800.0).center();
+    let style = TextStyle::new(size).weight(CLOCK_WEIGHT).center();
     let (tw, _) = ui.p.measure(&hours, style);
-    ui.p.text_gradient(&hours, segment(&mut pos, fit_len(tw, line)), style, a, b);
+    ui.p.text(
+        &hours,
+        segment(&mut pos, fit_len(tw, line)),
+        style,
+        hour_colour,
+    );
     let dots = segment(&mut pos, t.spacing.extra_small);
     let (cx, cy) = rect.center();
     match along {
         Along::Vertical => {
             let dot_y = dots.y + dots.h / 2.0;
-            ui.p.circle(cx - 4.0, dot_y, 1.8, a);
-            ui.p.circle(cx + 4.0, dot_y, 1.8, b);
+            ui.p.circle(cx - 4.0, dot_y, 1.8, hour_colour);
+            ui.p.circle(cx + 4.0, dot_y, 1.8, minute_colour);
         }
         Along::Horizontal => {
             let dot_x = dots.x + dots.w / 2.0;
-            ui.p.circle(dot_x, cy - 4.0, 1.8, a);
-            ui.p.circle(dot_x, cy + 4.0, 1.8, b);
+            ui.p.circle(dot_x, cy - 4.0, 1.8, hour_colour);
+            ui.p.circle(dot_x, cy + 4.0, 1.8, minute_colour);
         }
     }
     let minutes = format!("{:02}", clock.minute);
-    let style = TextStyle::new(size).weight(300.0).center();
+    let style = TextStyle::new(size).weight(CLOCK_WEIGHT).center();
     let (tw, _) = ui.p.measure(&minutes, style);
     ui.p.text(
         &minutes,
         segment(&mut pos, fit_len(tw, line)),
         style,
-        pal.on_surface,
+        minute_colour,
     );
     if c.show_seconds {
         let seconds = format!("{:02}", clock.second);
@@ -1463,9 +1465,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, _) = accents(ui);
-    if !panes(ui) {
-        ui.p.rect(rect, t.full, ui.layer);
-    }
+    ui.p.rect(rect, t.full, ui.layer);
     let mut pos = along.span(rect).0 + t.padding.medium;
     for status in statuses(ui) {
         let len = status_row(&t, status, along);
@@ -1543,32 +1543,8 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     }
 }
 
-/// Seconds since the first frame, for the ring's light.
-pub(crate) fn avatar_time() -> f32 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f32()
-}
-
-/// Seconds from one heartbeat to the next.
-pub(crate) const HEARTBEAT: f32 = 3.5;
-/// When, in each heartbeat, the beats and the ripple are over.
-pub(crate) const HEARTBEAT_STILL: f32 = 0.85;
-
-/// A heartbeat: two quick beats ("lub-dub"), then rest. 0 at rest, about
-/// 1 at the top of the first beat.
-pub fn heartbeat() -> f32 {
-    let phase = avatar_time() % HEARTBEAT;
-    let beat = |at: f32, width: f32| (-((phase - at) / width).powi(2)).exp();
-    beat(0.12, 0.07) + 0.6 * beat(0.36, 0.07)
-}
-
-/// The user's picture in a gradient ring that beats like a heart: the
-/// ring and the picture swell a little with each beat, the glow brightens,
-/// and a ripple leaves the ring on the strong beat.
-pub fn pulsing_avatar(
+/// The user's picture in a gradient ring, brighter under the pointer.
+pub fn avatar(
     ui: &mut Ui,
     shape: Rect,
     picture: &norbanner_shell::icons::IconImage,
@@ -1576,42 +1552,23 @@ pub fn pulsing_avatar(
     hovered: bool,
 ) {
     let side = shape.w;
-    let (cx, cy) = shape.center();
-    let beat = heartbeat();
-    // The ripple of the strong beat, growing out of the ring and fading.
-    let phase = avatar_time() % HEARTBEAT;
-    let ripple = ((phase - 0.1) / 0.6).clamp(0.0, 1.0);
-    if ripple > 0.0 && ripple < 1.0 {
-        ui.p.arc(
-            cx,
-            cy,
-            side / 2.0 + side * 0.16 * ripple,
-            0.0,
-            std::f32::consts::TAU,
-            1.6 * (1.0 - ripple) + 0.4,
-            a.with_alpha(0.55 * (1.0 - ripple)),
-        );
-    }
     ui.p.glow(
         shape,
         side / 2.0,
-        a.with_alpha(if hovered { 0.75 } else { 0.2 + 0.45 * beat }),
-        if hovered { 12.0 } else { 5.0 + 5.0 * beat },
+        a.with_alpha(if hovered { 0.75 } else { 0.2 }),
+        if hovered { 12.0 } else { 5.0 },
     );
-    let scale = 1.0 + 0.06 * beat;
-    ui.p.scaled(scale, cx, cy, |p| {
-        p.rect_gradient(shape, side / 2.0, a, b);
-        let inner = shape.inset((side * 0.07).max(2.0));
-        p.image(
-            crate::state::image_key("avatar"),
-            picture,
-            inner,
-            inner.w / 2.0,
-        );
-    });
+    ui.p.rect_gradient(shape, side / 2.0, a, b);
+    let inner = shape.inset((side * 0.07).max(2.0));
+    ui.p.image(
+        crate::state::image_key("avatar"),
+        picture,
+        inner,
+        inner.w / 2.0,
+    );
 }
 
-/// The power button: the user's picture in a ring that beats, or, without
+/// The power button: the user's picture in a ring, or, without
 /// one, a dark well with the power symbol drawn in. The pointer over it
 /// opens the control centre beside it; a click keeps it open.
 pub fn power_button(ui: &mut Ui, rect: Rect) {
@@ -1623,7 +1580,7 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     let shape = rect.centered(side, side);
     let (cx, cy) = shape.center();
     if let Some(picture) = ui.state.avatar.clone() {
-        pulsing_avatar(ui, shape, &picture, (a, b), hovered);
+        avatar(ui, shape, &picture, (a, b), hovered);
         return;
     }
     // A gradient ring around a dark well; under the pointer the well turns

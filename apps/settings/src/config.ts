@@ -58,6 +58,8 @@ export interface Config {
   };
   theme: {
     source: SchemeSource; sourceColor: string; mode: Mode; variant: string;
+    /** More colours for the custom source; empty ones follow `sourceColor`. */
+    customSecondary?: string; customTertiary?: string; customSurface?: string; customText?: string;
     /** The whole shell as clear glass, and how much it is tinted (0-1). */
     liquidGlass?: boolean; glassTint?: number;
     /** The glass around the windows: blurred, only its edge, or with the bar as a pane like the menus. */
@@ -85,12 +87,14 @@ export interface Config {
     dragThreshold: number;
     entries: Entry[];
     statusIcons: Entry[];
-    workspaces: { shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number };
+    workspaces: { shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean };
     clock: { showIcon: boolean; showDate: boolean; showSeconds: boolean };
     scrollActions: { workspaces: boolean; volume: boolean; brightness: boolean };
     popouts: { activeWindow: boolean; tray: boolean; statusIcons: boolean };
     /** Fork: open-app preview panel: thumbnail+text, text or thumbnail. */
     windowPreview?: "ambas" | "texto" | "miniatura";
+    /** Hide frame and bar on the monitor showing full-screen video/game. */
+    hideInFullscreen?: boolean;
   };
   dashboard: {
     enabled: boolean; sections?: string[]; showOnHover: boolean; dragThreshold: number; resourceUpdateInterval: number;

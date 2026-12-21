@@ -5,7 +5,7 @@ pantalla, barra vertical, paneles, escritorio propio con widgets y plugins
 web/nativos — con la identidad de TonyMorony: la **V** azul eléctrico de
 Nova Vega y el punto rojo de Tony.
 
-**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) 0.2.7
+**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) 0.2.17
 de NobodyNot543** (licencia MIT, atribución conservada en `LICENSE` y en los
 créditos de Configuración → Acerca de). Novanner es un proyecto aparte:
 no es el Norbanner original ni lo reemplaza.
@@ -24,7 +24,7 @@ ningún valor.
 
 ## Qué trae la 0.3.0
 
-- **Norbanner 0.2.7**: Win+1…9 sin congelar, esquina superior derecha
+- **Norbanner 0.2.17**: Win+1…9 sin congelar, esquina superior derecha
   cierra maximizadas, sliders de borde con reposo, Win sin flash de
   Inicio, centro de control que cierra al salir el puntero, Configuración
   cristal oscuro con brillo del tema, Star Play HUD/TV antigua, sin

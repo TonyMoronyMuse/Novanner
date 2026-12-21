@@ -7,6 +7,7 @@
 //! bars and the buttons), with the ✕ beside the app's name.
 
 use norbanner_core::geom::{thumbnail_panel_width, window_row_layout, Rect, WindowRowMode};
+use norbanner_theme::Color;
 
 use crate::{
     actions::Action,
@@ -101,7 +102,21 @@ pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
     (w, h)
 }
 
-pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
+/// The button that takes a window to monitor `number`: a little screen with
+/// its number.
+fn monitor_button(ui: &mut Ui, r: Rect, number: u32, ink: Color, action: Action) {
+    ui.button(r, r.w / 2.0, ink, action);
+    let (x, y) = r.center();
+    let (w, h) = (r.w * 0.62, r.h * 0.46);
+    let screen = Rect::new(x - w / 2.0, y - h / 2.0 - r.h * 0.05, w, h);
+    ui.p.outline(screen, h * 0.22, 1.3, ink);
+    let foot = Rect::new(x - w * 0.22, screen.bottom() + h * 0.16, w * 0.44, 1.5);
+    ui.p.rect(foot, 0.75, ink);
+    let text = TextStyle::new(h * 0.78).weight(700.0).center();
+    ui.p.text(&number.to_string(), screen, text, ink);
+}
+
+pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
     let Some(app) = app else { return };
     let t = *ui.t;
     let pal = *ui.pal;
@@ -216,6 +231,37 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
             t.spacing.medium,
             t.spacing.small,
         );
+        // With several monitors: to the next one (upstream 0.2.10), beside
+        // the ✕ — or under it in thumbnail mode, whose panel only reserves
+        // the close column.
+        let mut free = close.x;
+        let next = ui.state.next_monitor(
+            ui.state
+                .window_monitors
+                .get(&hwnd)
+                .copied()
+                .unwrap_or(monitor),
+        );
+        if let Some((to, number)) = next {
+            let button = if miniatura {
+                Rect::new(close.x, close.bottom() + 4.0, close_side, close_side)
+            } else {
+                Rect::new(close.x - close_side, close.y, close_side, close_side)
+            };
+            let ink = if hovered || is_front {
+                pal.on_surface
+            } else {
+                pal.on_surface_variant.with_alpha(0.6)
+            };
+            let action = Action::MoveWindows {
+                windows: vec![hwnd],
+                monitor: to,
+            };
+            monitor_button(ui, button, number, ink, action);
+            if !miniatura {
+                free = button.x;
+            }
+        }
         // Paint order: row, thumbnail, title, and the ✕ last of all.
         if !texto {
         match ui.state.previews.get(&hwnd) {
@@ -246,6 +292,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
             title.clone_from(&name);
         }
         if !miniatura {
+            let mut title_rect = title_rect;
+            title_rect.w = (free - t.spacing.small - title_rect.x).max(0.0);
             ui.p.text(
                 &title,
                 title_rect,

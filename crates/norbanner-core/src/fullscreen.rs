@@ -1,0 +1,119 @@
+//! Pure full-screen decisions for hiding a monitor's frame and bar:
+//! geometry (does a window cover this monitor, is it merely maximized)
+//! and the anti-flicker gate between detection and hiding.
+
+/// A rectangle in screen pixels: `(left, top, right, bottom)`.
+pub type PxRect = (i32, i32, i32, i32);
+
+/// Whether `rect` covers every pixel of `monitor` (a small tolerance for
+/// the invisible resize border of borderless windows).
+#[must_use]
+pub fn covers_monitor(rect: PxRect, monitor: PxRect) -> bool {
+    const TOL: i32 = 2;
+    rect.0 <= monitor.0 + TOL
+        && rect.1 <= monitor.1 + TOL
+        && rect.2 >= monitor.2 - TOL
+        && rect.3 >= monitor.3 - TOL
+}
+
+/// Whether a window counts as full screen on `monitor`: its client area
+/// covers the monitor and it is not a normally maximized window (those
+/// overflow the screen by the invisible resize border, so an exact fit
+/// is the tell; custom-frame apps may keep the maximize style bit while
+/// truly full screen, hence the exact-fit exception).
+#[must_use]
+pub fn is_fullscreen(window: PxRect, client: PxRect, monitor: PxRect, maximized: bool) -> bool {
+    if !covers_monitor(window, monitor) {
+        return false;
+    }
+    if maximized && window != monitor {
+        return false;
+    }
+    covers_monitor(client, monitor)
+}
+
+/// Anti-flicker gate: hide as soon as full screen is detected, but only
+/// bring the frame and bar back after it has been absent for
+/// `SHOW_DELAY_MS`, so floating playback controls or a brief focus
+/// change do not flash the shell over the video.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FullscreenGate {
+    hidden: bool,
+    absent_since_ms: Option<u64>,
+}
+
+pub const SHOW_DELAY_MS: u64 = 400;
+
+impl FullscreenGate {
+    /// Feeds one detection sample; returns whether the monitor's frame
+    /// and bar should be hidden now.
+    pub fn update(&mut self, detected: bool, now_ms: u64) -> bool {
+        if detected {
+            self.hidden = true;
+            self.absent_since_ms = None;
+        } else if self.hidden {
+            let since = *self.absent_since_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= SHOW_DELAY_MS {
+                self.hidden = false;
+                self.absent_since_ms = None;
+            }
+        }
+        self.hidden
+    }
+
+    /// The option was switched off: show everything at once.
+    pub fn reset(&mut self) {
+        self.hidden = false;
+        self.absent_since_ms = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MON: PxRect = (1920, 0, 3840, 1080);
+
+    #[test]
+    fn exact_fit_is_fullscreen() {
+        assert!(is_fullscreen(MON, MON, MON, false));
+        // Custom-frame app keeping the maximize bit, exact fit: counts.
+        assert!(is_fullscreen(MON, MON, MON, true));
+    }
+
+    #[test]
+    fn maximized_overflow_is_not_fullscreen() {
+        let win = (1912, -8, 3848, 1088);
+        assert!(!is_fullscreen(win, win, MON, true));
+        // Not maximized but client short of the monitor (title bar): no.
+        assert!(!is_fullscreen(win, (1920, 32, 3840, 1080), MON, false));
+    }
+
+    #[test]
+    fn other_monitor_does_not_count() {
+        let main: PxRect = (0, 0, 1920, 1080);
+        assert!(!is_fullscreen(main, main, MON, false));
+        assert!(is_fullscreen(main, main, main, false));
+    }
+
+    #[test]
+    fn gate_hides_at_once_and_shows_after_delay() {
+        let mut gate = FullscreenGate::default();
+        assert!(!gate.update(false, 0));
+        assert!(gate.update(true, 100));
+        // Brief absence (playback controls): stays hidden.
+        assert!(gate.update(false, 200));
+        assert!(gate.update(true, 300));
+        assert!(gate.update(false, 400));
+        assert!(gate.update(false, 700));
+        assert!(!gate.update(false, 800));
+    }
+
+    #[test]
+    fn gate_reset_shows_immediately() {
+        let mut gate = FullscreenGate::default();
+        assert!(gate.update(true, 0));
+        gate.reset();
+        assert!(!gate.update(false, 10));
+    }
+}

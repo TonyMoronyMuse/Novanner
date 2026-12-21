@@ -7,23 +7,21 @@ import {
   editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
   DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
-import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
+import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { AnimatedWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
+import { ColourEditor } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import { Gaming } from "./Gaming";
-import { startLens, type Lens, type Look } from "./lens";
 import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "about";
-/** Quick choices for the system's main colour (`theme.sourceColor`). */
-const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
 function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   value: string; label: string; hint: string; browse: string; reset: string; onSave: (value: string) => void;
@@ -259,8 +257,8 @@ export function App() {
     return () => stop?.();
   }, []);
 
-  // The window's own material (acrylic) is dark or light by Windows' mode:
-  // it follows the shell's instead, or dark glass would look grey.
+  // The window's own material is dark or light by Windows' mode: it follows
+  // the shell's instead.
   const lightScheme = isLightPalette(palette);
   useEffect(() => {
     if (palette) getCurrentWindow().setTheme(lightScheme ? "light" : "dark").catch(() => {});
@@ -283,35 +281,7 @@ export function App() {
     let alive = true;
     schemePreview(theme, liveWallpaper).then((p) => { if (alive) setPalette(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, wallpaper, liveWallpaper]);
-
-  // Liquid glass: the wallpaper bent through every pane.
-  const app = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const lens = useRef<Lens | null>(null);
-  const [lensed, setLensed] = useState(false);
-  const liquid = Boolean(config?.theme.liquidGlass);
-  const still = liveWallpaper === "";
-  const look: Look = { surface: palette?.surface ?? "#101418", dark: !lightScheme, tint: config?.theme.glassTint ?? 0.22 };
-  const latestLook = useRef(look);
-  latestLook.current = look;
-  useEffect(() => {
-    if (!liquid || !still || !canvas.current || !app.current) return;
-    let alive = true;
-    startLens(canvas.current, app.current, latestLook.current).then((made) => {
-      if (!alive) { made?.stop(); return; }
-      lens.current = made;
-      made?.look(latestLook.current);
-      setLensed(made !== null);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-      lens.current?.stop();
-      lens.current = null;
-      setLensed(false);
-    };
-  }, [liquid, still, wallpaper]);
-  useEffect(() => { lens.current?.look(latestLook.current); }, [look.surface, look.dark, look.tint]);
+  }, [theme?.source, theme?.sourceColor, theme?.customSecondary, theme?.customTertiary, theme?.customSurface, theme?.customText, theme?.mode, theme?.variant, wallpaper, liveWallpaper]);
 
   const checkForUpdate = useCallback(() => {
     setChecking("checking");
@@ -466,6 +436,7 @@ export function App() {
     { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
     { section: "bar", label: t.clockSeconds, target: "bar-clock", keywords: "clock seconds segundos reloj" },
     { section: "bar", label: t.workspacesApps, target: "bar-workspaces", keywords: "workspaces apps iconos espacios" },
+    { section: "bar", label: t.workspacesPerMonitor, target: "bar-workspaces", keywords: "monitor monitors pantalla screen apps" },
     { section: "bar", label: t.workspacesShowWindows, target: "bar-workspaces", keywords: "workspaces windows ventanas espacios" },
     { section: "bar", label: t.scrollWorkspaces, target: "bar-scroll", keywords: "scroll workspaces rueda espacios" },
     { section: "bar", label: t.scrollVolume, target: "bar-scroll", keywords: "scroll volume rueda volumen" },
@@ -563,6 +534,7 @@ export function App() {
     { section: "general", label: t.autoUpdate, target: "updates", keywords: "auto update actualizar automatico" },
     { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
     { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
+    { section: "bar", label: t.hideInFullscreen, hint: t.hideInFullscreenHint, target: "bar-workspaces", keywords: "fullscreen pantalla completa video marco barra ocultar hide frame bar monitor" },
     { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina agrupacionia" },
     { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
     { section: "general", label: t.checkNow, target: "updates", keywords: "check now buscar actualizacion" },
@@ -642,26 +614,16 @@ export function App() {
             ]}
             onChange={(source) => change({ theme: { source } })} />
         </Row>
-        <Row label={t.mainColours} hint={t.mainColoursHint} stacked>
-          <div className="colour-choices" role="radiogroup" aria-label={t.mainColours}>
-            {MAIN_COLOURS.map((colour) => {
-              const chosen = config.theme.source === "custom" && config.theme.sourceColor.toLowerCase() === colour;
-              return (
-                <button key={colour} type="button" role="radio" aria-checked={chosen} aria-label={colour}
-                  className="colour-choice" style={{ background: colour, "--c": colour } as CSSProperties}
-                  onClick={() => change({ theme: { source: "custom", sourceColor: colour } })} />
-              );
-            })}
-          </div>
-        </Row>
-        <SubRow open={config.theme.source === "custom"} label={t.customColour}>
-          <ColourInput label={t.customColour} value={config.theme.sourceColor}
-            onChange={(sourceColor) => change({ theme: { sourceColor } })} />
+        <SubRow open={config.theme.source === "custom"} label={t.customColours} hint={t.customColoursHint} stacked>
+          <ColourEditor t={t} theme={config.theme} palette={palette} change={change} />
         </SubRow>
         <Row label={t.resetThemeColour}>
           <button type="button" className="tonal-button"
             onClick={() => void defaultConfig().then((d) => change({
-              theme: { source: d.theme.source, sourceColor: d.theme.sourceColor, variant: d.theme.variant },
+              theme: {
+                source: d.theme.source, sourceColor: d.theme.sourceColor, variant: d.theme.variant,
+                customSecondary: "", customTertiary: "", customSurface: "", customText: "",
+              },
             }))}>{t.resetThemeColour}</button>
         </Row>
         <Row label={t.mode}>
@@ -948,6 +910,14 @@ export function App() {
             ]}
             onChange={(windowPreview) => change({ bar: { windowPreview } })} />
         </Row>
+        <Row label={t.hideInFullscreen} hint={t.hideInFullscreenHint}>
+          <Toggle label={t.hideInFullscreen} checked={config.bar.hideInFullscreen ?? true}
+            onChange={(hideInFullscreen) => change({ bar: { hideInFullscreen } })} />
+        </Row>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.workspacesPerMonitor}>
+          <Toggle label={t.workspacesPerMonitor} checked={config.bar.workspaces.perMonitor}
+            onChange={(perMonitor) => change({ bar: { workspaces: { perMonitor } } })} />
+        </SubRow>
       </Card>
       <Card id="bar-clock" title={t.clock}>
         <Row label={t.clockIcon}>
@@ -1344,10 +1314,8 @@ export function App() {
   };
 
   return (
-    <div className="app" ref={app} style={paletteStyle(palette)} data-mode={config.theme.mode}
-      data-scheme={isLightPalette(palette) ? "light" : "dark"}
-      data-glass={liquid ? "liquid" : undefined} data-lens={lensed || undefined}>
-      {liquid ? <canvas key={wallpaper} ref={canvas} className="lens" aria-hidden="true" /> : null}
+    <div className="app" style={paletteStyle(palette)} data-mode={config.theme.mode}
+      data-scheme={isLightPalette(palette) ? "light" : "dark"}>
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
           <img className="nav-logo brand-logo" src={novannerLogo} alt="" />

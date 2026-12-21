@@ -6,6 +6,180 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.0] — Novanner by TonyMorony
+
+### Español
+
+- **Norbanner 0.2.17 integrado** (desde 0.2.7, código revisado): barra en
+  cada monitor y segunda barra para apps que no caben, mucha menos RAM en
+  reposo, Configuración más ligera, bandeja que acepta imágenes, enlaces
+  y texto, arrastrar cualquier app del menú a la barra, colores
+  personalizados exactos con editor por parte y cristal líquido mejorado.
+  Tu configuración, widgets, plugins y presets se conservan; la barra por
+  monitor sigue mostrando todas las apps hasta que actives lo contrario.
+- **Ocultar marco y barra en pantalla completa** (Configuración → Barra,
+  activado por defecto): con un video o juego en pantalla completa, el
+  marco y la barra se esconden solo en ese monitor y regresan al salir.
+
+### English
+
+- **Norbanner 0.2.17 merged** (from 0.2.7, code reviewed): a bar per
+  monitor plus an overflow bar, much less RAM at rest, lighter Settings,
+  a shelf that takes pictures, links and text, drag any menu app to the
+  bar, exact custom colours with a per-part editor, better liquid glass.
+  Your config, widgets, plugins and presets are kept.
+- **Hide frame and bar in full screen** (Settings → Bar, on by default):
+  with a video or game full screen, the frame and bar hide on that
+  monitor only and come back when you leave.
+
+## [0.2.17] — Norbanner (upstream)
+
+### English
+
+- **The shelf takes more than files**: a picture dragged from the browser onto the dashboard at the top stays there, ready to be dragged anywhere, and so do links and pieces of text. A click on the empty shelf, or its new button, pastes what you copied.
+- **Drag any app from the menu to the bar**: the apps the menu shows before you type anything can be dragged to the bar too. Only those in the search results could.
+
+### Español
+
+- **La bandeja acepta más que archivos**: una imagen arrastrada desde el navegador al panel de arriba se queda ahí, lista para arrastrarla a donde quieras, y lo mismo los enlaces y los trozos de texto. Un clic en la bandeja vacía, o su botón nuevo, pega lo que hayas copiado.
+- **Arrastra cualquier app del menú a la barra**: las apps que muestra el menú antes de escribir nada también se pueden arrastrar a la barra. Antes solo se podía con las de la búsqueda.
+
+## [0.2.16]
+
+### English
+
+- **Much less RAM at rest**: once nothing is open, Norbanner gives back the RAM it is not using. It used to keep all that its panels, previews and start had taken, and stayed near 100 MB until Windows needed it.
+- **The whole screen, to the last pixel**: on the main monitor, Norbanner stopped one pixel short of the right edge and a line of wallpaper showed there. It now covers the screen exactly, and Windows still does not take it for a full-screen app, which would pause some wallpaper programs.
+
+### Español
+
+- **Mucha menos RAM en reposo**: cuando no hay nada abierto, Norbanner devuelve la RAM que no está usando. Antes se quedaba con toda la que habían ocupado sus paneles, las vistas previas y el arranque, y seguía cerca de 100 MB hasta que Windows la necesitaba.
+- **Toda la pantalla, hasta el último píxel**: en el monitor principal, Norbanner se quedaba a un píxel del borde derecho y ahí se veía una línea del fondo. Ahora cubre la pantalla exacta, y Windows sigue sin tomarlo por una app en pantalla completa, lo que pausaría algunos programas de fondos.
+
+## [0.2.15]
+
+### English
+
+- **Lighter settings**: the settings window opens with about half the memory reserved, as it no longer uses the graphics card or a see-through window it did not need. While another window is in use, it gives back part of what it keeps.
+
+### Español
+
+- **Ajustes más ligeros**: la ventana de ajustes se abre con cerca de la mitad de memoria reservada, porque ya no usa la tarjeta gráfica ni una ventana transparente que no necesitaba. Mientras usas otra ventana, devuelve parte de lo que guarda.
+
+## [0.2.14]
+
+### English
+
+- **A bar clock in one weight**: the hours and the minutes are now equally bold, each in its own colour. A heavy hour beside a thin minute looked like two different clocks.
+
+### Español
+
+- **Un reloj de la barra con un solo grosor**: las horas y los minutos tienen ahora el mismo grosor, cada uno en su color. Unas horas muy gruesas junto a unos minutos muy finos parecían dos relojes distintos.
+
+## [0.2.13]
+
+### English
+
+- **A bar clock that reads**: the hours are in the main colour and the minutes in the text colour, each plain. They used to fade from the main colour into the third one, which disappeared into the bar when it was dark.
+- **The app's name, plain too**: the name of the open app on the bar is in the main colour, so its last letters no longer fade away.
+- **Gradients that never fade into the bar**: the battery, the power button, the profile picture and the line under the active app use a lighter main colour when the third colour does not stand out on the bar.
+
+### Español
+
+- **Un reloj de la barra que se lee**: las horas van en el color principal y los minutos en el del texto, cada uno sólido. Antes pasaban del color principal al tercero, que se perdía en la barra cuando era oscuro.
+- **El nombre de la app, también sólido**: el nombre de la app abierta en la barra va en el color principal, y sus últimas letras ya no se apagan.
+- **Degradados que nunca se pierden en la barra**: la batería, el botón de encendido, la foto de perfil y la línea bajo la app activa usan un color principal más claro cuando el tercer color no destaca sobre la barra.
+
+## [0.2.12]
+
+### English
+
+- **Custom colours that are really yours**: Settings → Appearance → Custom opens a colour editor for the main, secondary, tertiary, background and text colours. They are used exactly as you pick them; text only shifts when it would not be readable.
+- **Smoother while it starts**: listing the apps and reading their icons now gives way to the interface and to other programs, and no longer slows Norbanner's animations down.
+
+### Español
+
+- **Colores personalizados de verdad**: Configuración → Apariencia → Personalizado abre un editor para el color principal, el secundario, el terciario, el fondo y el texto. Se usan tal cual los eliges; el texto solo se ajusta si no se podría leer.
+- **Más fluido al arrancar**: listar las apps y leer sus iconos ahora cede el paso a la interfaz y a los demás programas, y ya no frena las animaciones de Norbanner.
+
+## [0.2.11]
+
+### English
+
+- **Solid settings**: the settings window no longer turns to glass with liquid glass on, so its words always read well.
+- **A second bar for the apps that do not fit**: the "›" button now opens a second bar beside the first, with the icons in a single column that grows down, instead of a large box. It keeps clear of the other panels and of the update bubble.
+- **Memory given back after every panel**: not only the launcher, the dashboard and the session panel, but any bubble or preview returns its memory when it closes. While nothing is open, it is given back every five minutes too.
+- **No more storm of lyrics lookups**: without a connection, a failed lookup was repeated hundreds of times in seconds and used the processor. It now waits longer after each failure.
+- **An animated wallpaper taken off leaves nothing behind**: Windows' video player closes with it, with its threads and memory. With a picture as the wallpaper, nothing of it starts.
+- **Covered, a video wallpaper gives its memory back**: after ten seconds behind the windows its player closes, and it goes on from where it was when the desktop shows again.
+
+### Español
+
+- **Ajustes sólidos**: la ventana de ajustes ya no se vuelve de cristal con el cristal líquido activado, así sus textos siempre se leen bien.
+- **Una segunda barra para las apps que no caben**: el botón «›» abre ahora una segunda barra al lado de la primera, con los iconos en una sola columna que crece hacia abajo, en vez de un cajón grande. No se encima con los demás paneles ni con el aviso de actualización.
+- **Memoria devuelta tras cada panel**: no solo el lanzador, el panel principal y el de sesión; cualquier burbuja o vista previa devuelve su memoria al cerrarse. Mientras no hay nada abierto, también se devuelve cada cinco minutos.
+- **Sin avalancha de búsquedas de letras**: sin conexión, una búsqueda fallida se repetía cientos de veces en segundos y gastaba procesador. Ahora espera más tras cada fallo.
+- **Un fondo animado que quitas no deja nada**: el reproductor de vídeo de Windows se cierra con él, con sus hilos y su memoria. Con una imagen como fondo, nada de eso arranca.
+- **Tapado, un fondo de vídeo devuelve su memoria**: a los diez segundos detrás de las ventanas se cierra su reproductor, y sigue donde iba cuando el escritorio vuelve a verse.
+
+## [0.2.10]
+
+### English
+
+- **A bar for each monitor**: with several monitors, each bar shows only the apps open on its own, plus the pinned ones. Win+number opens the apps of the bar where the pointer is. To see every app on every bar as before, turn off "Each monitor shows its apps" in the settings.
+- **Move windows between monitors**: right click an app and choose the monitor, or "Bring to this monitor", or press the monitor's number in the panel with the app's windows. A window keeps its place and fits the other screen, and a maximized one stays maximized.
+- **The apps that do not fit**: when more apps are open than the bar shows, a button under the folders' "+" says how many are left and shows them.
+- **The drip stays in its widget**: its drops fade out at the widget's foot and no longer fill the screen.
+- **A still avatar**: the bar's and the session panel's avatar no longer pulse.
+- **Less work in the background**: the sound is analysed for the desktop's visualizer only while the desktop shows.
+
+### Español
+
+- **Una barra para cada monitor**: con varios monitores, cada barra muestra solo las apps abiertas en el suyo, más las fijadas. Win+número abre las apps de la barra donde está el ratón. Para ver todas las apps en todas las barras, como antes, desactiva «Cada monitor muestra sus apps» en los ajustes.
+- **Mover ventanas entre monitores**: haz clic derecho en una app y elige el monitor, o «Traer a este monitor», o pulsa el número del monitor en el panel con las ventanas de la app. La ventana conserva su lugar y se ajusta a la otra pantalla, y una maximizada sigue maximizada.
+- **Las apps que no caben**: cuando hay más apps abiertas de las que muestra la barra, un botón bajo el «+» de las carpetas dice cuántas faltan y las muestra.
+- **El goteo se queda en su widget**: las gotas se desvanecen al pie del widget y ya no llenan la pantalla.
+- **Un avatar quieto**: el avatar de la barra y el del panel de sesión ya no tienen pulso.
+- **Menos trabajo en segundo plano**: el sonido se analiza para el visualizador del escritorio solo mientras se ve el escritorio.
+
+## [0.2.9]
+
+### English
+
+- **A realistic drip**: the music widget's drip style is now a card of dark liquid glass with the song's cover inside. Its drips have relief, reflections and a thin neck; they stretch, let go of a drop and spring back. The liquid takes the cover's colour, or the one you choose.
+- **New controls on it**: a ring of light around play, a glowing progress bar, and shuffle and repeat when the player allows them.
+- **One sheet of glass**: with liquid glass, the bar and the frame take the colour of the panel that is open, so there is no change of colour where they meet. With everything closed the bar is clear again.
+
+### Español
+
+- **Un goteo realista**: el estilo de goteo del widget de música ahora es una tarjeta de cristal líquido oscuro con la portada de la canción dentro. Sus gotas tienen relieve, reflejos y un cuello fino; se estiran, sueltan una gota y rebotan. El líquido toma el color de la portada, o el que elijas.
+- **Controles nuevos en él**: un anillo de luz en el botón de reproducir, una barra de progreso con brillo, y aleatorio y repetir cuando el reproductor lo permite.
+- **Un solo cristal**: con el cristal líquido, la barra y el marco toman el color del panel que está abierto, así que ya no hay un cambio de color donde se unen. Con todo cerrado, la barra vuelve a ser transparente.
+
+## [0.2.8]
+
+### English
+
+- **Glass that never freezes**: with liquid glass, the panels, the menus, the app previews and the bar's folders show what is behind them live. A moving wallpaper, a video or a window keeps moving under them. Desktop icons no longer mix with a panel's words.
+- **Widgets over a moving wallpaper**: with Wallpaper Engine or an animated wallpaper, glass widgets no longer show a still picture behind them.
+- **A cleaner bar**: with liquid glass the bar has no border or capsule around it, on any side. The line around the windows stays, and an open bubble ends on it without staining the bar.
+- **A liquid glass clock**: a new clock style with see-through glass digits.
+- **Glass folders**: the desktop's glass folder style is now real clear glass.
+- **Drop files into folders**: drag a file onto a folder on Norbanner's desktop to move it inside. The folder lights up, and the move can be undone.
+- **No more black corners**: the dark bits at the four corners of the windows' area are gone.
+- **Norbanner comes back by itself**: if it closes unexpectedly or the graphics driver restarts, it opens again.
+
+### Español
+
+- **Un cristal que nunca se congela**: con el cristal líquido, los paneles, los menús, las vistas previas de las apps y las carpetas de la barra muestran en vivo lo que tienen detrás. Un fondo animado, un video o una ventana se siguen moviendo debajo. Los iconos del escritorio ya no se mezclan con las letras de un panel.
+- **Widgets sobre un fondo en movimiento**: con Wallpaper Engine o un fondo animado, los widgets de cristal ya no muestran una imagen fija detrás.
+- **Una barra más limpia**: con el cristal líquido, la barra ya no tiene borde ni cápsula alrededor, en ningún lado. La línea que rodea las ventanas se mantiene, y una burbuja abierta termina en ella sin manchar la barra.
+- **Un reloj de cristal líquido**: un nuevo estilo de reloj con números de cristal transparente.
+- **Carpetas de cristal**: el estilo de cristal de las carpetas del escritorio ahora es cristal transparente de verdad.
+- **Suelta archivos en carpetas**: arrastra un archivo sobre una carpeta del escritorio de Norbanner para moverlo dentro. La carpeta se ilumina y el movimiento se puede deshacer.
+- **Adiós a las esquinas negras**: los trocitos oscuros en las cuatro esquinas del área de las ventanas desaparecieron.
+- **Norbanner vuelve solo**: si se cierra de golpe o se reinicia el controlador gráfico, se abre otra vez.
+
 ## [0.4.0] — Novanner by TonyMorony
 
 ### Español

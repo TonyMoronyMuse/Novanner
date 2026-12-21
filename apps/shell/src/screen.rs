@@ -18,7 +18,7 @@ use norbanner_core::{
 use norbanner_theme::Palette;
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::HMONITOR,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -30,7 +30,7 @@ use windows::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW,
                 MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
                 WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
                 WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -65,6 +65,18 @@ use crate::{
 pub(crate) const CLASS: windows::core::PCWSTR = w!("NovannerShellSurface");
 /// Not in `WindowsAndMessaging` (it lives with the common controls).
 const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Tells Windows that a window covering its whole monitor is not a
+/// full-screen app. Otherwise it reports one (SHQueryUserNotificationState)
+/// for as long as the shell runs, and wallpaper programs such as Wallpaper
+/// Engine pause themselves for that. Set it before the window is shown.
+fn not_a_full_screen_app(hwnd: HWND) {
+    // SAFETY: Sets a property on our own window; Windows drops it with the
+    // window.
+    if let Err(e) = unsafe { SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _))) } {
+        eprintln!("norbanner: the shell may count as a full-screen app: {e}");
+    }
+}
 
 fn lo(lparam: LPARAM) -> i32 {
     i32::from((lparam.0 & 0xffff) as u16 as i16)
@@ -262,6 +274,11 @@ pub struct Screen {
     surface: Surface,
     /// What was behind the window when a panel opened, for liquid glass.
     behind: Option<Picture>,
+    /// A panel is open and what is behind it was looked at; and whether it
+    /// shows live through the panel (under this veil) instead of as a
+    /// picture.
+    looked: bool,
+    see_live: Option<f32>,
     pub dashboard: Drawer,
     pub launcher: Drawer,
     pub session: Drawer,
@@ -299,6 +316,10 @@ pub struct Screen {
     /// The control centre was just closed by a click on its button: the
     /// pointer still over it does not open it again until it has left.
     pub session_dismissed: bool,
+    /// A maximized window is on this screen.
+    pub filled: bool,
+    /// The screen's colour beside each corner of the windows' hole.
+    pub corners: [[f32; 4]; 4],
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
@@ -317,11 +338,13 @@ pub struct Screen {
     /// 1 while a full-screen app is in front: the frame folds away.
     fullscreen: Anim,
     pub is_fullscreen: bool,
+    /// Anti-flicker gate between full-screen detection and hiding.
+    fullscreen_gate: norbanner_core::fullscreen::FullscreenGate,
     pub hits: Vec<Hit>,
     /// The strips reserved along this monitor's edges.
     pub exclusive: crate::exclusive::Exclusive,
     /// Last frame's surface, in logical pixels, for hit testing.
-    scene: Scene,
+    pub scene: Scene,
     pub placements: Placements,
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
@@ -339,8 +362,6 @@ pub struct Screen {
     /// Only what follows the music (the neon frame, the bar) has to be
     /// drawn again.
     pub tick: bool,
-    /// Only the user's picture on the bar, beating, has to.
-    pub beat: bool,
     transparent: bool,
     activatable: bool,
     hidden: bool,
@@ -366,6 +387,10 @@ pub struct Placements {
     pub dashboard_open: Rect,
     pub osd_open: Rect,
     pub mixer_open: Rect,
+    /// The same for the lyrics island, and for the second bar (the apps that
+    /// do not fit) while it is the one to open.
+    pub lyrics_open: Rect,
+    pub strip_open: Option<Rect>,
     pub bar_width: f32,
     pub border: f32,
     pub size: (f32, f32),
@@ -386,6 +411,26 @@ impl Screen {
         }
     }
 
+    /// Whether the second bar, fully out, would be over `other`.
+    pub fn strip_over(&self, other: Rect) -> bool {
+        let gap = self.scene.smoothing;
+        self.placements
+            .strip_open
+            .is_some_and(|strip| strip.intersects(other.inset(-gap)))
+    }
+
+    /// Whether a panel that is out leaves no place for the second bar.
+    pub fn strip_blocked(&self) -> bool {
+        let p = &self.placements;
+        [
+            (&self.dashboard, p.dashboard_open),
+            (&self.osd, p.osd_open),
+            (&self.mixer, p.mixer_open),
+        ]
+        .iter()
+        .any(|(drawer, at)| drawer.wanted && self.strip_over(*at))
+    }
+
     /// Where something let go at a logical point lands: a folder when over
     /// its tile or its open gallery, else the bar's pins.
     pub fn drop_at(&self, x: f32, y: f32, side: Side) -> Option<BarDrop> {
@@ -393,27 +438,18 @@ impl Screen {
             .bar_state
             .folder_tiles
             .iter()
-            .find(|(r, _)| r.inset(-4.0).contains(x, y))
+            .find(|(r, k)| *k != bar::MORE && r.inset(-4.0).contains(x, y))
             .map(|(_, k)| *k);
-        let gallery = self
-            .bar_state
-            .folder_open
-            .filter(|_| self.folder.wanted && self.placements.folder.clip.contains(x, y));
+        let gallery = self.bar_state.folder_open.filter(|&k| {
+            k != bar::MORE && self.folder.wanted && self.placements.folder.clip.contains(x, y)
+        });
         tile.or(gallery)
             .map(BarDrop::Folder)
             .or_else(|| self.over_bar(x, y, side).then_some(BarDrop::Pins))
     }
 
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
-        // One pixel short on the right edge of the primary monitor only
-        // (the one at the virtual screen's origin). A window covering it
-        // exactly makes Windows report a full-screen app
-        // (SHQueryUserNotificationState), and wallpaper programs such as
-        // Wallpaper Engine pause themselves for that; measured, only the
-        // primary monitor decides it. `rect` itself stays the monitor's for
-        // everything that maps coordinates or reserves space.
-        let primary = rect.left == 0 && rect.top == 0;
-        let width = rect.right - rect.left - i32::from(primary);
+        let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         // SAFETY: Creates a top-level popup of our registered class; the
         // handle is destroyed in Drop.
@@ -441,6 +477,7 @@ impl Screen {
             // Layered (needed for click-through) at full opacity: what
             // shows is the composition swap chain's own alpha.
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+            not_a_full_screen_app(hwnd);
             hwnd
         };
         let surface = gpu.surface(hwnd, width as u32, height as u32)?;
@@ -456,6 +493,8 @@ impl Screen {
             scale,
             surface,
             behind: None,
+            looked: false,
+            see_live: None,
             dashboard: Drawer::default(),
             launcher: Drawer::default(),
             session: Drawer::default(),
@@ -475,6 +514,8 @@ impl Screen {
             dashboard_pinned: false,
             session_pinned: false,
             session_dismissed: false,
+            filled: false,
+            corners: [[0.0; 4]; 4],
             covered: false,
             bar_state: BarState::default(),
             dash_state: DashState::default(),
@@ -487,6 +528,7 @@ impl Screen {
             bar_hovered: false,
             fullscreen: Anim::new(0.0),
             is_fullscreen: false,
+            fullscreen_gate: norbanner_core::fullscreen::FullscreenGate::default(),
             hits: Vec::new(),
             exclusive: crate::exclusive::Exclusive::default(),
             scene: Scene::default(),
@@ -501,7 +543,6 @@ impl Screen {
             desk_ghost: None,
             dirty: true,
             tick: false,
-            beat: false,
             transparent: true,
             activatable: false,
             hidden: false,
@@ -554,9 +595,24 @@ impl Screen {
     }
 
     pub fn set_fullscreen(&mut self, fullscreen: bool, anim_scale: f32, now: Instant) {
+        // Hide at once, show only after a short absence, so floating
+        // playback controls do not flash the frame over the video.
+        static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let now_ms = now
+            .duration_since(*EPOCH.get_or_init(Instant::now))
+            .as_millis() as u64;
+        let fullscreen = self.fullscreen_gate.update(fullscreen, now_ms);
         if self.is_fullscreen == fullscreen {
             return;
         }
+        norbanner_shell::log::line(&format!(
+            "fullscreen: monitor {}x{} at {},{} -> {}",
+            self.rect.right - self.rect.left,
+            self.rect.bottom - self.rect.top,
+            self.rect.left,
+            self.rect.top,
+            if fullscreen { "hide frame+bar" } else { "show frame+bar" }
+        ));
         self.is_fullscreen = fullscreen;
         self.fullscreen.set(
             if fullscreen { 1.0 } else { 0.0 },
@@ -588,6 +644,27 @@ impl Screen {
             self.hidden = false;
         }
         self.dirty = true;
+    }
+
+    /// Whether a panel is open. The lyrics and the update's bubble do not
+    /// count: they may stay for hours.
+    pub fn panel_wanted(&self) -> bool {
+        [
+            &self.dashboard,
+            &self.launcher,
+            &self.session,
+            &self.osd,
+            &self.mixer,
+            &self.tray,
+            &self.wifi,
+            &self.bluetooth,
+            &self.battery,
+            &self.keyboard,
+            &self.windows,
+            &self.folder,
+        ]
+        .iter()
+        .any(|drawer| drawer.wanted)
     }
 
     pub fn animating(&self, now: Instant) -> bool {
@@ -841,6 +918,61 @@ impl Screen {
             radius,
             k,
         );
+        // At the bar's far end, clear of the frame's corner.
+        let update_place = {
+            let (uw, uh) = update::size(ctx);
+            let along = match bar_edge {
+                Edge::Left | Edge::Right => inner.bottom() - radius - uh / 2.0,
+                Edge::Top | Edge::Bottom => inner.right() - radius - uw / 2.0,
+            };
+            let progress = self.update.progress(now);
+            place(inner, bar_edge, along, uw, uh, progress, radius, k)
+        };
+        // An app folder's gallery, or the second bar.
+        let (folder_place, strip_open) = {
+            let open = self.bar_state.folder_open;
+            let anchor = open
+                .and_then(|k| self.bar_state.folder_tiles.iter().find(|(_, n)| *n == k))
+                .map_or(center_along, |(r, _)| along_of(*r));
+            let progress = self.folder.progress(now);
+            if open == Some(bar::MORE) {
+                let upright = matches!(bar_edge, Edge::Left | Edge::Right);
+                // Along all of the bar, clear of the frame's corners and of
+                // the update's bubble, which may stay out for days.
+                let span = |r: Rect| {
+                    if upright {
+                        (r.y, r.bottom())
+                    } else {
+                        (r.x, r.right())
+                    }
+                };
+                let (start, mut end) = span(inner.inset(radius));
+                let taken = update_place.blob.map(|_| span(update_place.content));
+                if let Some((from, _)) = taken {
+                    end = end.min(from - k);
+                }
+                let apps = self.bar_state.hidden.len();
+                let room = (end - start).max(0.0);
+                let (fw, fh) = crate::modules::folder::strip_size(ctx, apps, room, upright);
+                let (size, thick) = if upright { (fh, fw) } else { (fw, fh) };
+                // From its button on; back only as far as it has to.
+                let from = anchor - thick / 2.0;
+                let along = from.min(end - size).max(start) + size / 2.0;
+                let at = |progress| {
+                    let radius = radius.min(thick / 2.0);
+                    place(inner, bar_edge, along, fw, fh, progress, radius, k)
+                };
+                (at(progress), Some(at(1.0).content))
+            } else {
+                let apps = open
+                    .and_then(|k| config.bar.folders.get(k))
+                    .map_or(0, |f| f.apps.len());
+                let (fw, fh) = crate::modules::folder::size(ctx, apps);
+                let along = anchor - ctx.t.bar_inner * 0.4 + across(fh, fw) / 2.0;
+                let out = place(inner, bar_edge, along, fw, fh, progress, radius, k);
+                (out, None)
+            }
+        };
         self.placements = Placements {
             dashboard: {
                 let edge = Edge::from(config.dashboard.side);
@@ -983,24 +1115,7 @@ impl Screen {
                     inner,
                 )
             },
-            update: {
-                let (uw, uh) = update::size(ctx);
-                // At the bar's far end, clear of the frame's corner.
-                let along = match bar_edge {
-                    Edge::Left | Edge::Right => inner.bottom() - radius - uh / 2.0,
-                    Edge::Top | Edge::Bottom => inner.right() - radius - uw / 2.0,
-                };
-                place(
-                    inner,
-                    bar_edge,
-                    along,
-                    uw,
-                    uh,
-                    self.update.progress(now),
-                    radius,
-                    k,
-                )
-            },
+            update: update_place,
             lyrics: place(
                 inner,
                 Edge::Top,
@@ -1042,40 +1157,7 @@ impl Screen {
                     k,
                 )
             },
-            folder: {
-                let open = self.bar_state.folder_open;
-                let anchor = open.and_then(|k| {
-                    self.bar_state
-                        .folder_tiles
-                        .iter()
-                        .find(|(_, n)| *n == k)
-                        .map(|(r, _)| *r)
-                });
-                let apps = open
-                    .and_then(|k| config.bar.folders.get(k))
-                    .map_or(0, |f| f.apps.len());
-                let (fw, fh) = crate::modules::folder::size(ctx, apps);
-                let along = match bar_edge {
-                    Edge::Left | Edge::Right => {
-                        anchor.map_or(center_along, |r| r.center().1) - ctx.t.bar_inner * 0.4
-                            + fh / 2.0
-                    }
-                    Edge::Top | Edge::Bottom => {
-                        anchor.map_or(center_along, |r| r.center().0) - ctx.t.bar_inner * 0.4
-                            + fw / 2.0
-                    }
-                };
-                place(
-                    inner,
-                    bar_edge,
-                    along,
-                    fw,
-                    fh,
-                    self.folder.progress(now),
-                    radius,
-                    k,
-                )
-            },
+            folder: folder_place,
             osd: osd_place,
             mixer: mixer_place,
             dashboard_open: match Edge::from(config.dashboard.side) {
@@ -1100,6 +1182,11 @@ impl Screen {
                 mw,
                 mh,
             ),
+            lyrics_open: {
+                let lw = yw.min(inner.w * 0.6);
+                Rect::new(center_x - lw / 2.0, inner.y, lw, yh)
+            },
+            strip_open,
             bar_width: bar_w,
             border,
             size: (w, h),
@@ -1152,16 +1239,8 @@ impl Screen {
         };
         self.layout(&ctx, launcher_state, now);
         let fresh = self.dirty;
-        // Nothing but the picture on the bar, with nothing under it that is
-        // drawn with it (glass, the island).
-        let beat = self
-            .bar_state
-            .power
-            .filter(|_| self.beat && !fresh && !self.tick && !config.bar.centered)
-            .filter(|_| crate::ui::glass(config, palette).is_none());
         self.dirty = false;
         self.tick = false;
-        self.beat = false;
         // Files can be let go anywhere on the open dashboard.
         let zone = self.placements.dashboard.clip.scale(self.scale);
         let (left, top) = (self.rect.left, self.rect.top);
@@ -1198,7 +1277,8 @@ impl Screen {
         };
         let surface = palette.surface.with_alpha(surface_alpha);
         let mut glass = crate::ui::glass(config, palette);
-        self.look_behind(gpu, glass.is_some());
+        let moving = crate::ui::desktop_moves(config, state);
+        self.look_behind(gpu, glass.is_some(), moving);
         if let Some((look, _)) = &mut glass
             && crate::ui::still_wallpaper(config, state)
         {
@@ -1257,8 +1337,17 @@ impl Screen {
             neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
             neon_width: 0.0,
             neon_reach: 0.0,
+            filled: self.filled,
+            corners: self.corners,
             liquid: glass.as_ref().map(|(look, _)| Liquid {
                 behind: self.behind.clone(),
+                veil: self.see_live.unwrap_or(0.0),
+                // A frame the user wants solid stays so.
+                shared: if look.solid < 0.95 {
+                    self.openness()
+                } else {
+                    0.0
+                },
                 bezel: look.bezel * s,
                 depth: look.depth * s,
                 blur: look.blur * s,
@@ -1275,29 +1364,7 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
-        let mut parts = self.music_parts(config, state, &blob_scene, now);
-        // It and the room around it, where its light and its ripple go, in
-        // whole pixels.
-        let beat = beat.filter(|_| !parts.is_empty()).map(|rect| {
-            let reach = rect
-                .inset(-(self.bar_state.power_room - 1.0).clamp(0.0, 14.0))
-                .scale(s);
-            let (wide, tall) = (self.surface.width as i32, self.surface.height as i32);
-            let part = RECT {
-                left: (reach.x.floor() as i32).clamp(0, wide),
-                top: (reach.y.floor() as i32).clamp(0, tall),
-                right: (reach.right().ceil() as i32).clamp(0, wide),
-                bottom: (reach.bottom().ceil() as i32).clamp(0, tall),
-            };
-            parts = vec![part];
-            let clip = Rect::new(
-                part.left as f32 / s,
-                part.top as f32 / s,
-                (part.right - part.left) as f32 / s,
-                (part.bottom - part.top) as f32 / s,
-            );
-            (rect, clip)
-        });
+        let parts = self.music_parts(config, state, &blob_scene, now);
         let in_parts = self.surface.in_parts(fresh, &parts);
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
@@ -1338,12 +1405,6 @@ impl Screen {
                 now,
                 layer,
             };
-            if let Some((rect, clip)) = beat.filter(|_| in_parts) {
-                ui.p.clip(clip);
-                bar::power_button(&mut ui, rect);
-                ui.p.unclip();
-                return;
-            }
             let (w, h) = placements.size;
             let bar_rect = match config.bar.side {
                 Side::Left => Rect::new(0.0, 0.0, placements.bar_width, h),
@@ -1422,10 +1483,19 @@ impl Screen {
             );
             let window_app = window_app.as_ref().map(|(_, app)| app);
             drawer(&mut ui, &placements.windows, |ui, r| {
-                window_list::draw(ui, r, window_app);
+                window_list::draw(ui, r, window_app, monitor);
             });
             drawer(&mut ui, &placements.folder, |ui, r| {
-                crate::modules::folder::draw(ui, r, open_folder.as_ref());
+                if bar_state.folder_open == Some(bar::MORE) {
+                    crate::modules::folder::draw_more(
+                        ui,
+                        r,
+                        &bar_state.hidden,
+                        matches!(config.bar.side, Side::Left | Side::Right),
+                    );
+                } else {
+                    crate::modules::folder::draw(ui, r, open_folder.as_ref());
+                }
             });
             // Held over a folder: its tile and its gallery light up.
             if let Some(BarDrop::Folder(k)) = drop_hint {
@@ -1475,10 +1545,7 @@ impl Screen {
                 crate::modules::overlay::draw(&mut ui, Rect::new(0.0, 0.0, w, h), overlay, now);
             }
         })?;
-        // Of the heart alone, the rest is where it was.
-        if beat.is_none() || !in_parts {
-            self.hits = hits;
-        }
+        self.hits = hits;
         Ok(())
     }
 
@@ -1561,10 +1628,32 @@ impl Screen {
     /// Takes a picture of what is behind the window as a panel starts to
     /// open, before any of it shows, and drops it once all are closed. The
     /// lyrics and the update bubble stay for long: they are clear glass
-    /// instead of an old picture.
-    fn look_behind(&mut self, gpu: &Gpu, liquid: bool) {
+    /// instead of an old picture. Over anything that may move (the wallpaper,
+    /// an app) every panel shows it live: a picture would stand still.
+    fn look_behind(&mut self, gpu: &Gpu, liquid: bool, moving: bool) {
+        let panel = self.open_panels().next().map(|p| p.content);
+        let Some(panel) = panel.filter(|_| liquid && !self.is_fullscreen) else {
+            self.behind = None;
+            self.looked = false;
+            self.see_live = None;
+            return;
+        };
+        if !self.looked {
+            self.looked = true;
+            self.see_live = crate::ui::live_veil(moving, self.settled(panel));
+        }
+        if self.see_live.is_some() {
+            self.behind = None;
+        } else if self.behind.is_none() {
+            self.behind = norbanner_shell::wallpaper::snapshot(self.rect)
+                .and_then(|image| gpu.picture(&image, image.width, image.height));
+        }
+    }
+
+    /// The panels that show now, closing ones too.
+    fn open_panels(&self) -> impl Iterator<Item = &Placement> {
         let p = &self.placements;
-        let panel = [
+        [
             &p.dashboard,
             &p.launcher,
             &p.session,
@@ -1578,13 +1667,54 @@ impl Screen {
             &p.folder,
             &p.keyboard,
         ]
-        .iter()
-        .any(|p| p.blob.is_some());
-        if !liquid || !panel || self.is_fullscreen {
-            self.behind = None;
-        } else if self.behind.is_none() {
-            self.behind = norbanner_shell::wallpaper::snapshot(self.rect)
-                .and_then(|image| gpu.picture(&image, image.width, image.height));
+        .into_iter()
+        .filter(|p| p.blob.is_some())
+    }
+
+    /// How far out the panel that is most open is, 0 to 1.
+    fn openness(&self) -> f32 {
+        self.open_panels()
+            .filter(|p| p.content.w > 1.0 && p.content.h > 1.0)
+            .map(|p| (p.clip.w * p.clip.h) / (p.content.w * p.content.h))
+            .fold(0.0, f32::max)
+            .clamp(0.0, 1.0)
+    }
+
+    /// Where the open panels show live what is behind them, in logical
+    /// pixels: the desktop keeps its icons and widgets out of there, so
+    /// their words do not mix with the panel's.
+    pub fn see_through(&self) -> Vec<Rect> {
+        if self.see_live.is_none() {
+            return Vec::new();
+        }
+        let inner = self.scene.inner;
+        self.open_panels()
+            .filter_map(|p| p.blob)
+            .filter_map(|blob| {
+                let r = blob.rect;
+                let (x, y) = (r.x.max(inner.x), r.y.max(inner.y));
+                let (w, h) = (
+                    r.right().min(inner.right()) - x,
+                    r.bottom().min(inner.bottom()) - y,
+                );
+                (w > 1.0 && h > 1.0).then(|| Rect::new(x, y, w, h))
+            })
+            .collect()
+    }
+
+    /// Where a panel that is still coming out of the frame ends up, in screen
+    /// pixels.
+    fn settled(&self, panel: Rect) -> RECT {
+        let inner = self.scene.inner;
+        let (w, h) = (panel.w.min(inner.w), panel.h.min(inner.h));
+        let x = panel.x.clamp(inner.x, (inner.right() - w).max(inner.x));
+        let y = panel.y.clamp(inner.y, (inner.bottom() - h).max(inner.y));
+        let at = Rect::new(x, y, w, h).scale(self.scale);
+        RECT {
+            left: self.rect.left + at.x as i32,
+            top: self.rect.top + at.y as i32,
+            right: self.rect.left + at.right() as i32,
+            bottom: self.rect.top + at.bottom() as i32,
         }
     }
 
@@ -1688,6 +1818,32 @@ mod preview;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shell_window_is_not_a_full_screen_app() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{GetPropW, WINDOW_EX_STYLE};
+        // SAFETY: A window of our own, never shown and destroyed here.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("NorbannerTest"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            not_a_full_screen_app(hwnd);
+            assert!(!GetPropW(hwnd, w!("NonRudeHWND")).0.is_null());
+            DestroyWindow(hwnd)?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_bubble_hugs_the_edges_of_its_axis() {

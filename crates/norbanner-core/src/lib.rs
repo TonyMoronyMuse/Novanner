@@ -5,6 +5,7 @@
 pub mod anim;
 pub mod calc;
 pub mod calendar;
+pub mod fullscreen;
 pub mod fuzzy;
 pub mod gaming;
 pub mod geom;

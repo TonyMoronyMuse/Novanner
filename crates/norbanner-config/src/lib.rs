@@ -158,6 +158,12 @@ section!(
         source: SchemeSource = SchemeSource::Custom,
         /// `#rrggbb`, used when `source` is `custom`.
         source_color: String = "#00BFFF".into(),
+        /// More `#rrggbb` colours for the `custom` source; empty ones come
+        /// from `source_color`.
+        custom_secondary: String = String::new(),
+        custom_tertiary: String = String::new(),
+        custom_surface: String = String::new(),
+        custom_text: String = String::new(),
         mode: Mode = Mode::Dark,
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
@@ -261,6 +267,9 @@ section!(Workspaces {
     active_indicator: bool = true,
     show_windows: bool = true,
     max_window_icons: u32 = 10,
+    /// With several monitors, each bar shows the apps open on its own (and
+    /// the pins); otherwise every bar shows them all.
+    per_monitor: bool = false,
 });
 
 section!(BarClock {
@@ -331,6 +340,9 @@ section!(
         /// Fork ft TonyMorony: what the open-app preview panel shows per
         /// window: `ambas` (thumbnail and title), `texto` or `miniatura`.
         window_preview: String = "ambas".into(),
+        /// Novanner: hide this monitor's frame and bar while a video or
+        /// game is full screen on it (the other monitors stay normal).
+        hide_in_fullscreen: bool = true,
         /// Apps pinned to the bar, in order (`shell:AppsFolder\…` ids or
         /// program paths). Unset, the bar shows Windows' taskbar pins; the
         /// first pin or unpin in the bar starts this list from them.
@@ -490,7 +502,7 @@ section!(
         /// brings its top closer and sends the bottom back. Combines with
         /// `tilt`.
         tilt_y: f32 = 0.0,
-        /// How fast a `drip` music widget drips and fills the desktop:
+        /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
         /// Fork ft TonyMorony: which web plugin a `plugin` widget shows
@@ -597,7 +609,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "clock",
         &[
             "digital", "analog", "stacked", "flip", "neon", "words", "rings", "dots", "orbit",
-            "gradient", "lcd", "outline", "huge",
+            "gradient", "lcd", "outline", "huge", "liquid",
         ],
     ),
     (
@@ -758,6 +770,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "lcd") => (340.0, 150.0),
         ("clock", "outline") => (380.0, 190.0),
         ("clock", "huge") => (680.0, 300.0),
+        ("clock", "liquid") => (460.0, 220.0),
         ("clock", _) => (340.0, 160.0),
         ("music", "wave") => (420.0, 180.0),
         ("music", "vinyl") => (480.0, 200.0),
@@ -766,7 +779,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("music", "spectrum") => (420.0, 170.0),
         ("music", "record") => (480.0, 200.0),
         ("music", "front") => (260.0, 380.0),
-        ("music", "drip") => (300.0, 470.0),
+        ("music", "drip") => (300.0, 540.0),
         ("music", _) => (380.0, 180.0),
         ("lyrics", "lines") => (480.0, 180.0),
         ("lyrics", "beautiful") => (520.0, 320.0),
@@ -2123,6 +2136,20 @@ mod tests {
         assert!(config.bar.persistent);
         let _ = fs::remove_dir_all(dir);
         Ok(())
+    }
+
+    #[test]
+    fn old_config_gets_fullscreen_hide_on_and_per_monitor_off() {
+        // shell.json de 0.4.1: sin hideInFullscreen ni perMonitor.
+        let config: Config =
+            serde_json::from_str(r#"{"bar":{"windowPreview":"miniatura"}}"#).unwrap();
+        assert!(config.bar.hide_in_fullscreen);
+        assert!(!config.bar.workspaces.per_monitor);
+        assert_eq!(config.bar.window_preview, "miniatura");
+        // Y el toggle apagado persiste tal cual.
+        let config: Config =
+            serde_json::from_str(r#"{"bar":{"hideInFullscreen":false}}"#).unwrap();
+        assert!(!config.bar.hide_in_fullscreen);
     }
 
     #[test]

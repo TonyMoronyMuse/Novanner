@@ -1111,12 +1111,13 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "shelf_empty",
         [
-            "Drop files here to keep them at hand, then drag them anywhere",
-            "Suelta archivos aquí para tenerlos a mano y arrástralos a donde quieras",
-            "Déposez des fichiers ici pour les garder, puis glissez-les où vous voulez",
-            "Solte arquivos aqui para tê-los à mão e arraste-os para onde quiser",
+            "Drop files, pictures or text here, or click to paste what you copied",
+            "Suelta archivos, imágenes o texto, o haz clic para pegar lo copiado",
+            "Déposez fichiers, images ou texte, ou cliquez pour coller",
+            "Solte arquivos, imagens ou texto, ou clique para colar",
         ],
     ),
+    ("shelf_picture", ["Image", "Imagen", "Image", "Imagem"]),
     (
         "shelf_drop",
         [
@@ -1124,6 +1125,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Suéltalo para guardarlo aquí",
             "Relâchez pour le garder ici",
             "Solte para guardar aqui",
+        ],
+    ),
+    (
+        "move_to_monitor",
+        [
+            "Move to monitor {}",
+            "Mover al monitor {}",
+            "Déplacer vers l’écran {}",
+            "Mover para o monitor {}",
+        ],
+    ),
+    (
+        "bring_here",
+        [
+            "Bring to this monitor",
+            "Traer a este monitor",
+            "Amener sur cet écran",
+            "Trazer para este monitor",
         ],
     ),
     (
@@ -2024,19 +2043,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("drip_slow", ["Slow", "Lento", "Lent", "Lento"]),
     ("drip_normal", ["Normal", "Normal", "Normal", "Normal"]),
     ("drip_fast", ["Fast", "Rápido", "Rapide", "Rápido"]),
-    (
-        "drip_clean",
-        [
-            "Clean up the drips",
-            "Limpiar el goteo",
-            "Nettoyer les gouttes",
-            "Limpar o gotejamento",
-        ],
-    ),
-    (
-        "drip_clean_short",
-        ["Clean up", "Limpiar", "Nettoyer", "Limpar"],
-    ),
     ("record", ["Record", "Disco", "Disque", "Disco"]),
     ("front", ["Front", "Portada", "Couverture", "Capa"]),
     ("list", ["List", "Lista", "Liste", "Lista"]),
