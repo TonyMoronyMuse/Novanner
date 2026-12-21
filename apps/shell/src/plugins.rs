@@ -429,9 +429,14 @@ struct View {
     rect: (i32, i32, i32, i32),
     visible: bool,
     /// 0.5.3: WebView2 suspension while the desktop is covered
-    /// (IsVisible=false + low memory target), anti-flicker gate.
+    /// (hidden + low memory target), anti-flicker gate. 0.5.4:
+    /// only after the first load finished (flags below).
     suspension: norbanner_core::fullscreen::WidgetSuspension,
     suspension_aplicada: bool,
+    /// First load of the HTML face / control bar finished.
+    cara_cargada: bool,
+    /// First load of the page (`tipo: "web"`) finished.
+    pagina_cargada: bool,
     editando: bool,
     scale: f32,
     radio: i32,
@@ -1025,12 +1030,22 @@ impl PluginHost {
             // 0.5.3: covered desktop -> suspend the WebViews (page +
             // controls) after a short anti-flicker delay; resume the
             // moment the desktop shows again. Session, page and
-            // scroll stay put: IsVisible=false throttles timers,
-            // animations and rendering, it does not navigate away.
+            // scroll stay put: hiding throttles timers, animations
+            // and rendering, it does not navigate away. 0.5.4: only
+            // once the first load finished — loading wins.
             let ahora_ms = self.inicio.elapsed().as_millis() as u64;
-            let suspender = view.suspension.update(want.visible, ahora_ms);
+            let puede_suspender = (view.webview.is_none() || view.cara_cargada)
+                && (view.page.is_none() || view.pagina_cargada);
+            let suspender = view
+                .suspension
+                .update(want.visible, puede_suspender, ahora_ms);
             if suspender != view.suspension_aplicada {
                 fijar_suspension(view, suspender);
+                if !suspender {
+                    // Re-assert bounds/z-order so the resumed page
+                    // repaints instead of staying blank.
+                    place(view);
+                }
             }
             if view.visible {
                 sink_above_desk(view);
@@ -1423,10 +1438,30 @@ impl PluginHost {
             } else {
                 WebViewBuilder::new()
             };
+            // 0.5.4: born VISIBLE like 0.5.2. `with_visible(false)`
+            // creates the WebView2 child window without WS_VISIBLE
+            // and SetIsVisible alone never shows it again — the
+            // 0.5.3 empty-card regression (page and hamburger bar
+            // both invisible forever).
+            let sender_cara = self.outbox.clone();
+            let plugin_cara = manifest.id.clone();
+            let instancia_cara = instancia.clone();
             let built = builder
                 .with_transparent(true)
-                .with_visible(false)
                 .with_html(html)
+                .with_on_page_load_handler(move |event, _url| {
+                    if matches!(event, PageLoadEvent::Finished) {
+                        let message = serde_json::json!({
+                            "id": 0, "metodo": "_caraCargada", "args": {},
+                        })
+                        .to_string();
+                        let _ = sender_cara.send((
+                            plugin_cara.clone(),
+                            instancia_cara.clone(),
+                            message,
+                        ));
+                    }
+                })
                 .with_initialization_script(&bridge)
                 .with_navigation_handler(navegacion)
                 .with_new_window_req_handler(ventana_nueva)
@@ -1492,8 +1527,9 @@ impl PluginHost {
             let sender_fin = self.outbox.clone();
             let plugin_fin = manifest.id.clone();
             let instancia_fin = instancia.clone();
+            // Born visible (see the control bar above): loading
+            // first, suspension only after this load finishes.
             let built = WebViewBuilder::new_with_web_context(context)
-                .with_visible(false)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
                 .with_navigation_handler(navegacion)
@@ -1554,9 +1590,9 @@ impl PluginHost {
             rect: want.rect,
             visible: false,
             suspension: norbanner_core::fullscreen::WidgetSuspension::default(),
-            // Not yet applied: create() applies it right away, sync
-            // resumes when the desktop is first seen.
             suspension_aplicada: false,
+            cara_cargada: false,
+            pagina_cargada: false,
             editando: false,
             scale: want.scale,
             radio: want.radio,
@@ -1585,9 +1621,15 @@ impl PluginHost {
             }
         }
         place(&mut view);
-        // Born suspended (built invisible); the first sync that sees
-        // the desktop resumes it.
-        fijar_suspension(&mut view, true);
+        if view.webview.is_some() || view.page.is_some() {
+            norbanner_shell::log::line(&format!(
+                "plugin web {}/{}: creado, cargando (barra {}, pagina {})",
+                view.plugin,
+                view.instancia,
+                view.webview.is_some(),
+                view.page.is_some()
+            ));
+        }
         Some(view)
     }
 
@@ -1607,10 +1649,30 @@ impl PluginHost {
             else {
                 continue;
             };
+            // Internal: the HTML face / control bar finished its
+            // first load (0.5.4 suspension gate + log).
+            if metodo == "_caraCargada" {
+                let view = &mut self.views[index];
+                if !view.cara_cargada {
+                    view.cara_cargada = true;
+                    norbanner_shell::log::line(&format!(
+                        "plugin web {}/{}: barra/cara cargada",
+                        view.plugin, view.instancia
+                    ));
+                }
+                continue;
+            }
             // Internal: the page finished loading somewhere; remember
             // the real URL and tell the control bar.
             if metodo == "_vistaWebUrl" {
                 let view = &mut self.views[index];
+                if !view.pagina_cargada {
+                    view.pagina_cargada = true;
+                    norbanner_shell::log::line(&format!(
+                        "plugin web {}/{}: pagina cargada",
+                        view.plugin, view.instancia
+                    ));
+                }
                 if let Some(url) = args["url"].as_str().filter(|u| es_http(u)) {
                     if view.url != url {
                         view.url = url.to_string();
@@ -1939,21 +2001,32 @@ fn sink_above_desk(view: &View) {
     }
 }
 
-/// 0.5.3: tells both WebViews of a card (controls + page, or the
-/// HTML face) whether they are visible, and drops/raises the memory
-/// target with it. Before this, hiding the overlay window was all
-/// that happened: the page kept its timers, animations and network
-/// running at full tilt behind a maximized window. IsVisible=false
-/// is WebView2's documented signal to throttle that work (the page
+/// 0.5.3: hides/shows both WebViews of a card (controls + page, or
+/// the HTML face) and drops/raises the memory target with it.
+/// Before this, hiding the overlay window was all that happened:
+/// the page kept its timers, animations and network running at
+/// full tilt behind a maximized window. IsVisible=false is
+/// WebView2's documented signal to throttle that work (the page
 /// sees visibilitychange=hidden); downloads and the session are
 /// untouched. Native app cards have no WebView and skip this.
+///
+/// 0.5.4: go through wry's `set_visible`, which ShowWindows the
+/// child window AND sets IsVisible. Calling SetIsVisible alone
+/// (0.5.3) left a child window created without WS_VISIBLE hidden
+/// forever: the empty card Tony saw, no page, no hamburger.
 fn fijar_suspension(view: &mut View, suspender: bool) {
     view.suspension_aplicada = suspender;
     let mut alguno = false;
     for webview in [&view.webview, &view.page].into_iter().flatten() {
         alguno = true;
-        // SAFETY: our own WebView2 controller.
-        let _ = unsafe { webview.controller().SetIsVisible(!suspender) };
+        if let Err(error) = webview.set_visible(!suspender) {
+            norbanner_shell::log::line(&format!(
+                "plugin web {}/{}: set_visible({}) fallo: {error}",
+                view.plugin,
+                view.instancia,
+                !suspender
+            ));
+        }
         let _ = webview.set_memory_usage_level(if suspender {
             MemoryUsageLevel::Low
         } else {

@@ -68,15 +68,21 @@ impl FullscreenGate {
     }
 }
 
-/// Web-widget suspension gate (0.5.3): a page widget whose desktop is
-/// covered (maximized/full-screen window over it, another space) has
-/// its WebView2 told it is invisible and put on the low memory target,
-/// so timers, animations and rendering throttle down instead of
-/// running at full tilt behind the window. Resume is immediate when
-/// the desktop shows again; suspension waits `SUSPEND_DELAY_MS` of
-/// continuous cover so flicking between windows does not churn
-/// suspend/resume cycles.
-#[derive(Clone, Copy, Debug)]
+/// Web-widget suspension gate (0.5.3, fixed 0.5.4): a page widget
+/// whose desktop is covered (maximized/full-screen window over it,
+/// another space) has its WebView2 told it is invisible and put on
+/// the low memory target, so timers, animations and rendering
+/// throttle down instead of running at full tilt behind the window.
+/// Resume is immediate when the desktop shows again; suspension
+/// waits `SUSPEND_DELAY_MS` of continuous cover so flicking between
+/// windows does not churn suspend/resume cycles.
+///
+/// 0.5.4: a fresh widget is NOT born suspended and suspension is
+/// only allowed once the page (and control bar) finished their
+/// first load (`puede_suspender`). Loading always wins over
+/// optimizing: 0.5.3 built the WebViews invisible and they never
+/// painted at all.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct WidgetSuspension {
     suspended: bool,
     covered_since_ms: Option<u64>,
@@ -84,18 +90,14 @@ pub struct WidgetSuspension {
 
 pub const SUSPEND_DELAY_MS: u64 = 1_500;
 
-impl Default for WidgetSuspension {
-    fn default() -> Self {
-        // A fresh widget starts suspended until its desktop is seen.
-        Self { suspended: true, covered_since_ms: None }
-    }
-}
-
 impl WidgetSuspension {
     /// Feeds one visibility sample; returns whether the widget's
-    /// WebViews should be suspended now.
-    pub fn update(&mut self, visible: bool, now_ms: u64) -> bool {
-        if visible {
+    /// WebViews should be suspended now. `puede_suspender` is false
+    /// until the first load finished: then the widget stays awake
+    /// however long the desktop is covered, and the cover delay
+    /// only starts counting once suspension is allowed.
+    pub fn update(&mut self, visible: bool, puede_suspender: bool, now_ms: u64) -> bool {
+        if visible || !puede_suspender {
             self.suspended = false;
             self.covered_since_ms = None;
         } else if !self.suspended {
@@ -158,19 +160,34 @@ mod tests {
     #[test]
     fn widget_suspends_after_cover_delay_and_resumes_at_once() {
         let mut gate = WidgetSuspension::default();
-        // Fresh widget: suspended until seen; first sight resumes.
-        assert!(gate.suspended());
-        assert!(!gate.update(true, 0));
+        // 0.5.4: a fresh widget is born awake so it can load.
+        assert!(!gate.suspended());
+        assert!(!gate.update(true, true, 0));
         // Brief cover (window flick): keeps running.
-        assert!(!gate.update(false, 100));
-        assert!(!gate.update(true, 900));
+        assert!(!gate.update(false, true, 100));
+        assert!(!gate.update(true, true, 900));
         // Continuous cover past the delay: suspends.
-        assert!(!gate.update(false, 1_000));
-        assert!(!gate.update(false, 2_499));
-        assert!(gate.update(false, 2_500));
-        assert!(gate.update(false, 9_000));
+        assert!(!gate.update(false, true, 1_000));
+        assert!(!gate.update(false, true, 2_499));
+        assert!(gate.update(false, true, 2_500));
+        assert!(gate.update(false, true, 9_000));
         // Desktop back: resume immediately, no delay.
-        assert!(!gate.update(true, 9_100));
+        assert!(!gate.update(true, true, 9_100));
+    }
+
+    #[test]
+    fn widget_never_suspends_before_first_load() {
+        let mut gate = WidgetSuspension::default();
+        // Covered from birth, page not loaded yet: stays awake, and
+        // the cover delay does not accumulate while loading.
+        assert!(!gate.update(false, false, 0));
+        assert!(!gate.update(false, false, 60_000));
+        // Load finished while still covered: delay counts from here.
+        assert!(!gate.update(false, true, 60_100));
+        assert!(!gate.update(false, true, 61_599));
+        assert!(gate.update(false, true, 61_600));
+        // Losing the load flag (reload) wakes it again.
+        assert!(!gate.update(false, false, 62_000));
     }
 
     #[test]

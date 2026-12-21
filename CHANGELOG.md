@@ -6,6 +6,41 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.4] — Novanner by TonyMorony
+
+### Español
+
+- **Los widgets de página web cargan de nuevo** (regresión de la
+  0.5.3): nacían invisibles y nunca aparecían — tarjeta vacía sin
+  página ni botón hamburguesa. Ahora nacen visibles como en la
+  0.5.2, y la suspensión al taparse el escritorio solo se activa
+  después de que la página y la barra terminaron de cargar; al
+  volver al escritorio reanudan y repintan. El registro
+  `novanner.log` anota creación, carga, suspensión y reanudación
+  por instancia.
+- **Firmado como «TonyMorony and Muse»**: los tres ejecutables y el
+  instalador van firmados con el certificado propio. Ejecutando una
+  vez `Instalar-certificado-TonyMorony.bat` (junto al `.cer`
+  público), Windows deja de mostrar la ventana roja de SmartScreen
+  en esa PC en esta y futuras versiones. En otras PCs seguirá
+  saliendo hasta tener un certificado de pago.
+
+### English
+
+- **Web-page widgets load again** (0.5.3 regression): they were
+  born invisible and never appeared — empty card, no page, no
+  hamburger button. They are born visible again as in 0.5.2, and
+  covered-desktop suspension only kicks in after the page and bar
+  finished their first load; returning to the desktop resumes and
+  repaints. `novanner.log` records creation, load, suspend and
+  resume per instance.
+- **Signed as “TonyMorony and Muse”**: all three executables and
+  the installer are signed with our own certificate. Running
+  `Instalar-certificado-TonyMorony.bat` once (next to the public
+  `.cer`) stops the red SmartScreen window on that PC for this and
+  future versions. Other PCs will still see it until a paid
+  certificate exists.
+
 ## [0.5.3] — Novanner by TonyMorony
 
 ### Español
