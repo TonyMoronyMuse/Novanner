@@ -68,6 +68,52 @@ impl FullscreenGate {
     }
 }
 
+/// Web-widget suspension gate (0.5.3): a page widget whose desktop is
+/// covered (maximized/full-screen window over it, another space) has
+/// its WebView2 told it is invisible and put on the low memory target,
+/// so timers, animations and rendering throttle down instead of
+/// running at full tilt behind the window. Resume is immediate when
+/// the desktop shows again; suspension waits `SUSPEND_DELAY_MS` of
+/// continuous cover so flicking between windows does not churn
+/// suspend/resume cycles.
+#[derive(Clone, Copy, Debug)]
+pub struct WidgetSuspension {
+    suspended: bool,
+    covered_since_ms: Option<u64>,
+}
+
+pub const SUSPEND_DELAY_MS: u64 = 1_500;
+
+impl Default for WidgetSuspension {
+    fn default() -> Self {
+        // A fresh widget starts suspended until its desktop is seen.
+        Self { suspended: true, covered_since_ms: None }
+    }
+}
+
+impl WidgetSuspension {
+    /// Feeds one visibility sample; returns whether the widget's
+    /// WebViews should be suspended now.
+    pub fn update(&mut self, visible: bool, now_ms: u64) -> bool {
+        if visible {
+            self.suspended = false;
+            self.covered_since_ms = None;
+        } else if !self.suspended {
+            let since = *self.covered_since_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= SUSPEND_DELAY_MS {
+                self.suspended = true;
+                self.covered_since_ms = None;
+            }
+        }
+        self.suspended
+    }
+
+    #[must_use]
+    pub fn suspended(&self) -> bool {
+        self.suspended
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +153,24 @@ mod tests {
         assert!(gate.update(false, 400));
         assert!(gate.update(false, 700));
         assert!(!gate.update(false, 800));
+    }
+
+    #[test]
+    fn widget_suspends_after_cover_delay_and_resumes_at_once() {
+        let mut gate = WidgetSuspension::default();
+        // Fresh widget: suspended until seen; first sight resumes.
+        assert!(gate.suspended());
+        assert!(!gate.update(true, 0));
+        // Brief cover (window flick): keeps running.
+        assert!(!gate.update(false, 100));
+        assert!(!gate.update(true, 900));
+        // Continuous cover past the delay: suspends.
+        assert!(!gate.update(false, 1_000));
+        assert!(!gate.update(false, 2_499));
+        assert!(gate.update(false, 2_500));
+        assert!(gate.update(false, 9_000));
+        // Desktop back: resume immediately, no delay.
+        assert!(!gate.update(true, 9_100));
     }
 
     #[test]

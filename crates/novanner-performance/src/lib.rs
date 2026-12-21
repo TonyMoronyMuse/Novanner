@@ -230,31 +230,87 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
     }
 }
 
-/// Punto de restauración de verdad: se intenta y se dice si se creó o por
-/// qué falló. Nada de best-effort silencioso.
+/// Clasifica por qué Windows rechazó el punto de restauración, con la
+/// sonda real (registro + último punto + servicio) y el texto de error
+/// de Checkpoint-Computer. Función pura, testeada: si no se puede
+/// distinguir, "unknown" — nunca se inventa un motivo (0.5.3; antes el
+/// error de PowerShell se perdía porque `ps` descarta stderr y el
+/// mensaje salía siempre genérico).
+pub fn classify_restore_point(probe: &Value, error: &str) -> &'static str {
+    let lower = error.to_lowercase();
+    if probe["disableSr"].as_i64() == Some(1)
+        || lower.contains("disabled")
+        || lower.contains("desactivad")
+        || lower.contains("system restore is turned off")
+    {
+        return "protection-off";
+    }
+    // Frecuencia: SystemRestorePointCreationFrequency en minutos; sin
+    // valor, Windows usa 1440 (24 h). 0 = sin límite.
+    let freq = probe["frequencyMinutes"].as_i64().unwrap_or(1440);
+    let age = probe["lastAgeMinutes"].as_f64();
+    if (freq > 0 && age.is_some_and(|a| a >= 0.0 && a < freq as f64))
+        || lower.contains("already")
+        || lower.contains("1440")
+        || lower.contains("past 24")
+        || lower.contains("últimas 24")
+        || lower.contains("ultimas 24")
+    {
+        return "frequency";
+    }
+    if lower.contains("srservice")
+        || lower.contains("0x80070422")
+        || probe["startType"].as_str() == Some("Disabled")
+    {
+        return "service";
+    }
+    "unknown"
+}
+
+/// Punto de restauración de verdad: sonda + intento en un solo script
+/// que SIEMPRE devuelve JSON (el error de Checkpoint-Computer viaja en
+/// el JSON, no por stderr), y se dice si se creó o el motivo real.
 pub fn create_restore_point() -> Value {
-    // ¿Está activada la protección del sistema en C:?
-    let enabled = sys::ps(
-        "$v = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' -Name RPSessionInterval -ErrorAction SilentlyContinue; \
-         $drives = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count; \
-         ConvertTo-Json -Compress @{ session_interval = $v.RPSessionInterval; points = $drives }",
-        60,
-    );
-    match sys::ps(
-        "Checkpoint-Computer -Description 'Novanner by TonyMorony' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; ConvertTo-Json $true",
-        180,
-    ) {
-        Ok(_) => json!({ "ok": true, "message": "Punto de restauración creado." }),
-        Err(e) => {
-            let hint = if e.contains("disabled") || e.contains("desactivad") {
-                "La protección del sistema está desactivada en Windows: actívala en Configuración → Sistema → Acerca de → Protección del sistema."
-            } else if e.contains("already") || e.contains("24") {
-                "Windows solo permite un punto de restauración cada 24 horas por defecto; puede que ya exista uno reciente."
-            } else {
-                "Windows rechazó crear el punto de restauración."
-            };
-            json!({ "ok": false, "error": e, "message": hint, "probe": enabled.unwrap_or(Value::Null) })
+    let script = "\
+        $sr = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' -ErrorAction SilentlyContinue; \
+        $last = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object CreationTime -Descending | Select-Object -First 1; \
+        $age = $null; \
+        if ($last) { try { $age = [Math]::Round(((Get-Date) - [Management.ManagementDateTimeConverter]::ToDateTime($last.CreationTime)).TotalMinutes, 1) } catch {} }; \
+        $svc = Get-Service srservice -ErrorAction SilentlyContinue; \
+        $ok = $false; $err = $null; $errId = $null; \
+        try { Checkpoint-Computer -Description 'Novanner by TonyMorony' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; $ok = $true } \
+        catch { $err = $_.Exception.Message; $errId = $_.FullyQualifiedErrorId }; \
+        ConvertTo-Json -Compress @{ ok = $ok; disableSr = $sr.DisableSR; \
+          frequencyMinutes = $sr.SystemRestorePointCreationFrequency; \
+          lastAgeMinutes = $age; srService = if ($svc) { [string]$svc.Status } else { $null }; \
+          startType = if ($svc) { [string]$svc.StartType } else { $null }; \
+          error = $err; errorId = $errId }";
+    match sys::ps(script, 180) {
+        Ok(v) if v["ok"].as_bool() == Some(true) => {
+            json!({ "ok": true, "message": "Punto de restauración creado." })
         }
+        Ok(v) => {
+            let error = v["error"].as_str().unwrap_or_default().to_string();
+            let reason = classify_restore_point(&v, &error);
+            let message = match reason {
+                "protection-off" => "La Protección del sistema está desactivada en C:. Actívala en «Crear un punto de restauración» → Configurar → Activar protección del sistema.",
+                "frequency" => "Windows solo permite un punto de restauración cada 24 horas por defecto y ya hay uno reciente.",
+                "service" => "El servicio de restauración de Windows (srservice) está desactivado o no respondió.",
+                _ => "Windows rechazó crear el punto de restauración (motivo no distinguible; ver novanner.log).",
+            };
+            json!({
+                "ok": false, "reason": reason, "message": message,
+                "error": error, "errorId": v["errorId"],
+                "frequencyMinutes": v["frequencyMinutes"].as_i64().unwrap_or(1440),
+                "lastAgeMinutes": v["lastAgeMinutes"],
+                "probe": v,
+            })
+        }
+        Err(e) => json!({
+            "ok": false, "reason": "unknown",
+            "message": "Windows rechazó crear el punto de restauración (motivo no distinguible; ver novanner.log).",
+            "error": e,
+        }),
     }
 }
 
@@ -287,9 +343,11 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
         HelperCommand::RestorePoint => {
             let result = create_restore_point();
             store::diag_log(&format!(
-                "gaming: punto de restauración: ok={} {}",
+                "gaming: punto de restauración: ok={} motivo={} error={} id={}",
                 result["ok"].as_bool().unwrap_or(false),
-                result["message"].as_str().unwrap_or("")
+                result["reason"].as_str().unwrap_or("-"),
+                result["error"].as_str().unwrap_or(""),
+                result["errorId"].as_str().unwrap_or("")
             ));
             Ok(result)
         }
@@ -539,6 +597,23 @@ pub fn helper_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_point_reason_is_classified_honestly() {
+        // Protección apagada en el registro: manda sobre lo demás.
+        assert_eq!(classify_restore_point(&json!({ "disableSr": 1, "lastAgeMinutes": 5.0 }), ""), "protection-off");
+        assert_eq!(classify_restore_point(&json!({}), "System Restore is disabled on this drive"), "protection-off");
+        // Último punto dentro de la ventana de frecuencia (defecto 24 h).
+        assert_eq!(classify_restore_point(&json!({ "lastAgeMinutes": 60.0 }), "whatever"), "frequency");
+        // Frecuencia personalizada: 0 = sin límite, no es el motivo.
+        assert_eq!(classify_restore_point(&json!({ "frequencyMinutes": 0, "lastAgeMinutes": 5.0 }), "whatever"), "unknown");
+        // Punto viejo: no es frecuencia.
+        assert_eq!(classify_restore_point(&json!({ "lastAgeMinutes": 5000.0 }), "whatever"), "unknown");
+        // Servicio desactivado.
+        assert_eq!(classify_restore_point(&json!({ "startType": "Disabled" }), ""), "service");
+        // Sin datos: desconocido, nunca inventado.
+        assert_eq!(classify_restore_point(&json!({}), "powershell.exe exited with 1"), "unknown");
+    }
 
     #[test]
     fn helper_rejects_anything_outside_the_closed_list() {

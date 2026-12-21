@@ -86,8 +86,8 @@ use windows::{
     core::{PCWSTR, w},
 };
 use wry::{
-    NewWindowResponse, PageLoadEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder,
-    WebViewExtWindows,
+    MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Rect as WryRect, WebContext, WebView,
+    WebViewBuilder, WebViewExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -428,6 +428,10 @@ struct View {
     page: Option<WebView>,
     rect: (i32, i32, i32, i32),
     visible: bool,
+    /// 0.5.3: WebView2 suspension while the desktop is covered
+    /// (IsVisible=false + low memory target), anti-flicker gate.
+    suspension: norbanner_core::fullscreen::WidgetSuspension,
+    suspension_aplicada: bool,
     editando: bool,
     scale: f32,
     radio: i32,
@@ -672,6 +676,7 @@ fn register_class() {
 }
 
 pub struct PluginHost {
+    inicio: Instant,
     views: Vec<View>,
     /// Persistent WebView2 profiles for `tipo: "web"` pages, one per
     /// plugin id, kept alive as long as the host.
@@ -700,6 +705,7 @@ impl PluginHost {
     pub fn new() -> Self {
         let (outbox, inbox) = channel();
         Self {
+            inicio: Instant::now(),
             views: Vec::new(),
             contexts: HashMap::new(),
             manifests: Vec::new(),
@@ -804,10 +810,18 @@ impl PluginHost {
             }
         }
         // ft.16: hover strip of a hidden app bar — poll the cursor
-        // each sync (cheap) instead of mouse tracking on a child
-        // the embedded app covers. In the top strip: reveal; below
-        // the revealed bar: fold back. Pinned/editing: untouched.
-        {
+        // instead of mouse tracking on a child the embedded app
+        // covers. In the top strip: reveal; below the revealed bar:
+        // fold back. Pinned/editing: untouched. 0.5.3: only poll
+        // when some card actually needs the cursor (hidden app bar
+        // or expanded web bar); sync runs every frame.
+        let necesita_cursor = self.views.iter().any(|v| {
+            v.visible
+                && !v.editando
+                && ((v.app.as_ref().is_some_and(|a| !a.panel && !a.barra_visible))
+                    || (v.page.is_some() && !v.barra_visible && v.barra_expandida))
+        });
+        if necesita_cursor {
             let mut punto = POINT::default();
             // SAFETY: read-only cursor query.
             let hay_cursor = unsafe { GetCursorPos(&raw mut punto).is_ok() };
@@ -1007,6 +1021,16 @@ impl PluginHost {
                 }
                 // Embedded app / thumbnail follow the card.
                 place(view);
+            }
+            // 0.5.3: covered desktop -> suspend the WebViews (page +
+            // controls) after a short anti-flicker delay; resume the
+            // moment the desktop shows again. Session, page and
+            // scroll stay put: IsVisible=false throttles timers,
+            // animations and rendering, it does not navigate away.
+            let ahora_ms = self.inicio.elapsed().as_millis() as u64;
+            let suspender = view.suspension.update(want.visible, ahora_ms);
+            if suspender != view.suspension_aplicada {
+                fijar_suspension(view, suspender);
             }
             if view.visible {
                 sink_above_desk(view);
@@ -1380,8 +1404,28 @@ impl PluginHost {
             let sender_fin = self.outbox.clone();
             let plugin_fin = manifest.id.clone();
             let instancia_fin = instancia.clone();
-            let built = WebViewBuilder::new()
+            // 0.5.3: every web control bar shares ONE WebView2
+            // environment/profile under Novanner's data dir (before,
+            // each bar fell back to WebView2's default folder next
+            // to the exe). The bar HTML keeps no storage of its own
+            // (config travels over the bridge), so nothing is lost;
+            // HTML plugins keep their previous behaviour untouched.
+            let builder = if manifest.es_web() {
+                let profile = norbanner_config::data_dir()
+                    .join("webview")
+                    .join("controles");
+                let _ = fs::create_dir_all(&profile);
+                let context = self
+                    .contexts
+                    .entry("\u{0}controles-web".to_string())
+                    .or_insert_with(|| WebContext::new(Some(profile)));
+                WebViewBuilder::new_with_web_context(context)
+            } else {
+                WebViewBuilder::new()
+            };
+            let built = builder
                 .with_transparent(true)
+                .with_visible(false)
                 .with_html(html)
                 .with_initialization_script(&bridge)
                 .with_navigation_handler(navegacion)
@@ -1449,6 +1493,7 @@ impl PluginHost {
             let plugin_fin = manifest.id.clone();
             let instancia_fin = instancia.clone();
             let built = WebViewBuilder::new_with_web_context(context)
+                .with_visible(false)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
                 .with_navigation_handler(navegacion)
@@ -1508,6 +1553,10 @@ impl PluginHost {
             page,
             rect: want.rect,
             visible: false,
+            suspension: norbanner_core::fullscreen::WidgetSuspension::default(),
+            // Not yet applied: create() applies it right away, sync
+            // resumes when the desktop is first seen.
+            suspension_aplicada: false,
             editando: false,
             scale: want.scale,
             radio: want.radio,
@@ -1536,6 +1585,9 @@ impl PluginHost {
             }
         }
         place(&mut view);
+        // Born suspended (built invisible); the first sync that sees
+        // the desktop resumes it.
+        fijar_suspension(&mut view, true);
         Some(view)
     }
 
@@ -1884,6 +1936,41 @@ fn sink_above_desk(view: &View) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
+    }
+}
+
+/// 0.5.3: tells both WebViews of a card (controls + page, or the
+/// HTML face) whether they are visible, and drops/raises the memory
+/// target with it. Before this, hiding the overlay window was all
+/// that happened: the page kept its timers, animations and network
+/// running at full tilt behind a maximized window. IsVisible=false
+/// is WebView2's documented signal to throttle that work (the page
+/// sees visibilitychange=hidden); downloads and the session are
+/// untouched. Native app cards have no WebView and skip this.
+fn fijar_suspension(view: &mut View, suspender: bool) {
+    view.suspension_aplicada = suspender;
+    let mut alguno = false;
+    for webview in [&view.webview, &view.page].into_iter().flatten() {
+        alguno = true;
+        // SAFETY: our own WebView2 controller.
+        let _ = unsafe { webview.controller().SetIsVisible(!suspender) };
+        let _ = webview.set_memory_usage_level(if suspender {
+            MemoryUsageLevel::Low
+        } else {
+            MemoryUsageLevel::Normal
+        });
+    }
+    if alguno {
+        norbanner_shell::log::line(&format!(
+            "plugin web {}/{}: {}",
+            view.plugin,
+            view.instancia,
+            if suspender {
+                "suspendido (escritorio tapado; IsVisible=false, memoria baja)"
+            } else {
+                "reanudado (escritorio visible)"
+            }
+        ));
     }
 }
 

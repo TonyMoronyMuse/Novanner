@@ -97,6 +97,12 @@ export function Gaming({ es, gaming, onGaming }: {
   }, [externalTab]);
 
   const [status, setStatus] = useState<PerfStatus | null>(null);
+  // Diálogo propio de Novanner (0.5.3): reemplaza window.confirm, que
+  // el WebView anunciaba como «tauri.localhost dice».
+  const [dialog, setDialog] = useState<{
+    title: string; body: string; confirmLabel: string; danger?: boolean;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
@@ -132,6 +138,11 @@ export function Gaming({ es, gaming, onGaming }: {
     { key: "cpu", dir: -1 });
 
   const L = (esText: string, enText: string) => (es ? esText : enText);
+  const askConfirm = (title: string, body: string, confirmLabel?: string, danger = false) =>
+    new Promise<boolean>((resolve) => setDialog({
+      title, body, danger, resolve,
+      confirmLabel: confirmLabel ?? L("Aceptar", "OK"),
+    }));
   const title = (t: PerfTweak) => (es ? t.es[0] : t.en[0]);
   const desc = (t: PerfTweak) => (es ? t.es[1] : t.en[1]);
 
@@ -220,18 +231,45 @@ export function Gaming({ es, gaming, onGaming }: {
     }
   };
 
+  // Motivo del rechazo del punto de restauración, en palabras claras.
+  const restoreReasonText = (r: Record<string, unknown>): string => {
+    switch (String(r.reason ?? "unknown")) {
+      case "protection-off":
+        return L("La Protección del sistema está desactivada en tu disco C:. Para activarla: busca «Crear un punto de restauración» en Windows → Configurar → Activar protección del sistema.",
+          "System Protection is turned off on your C: drive. To turn it on: search Windows for “Create a restore point” → Configure → Turn on system protection.");
+      case "frequency": {
+        const age = typeof r.lastAgeMinutes === "number" ? Math.round(r.lastAgeMinutes) : null;
+        const freqH = typeof r.frequencyMinutes === "number" ? Math.round(r.frequencyMinutes / 60) : 24;
+        return L(`Windows solo permite un punto cada ${freqH} h por defecto${age != null ? ` y ya hay uno de hace ${age} min` : " y ya hay uno reciente"}. Ese punto reciente sigue ahí si lo necesitas.`,
+          `Windows only allows one point every ${freqH} h by default${age != null ? ` and there is already one from ${age} min ago` : " and there is already a recent one"}. That recent point is still there if you need it.`);
+      }
+      case "service":
+        return L("El servicio de restauración de Windows (srservice) está desactivado o no respondió.",
+          "The Windows restore service (srservice) is disabled or did not respond.");
+      default:
+        return L(`Windows rechazó crear el punto de restauración${r.error ? ` (${String(r.error)})` : ""}. No se pudo distinguir el motivo exacto; quedó registrado en novanner.log.`,
+          `Windows refused to create the restore point${r.error ? ` (${String(r.error)})` : ""}. The exact reason could not be told apart; it was logged in novanner.log.`);
+    }
+  };
+
   // Devuelve si se sigue y la nota del punto de restauración, para que
   // el mensaje final la incluya (antes se perdía al aplicar).
   const maybeRestorePoint = async (): Promise<{ proceed: boolean; note: string }> => {
     if (!restorePointFirst) return { proceed: true, note: L("Sin punto de restauración (desactivado en Ajustes de Gaming).", "No restore point (turned off in Gaming settings).") };
-    const r = await performanceHelper({ command: "restore-point" }).catch((e) => ({ ok: false, message: String(e) }));
+    const r = await performanceHelper({ command: "restore-point" })
+      .catch((e) => ({ ok: false, reason: "unknown", message: String(e) } as Record<string, unknown>));
     if (r.ok === true) {
-      return { proceed: true, note: String(r.message ?? L("Punto de restauración creado.", "Restore point created.")) };
+      return { proceed: true, note: L("Punto de restauración creado.", "Restore point created.") };
     }
-    const proceed = window.confirm(
-      `${String(r.message ?? "")}\n\n${L("¿Aplicar de todos modos sin punto de restauración? El historial de Novanner se guarda igual, antes de escribir.", "Apply anyway without a restore point? Novanner's history is still saved before writing.")}`,
+    // Motivo real detectado por el helper (0.5.3): protección apagada,
+    // límite de frecuencia, servicio o desconocido — sin inventar.
+    const reasonText = restoreReasonText(r);
+    const proceed = await askConfirm(
+      L("Punto de restauración no creado", "Restore point not created"),
+      `${reasonText}\n\n${L("¿Aplicar de todos modos sin punto de restauración? El historial de Novanner se guarda igual, antes de escribir, y puedes restaurar desde Restaurar.", "Apply anyway without a restore point? Novanner's history is still saved before writing, and you can restore from Restore.")}`,
+      L("Aplicar de todos modos", "Apply anyway"),
     );
-    return { proceed, note: `${L("Punto de restauración NO creado", "Restore point NOT created")}: ${String(r.message ?? "")}` };
+    return { proceed, note: `${L("Punto de restauración NO creado", "Restore point NOT created")} (${reasonText})` };
   };
 
   const resultText = (r: Record<string, unknown>, note: string) => {
@@ -282,7 +320,7 @@ export function Gaming({ es, gaming, onGaming }: {
     const warn = name === "extremo"
       ? L("\n\n⚠ El preset extremo incluye ajustes con candado (servicios, red, energía). Lee cada descripción antes; todo se puede restaurar desde el historial.", "\n\n⚠ The extreme preset includes gated tweaks (services, network, power). Read each description first; everything can be restored from history.")
       : gated ? L("\n\nIncluye ajustes con candado.", "\n\nIncludes gated tweaks.") : "";
-    if (!window.confirm(`${L("Se aplicará", "Will apply")} (${name}):\n• ${names}${warn}`)) return;
+    if (!await askConfirm(L("Aplicar preset", "Apply preset"), `${L("Se aplicará", "Will apply")} (${name}):\n• ${names}${warn}`, L("Aplicar", "Apply"))) return;
     await applyIds(ids);
   };
 
@@ -317,7 +355,7 @@ export function Gaming({ es, gaming, onGaming }: {
       ? L(`\n\nJuegos de tu biblioteca que se optimizan: ${p.games.length}${p.antiCheat ? " (anti-cheat: sin entrada de registro sobre su ejecutable)" : ""}.`,
           `\n\nLibrary games optimized: ${p.games.length}${p.antiCheat ? " (anti-cheat: no registry entry on its executable)" : ""}.`)
       : "";
-    if (!window.confirm(`${L("Aplicar perfil", "Apply profile")} ${p.name}:\n${names}${warn}${gamesNote}`)) return;
+    if (!await askConfirm(`${L("Aplicar perfil", "Apply profile")} ${p.name}`, `${names}${warn}${gamesNote}`, L("Aplicar perfil", "Apply profile"))) return;
     setBusy(true);
     let note = "";
     try {
@@ -338,7 +376,7 @@ export function Gaming({ es, gaming, onGaming }: {
     await performanceBoostStop().catch(() => {});
     await performanceFpsStop().catch(() => {});
     onGaming({ fps: { enabled: false }, crosshair: { enabled: false } });
-    if (window.confirm(L("Gaming apagado (boost, FPS y mira). ¿Restaurar también todos los tweaks aplicados a como estaban?",
+    if (await askConfirm(L("Apagar Gaming", "Turn Gaming off"), L("Gaming apagado (boost, FPS y mira). ¿Restaurar también todos los tweaks aplicados a como estaban?",
       "Gaming off (boost, FPS and crosshair). Also restore every applied tweak to how it was?"))) {
       await run({ command: "restore-all" }, (r) => {
         const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
@@ -381,9 +419,11 @@ export function Gaming({ es, gaming, onGaming }: {
       ? L(`\n\n⚠ Con ${gb} GB de RAM purgar la standby suele ser contraproducente: Windows la usa como caché y tendrá que releer del disco (con 32 GB casi nunca ayuda).`,
           `\n\n⚠ With ${gb} GB of RAM, purging standby is usually counterproductive: Windows uses it as cache and will re-read from disk (with 32 GB it almost never helps).`)
       : "";
-    if (!window.confirm(
+    if (!await askConfirm(
+      L("Purgar memoria standby", "Purge standby memory"),
       `${L(`¿Purgar la memoria standby (${standby} en espera)? Pedirá permiso de administrador (UAC). Nada se purga solo: solo ahora, porque lo pulsas.`,
         `Purge standby memory (${standby} waiting)? It asks for admin (UAC). Nothing purges on its own: only now, because you pressed it.`)}${warn}`,
+      L("Purgar", "Purge"),
     )) return;
     await run({ command: "purge-standby" },
       (r) => r.ok ? L("Standby purgada.", "Standby purged.")
@@ -402,16 +442,20 @@ export function Gaming({ es, gaming, onGaming }: {
 
   const killProcess = async (p: PerfProcessRow) => {
     if (p.class === "critical" || p.class === "helper") return;
-    if (!window.confirm(L(
-      `¿Terminar ${p.name} (PID ${p.pid})? Se cerrará de golpe, sin guardar nada, y no se puede deshacer. Pedirá permiso de administrador (UAC).`,
-      `Terminate ${p.name} (PID ${p.pid})? It closes abruptly, saving nothing, and cannot be undone. It asks for admin (UAC).`,
-    ))) return;
+    if (!await askConfirm(
+      L("Terminar proceso", "Terminate process"),
+      L(`¿Terminar ${p.name} (PID ${p.pid})? Se cerrará de golpe, sin guardar nada, y no se puede deshacer. Pedirá permiso de administrador (UAC).`,
+        `Terminate ${p.name} (PID ${p.pid})? It closes abruptly, saving nothing, and cannot be undone. It asks for admin (UAC).`),
+      L("Terminar", "Terminate"), true,
+    )) return;
     let confirmOwn = false;
     if (p.class === "own") {
-      if (!window.confirm(L(
-        `⚠ ${p.name} es Novanner: si lo terminas, el shell o Configuración se cerrarán. ¿Seguro que quieres terminar ${p.name} (PID ${p.pid})?`,
-        `⚠ ${p.name} is Novanner: terminating it closes the shell or Settings. Really terminate ${p.name} (PID ${p.pid})?`,
-      ))) return;
+      if (!await askConfirm(
+        L("Es Novanner", "This is Novanner"),
+        L(`⚠ ${p.name} es Novanner: si lo terminas, el shell o Configuración se cerrarán. ¿Seguro que quieres terminar ${p.name} (PID ${p.pid})?`,
+          `⚠ ${p.name} is Novanner: terminating it closes the shell or Settings. Really terminate ${p.name} (PID ${p.pid})?`),
+        L("Terminar igual", "Terminate anyway"), true,
+      )) return;
       confirmOwn = true;
     }
     const r = await run({ command: "kill-process", pid: p.pid, name: p.name, confirmOwn },
@@ -1315,7 +1359,9 @@ export function Gaming({ es, gaming, onGaming }: {
           "Really attempted; you are told whether Windows created it or why not. Creating one before applying groups is controlled in Settings.")}>
         <div className="gaming-actions">
           <button type="button" className="tonal-button" disabled={busy}
-            onClick={() => void run({ command: "restore-point" }, (r) => String(r.message ?? ""))}>
+            onClick={() => void run({ command: "restore-point" }, (r) => r.ok === true
+              ? L("Punto de restauración creado.", "Restore point created.")
+              : `${L("Punto de restauración NO creado", "Restore point NOT created")}: ${restoreReasonText(r)}`)}>
             {L("Crear punto de restauración ahora", "Create restore point now")}
           </button>
         </div>
@@ -1380,5 +1426,28 @@ export function Gaming({ es, gaming, onGaming }: {
         </p>
       </Card>
     </>)}
+    {dialog ? (
+      <div className="nova-dialog-backdrop" role="presentation"
+        onClick={() => { dialog.resolve(false); setDialog(null); }}
+        onKeyDown={(e) => { if (e.key === "Escape") { dialog.resolve(false); setDialog(null); } }}>
+        <div className="nova-dialog" role="alertdialog" aria-modal="true"
+          aria-label={dialog.title} onClick={(e) => e.stopPropagation()}>
+          <div className="nova-dialog-brand">Novanner by TonyMorony</div>
+          <h2>{dialog.title}</h2>
+          <div className="nova-dialog-body">{dialog.body}</div>
+          <div className="nova-dialog-actions">
+            <button type="button" className="nova-dialog-cancel" autoFocus={dialog.danger}
+              onClick={() => { dialog.resolve(false); setDialog(null); }}>
+              {L("Cancelar", "Cancel")}
+            </button>
+            <button type="button" className="nova-dialog-confirm" data-danger={dialog.danger === true}
+              autoFocus={!dialog.danger}
+              onClick={() => { dialog.resolve(true); setDialog(null); }}>
+              {dialog.confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
   </div>;
 }

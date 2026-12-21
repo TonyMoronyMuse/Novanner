@@ -173,9 +173,27 @@ test("dangerous actions confirm by name and keep their gates", () => {
   assert.match(code, /command: "startup-toggle", id: entry\.id, enabled/);
   assert.match(code, /la entrada no se borra/);
   // Standby purge: confirmation with the honest 32 GB warning.
-  assert.match(code, /window\.confirm\([\s\S]*?Purgar la memoria standby/);
+  assert.match(code, /askConfirm\([\s\S]*?Purgar la memoria standby/);
   assert.match(code, /con 32 GB casi nunca ayuda/);
   // FPS/crosshair still off by default.
   assert.match(code, /fps: \{\s*\n\s*enabled: false/);
   assert.match(code, /crosshair: \{\s*\n\s*enabled: false/);
+});
+
+test("own Novanner dialog, restore-point reason, fluid content (0.5.3)", () => {
+  const code = gamingSource();
+  // No WebView confirm/alert anywhere in Gaming: no «tauri.localhost dice».
+  assert.ok(!/window\.confirm|window\.alert/.test(code.replace(/\/\/[^\n]*/g, "")));
+  assert.match(code, /nova-dialog-backdrop/);
+  assert.match(code, /Novanner by TonyMorony/);
+  // Restore point: real reason from the helper, apply-anyway offered.
+  assert.match(code, /protection-off/);
+  assert.match(code, /Crear un punto de restauración/);
+  assert.match(code, /Aplicar de todos modos/);
+  assert.match(code, /frequency/);
+  // Fluid content: no fixed 820px column, optionals grid grows.
+  const css = readFileSync(path.join(source, "styles.css"), "utf8");
+  assert.match(css, /\.page > \* \{ width: 100%; max-width: none;/);
+  assert.ok(!/\.page > \* \{[^}]*max-width: 820px/.test(css));
+  assert.match(css, /\.gaming-optionals-grid \{[^}]*auto-fit/);
 });

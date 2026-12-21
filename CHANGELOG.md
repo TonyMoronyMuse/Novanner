@@ -6,6 +6,30 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.3] — Novanner by TonyMorony
+
+### Español
+
+- **Contenido fluido en Configuración**: las páginas usan el ancho
+  real de la ventana; ya no hay una columna estrecha centrada con
+  huecos laterales enormes al maximizar. Los opcionales de perfil
+  pasan a 3 columnas en ventana ancha y los párrafos conservan un
+  ancho de lectura cómodo.
+- **Diálogo propio de Novanner**: las confirmaciones de Gaming ya no
+  salen como «tauri.localhost dice». Y si Windows rechaza el punto
+  de restauración, el diálogo dice el motivo real detectado
+  (Protección del sistema desactivada en C:, con la ruta para
+  activarla; límite de un punto cada 24 h; servicio desactivado) y
+  ofrece «Aplicar de todos modos» — el historial se guarda igual.
+- **Widgets de página web optimizados**: cuando el escritorio queda
+  tapado (ventana maximizada o pantalla completa encima), la página
+  y sus controles se suspenden de verdad (WebView2 invisible +
+  memoria baja) tras 1,5 s, y reanudan al instante al volver al
+  escritorio, sin perder sesión, página ni scroll. Todas las barras
+  de control comparten un solo entorno WebView2 y el sondeo del
+  cursor solo corre cuando alguna barra lo necesita. Los eventos
+  suspender/reanudar quedan en `novanner.log`.
+
 ## [0.5.2] — Novanner by TonyMorony
 
 ### Español

@@ -135,7 +135,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .content-header {
   position: relative; z-index: 10;
   display: flex; align-items: center; gap: 16px;
-  padding: 18px 20px 12px 28px;
+  padding: 18px clamp(18px, 2.5vw, 40px) 12px;
 }
 .header-title { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .header-eyebrow {
@@ -149,10 +149,14 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   transition: background-color 180ms, color 180ms;
 }
 .window-buttons button:hover { background: color-mix(in srgb, var(--m3-on-surface) 10%, transparent); color: var(--m3-on-surface); }
-/* Keep cards at their natural height while preserving the fork's scroll spacing. */
-.page > * { width: 100%; max-width: 820px; margin-inline: auto; flex: none; }
+/* 0.5.3: contenido fluido — las tarjetas usan el ancho real de la
+   ventana (antes max-width 820px centrado dejaba huecos laterales
+   enormes en ventana ancha/maximizada, Tony). La legibilidad se cuida
+   en los párrafos (.card-hint/.card-note/.row-hint), no estrechando
+   toda la página. */
+.page > * { width: 100%; max-width: none; margin-inline: 0; flex: none; min-width: 0; }
 .page {
-  flex: 1; overflow-y: auto; padding: 24px 28px 32px;  display: flex; flex-direction: column; gap: 22px;
+  flex: 1; overflow-y: auto; padding: 24px clamp(18px, 2.5vw, 40px) 32px;  display: flex; flex-direction: column; gap: 22px;
   animation: page-enter 260ms ease-out both;
   scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--m3-outline-variant) 80%, transparent) transparent;
 }
@@ -253,7 +257,7 @@ page::before {
   content: ""; width: 14px; height: 2px; flex: none; border-radius: 2px;
   background: linear-gradient(90deg, var(--m3-primary), var(--m3-tertiary));
 }
-.card-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--m3-on-surface-variant); }
+.card-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--m3-on-surface-variant); max-width: 110ch; }
 .card {
   display: flex; flex-direction: column;
   background: linear-gradient(180deg,
@@ -279,7 +283,7 @@ page::before {
 /* The label keeps a readable width; a wide control drops below it. */
 .row-text { display: flex; flex-direction: column; flex: 1 1 140px; min-width: 0; gap: 2px; }
 .row-label { font-size: 14px; font-weight: 500; color: var(--m3-on-surface); }
-.row-hint { font-size: 12px; color: var(--m3-on-surface-variant); line-height: 1.4; }
+.row-hint { font-size: 12px; color: var(--m3-on-surface-variant); line-height: 1.4; max-width: 110ch; }
 .row-control { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; max-width: 100%; min-width: 0; }
 /* Stacked rows hold whole blocks (badges, notes, grids, actions): they
    must flow downward at full width, never side by side — side by side
@@ -295,11 +299,11 @@ page::before {
 .row-sub[data-open="true"] { grid-template-rows: 1fr; }
 .row-sub-clip { overflow: hidden; }
 .row-sub .row { padding-left: 36px; }
-.dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 0 18px; }
+.dashboard-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); width: 100%; gap: 0 18px; }
 .dashboard-sections .row { min-width: 0; padding: 10px 4px; border-top: 0; }
 .dashboard-sections .row-control { margin-left: auto; }
 .dashboard-sections .row-label { overflow-wrap: anywhere; }
-.card-note { margin: 0; padding: 2px 4px 0; font-size: 12px; line-height: 1.45; color: var(--m3-on-surface-variant); }
+.card-note { margin: 0; padding: 2px 4px 0; font-size: 12px; line-height: 1.45; color: var(--m3-on-surface-variant); max-width: 110ch; }
 /* A search result's destination glows briefly when it is reached. */
 @keyframes search-target {
   0% { background-color: color-mix(in srgb, var(--m3-primary) 22%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m3-primary) 35%, transparent); }
@@ -784,20 +788,18 @@ page::before {
 
 /* Rendimiento / Gaming */
 .gaming-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-/* Profile cards (Optimizar): optionals in a 2-column grid (1 when the
-   window is narrow), labels whole, toggle beside its label; the apply
-   action sits at the card's bottom right. */
+/* Profile cards (Optimizar): optionals in a fluid grid — 1 column in a
+   narrow window, 2 at medium width, 3+ when the window is wide
+   (0.5.3 contenido fluido) — labels whole, toggle beside its label;
+   the apply action sits at the card's bottom right. */
 .gaming-optionals { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .gaming-optionals-grid {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 2px 18px; min-width: 0;
 }
 .gaming-optionals-grid .row { min-height: 44px; padding: 6px 4px; min-width: 0; }
 .gaming-optionals-grid .row-label { overflow-wrap: break-word; }
 .gaming-profile-actions { justify-content: flex-end; padding-top: 4px; }
-@media (max-width: 980px) {
-  .gaming-optionals-grid { grid-template-columns: minmax(0, 1fr); }
-}
 .gaming-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
 .gaming-badge {
   font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 999px;
@@ -997,7 +999,48 @@ page::before {
   scrollbar-color: color-mix(in srgb, var(--m3-outline-variant) 80%, transparent) transparent;
 }
 .gaming-panel[hidden] { display: none; }
-.gaming-panel > * { flex: none; }
+.gaming-panel > * { flex: none; width: 100%; min-width: 0; }
+
+/* Diálogo propio de Novanner (0.5.3): reemplaza el confirm() del
+   WebView, que se anunciaba como «tauri.localhost dice». */
+.nova-dialog-backdrop {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center;
+  padding: 20px; background: rgba(8, 10, 16, 0.55);
+  backdrop-filter: blur(3px); animation: pop-in 140ms ease-out both;
+}
+.nova-dialog {
+  width: min(560px, 100%); max-height: min(82vh, 720px); overflow-y: auto;
+  border-radius: 22px; padding: 22px 24px 18px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 88%, transparent), var(--pane, var(--m3-surface-container)));
+  border: 1px solid var(--pane-edge, var(--m3-outline-variant));
+  box-shadow: inset 0 1px 0 var(--pane-light, transparent), 0 34px 70px -22px rgba(0, 0, 0, 0.75);
+  color: var(--m3-on-surface);
+}
+.nova-dialog-brand {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--accent, var(--m3-primary));
+}
+.nova-dialog-brand::before {
+  content: ""; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent, var(--m3-primary)); box-shadow: 0 0 10px var(--accent-glow, transparent);
+}
+.nova-dialog h2 { margin: 0 0 10px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.nova-dialog-body { font-size: 13.5px; line-height: 1.55; color: var(--m3-on-surface-variant); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nova-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.nova-dialog-cancel {
+  height: 40px; padding: 0 18px; border-radius: 999px; font-weight: 600;
+  color: var(--m3-on-surface-variant);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
+}
+.nova-dialog-cancel:hover { background: color-mix(in srgb, var(--m3-on-surface) 7%, transparent); }
+.nova-dialog-confirm {
+  height: 40px; padding: 0 20px; border-radius: 999px; font-weight: 650;
+  background: var(--accent, var(--m3-primary)); color: #06121c;
+  box-shadow: 0 10px 24px -12px var(--accent-glow, transparent);
+}
+.nova-dialog-confirm[data-danger="true"] { background: var(--m3-error); color: #1c0606; }
+.nova-dialog button:focus-visible { outline: 2px solid var(--accent, var(--m3-primary)); outline-offset: 2px; }
 .gaming-panel::-webkit-scrollbar { width: 8px; }
 .gaming-panel::-webkit-scrollbar-thumb {
   border-radius: 999px;

@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2113,11 +2113,11 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "norbanner-shell"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "norbanner-core",
  "serde",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-theme"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "material-colors",
  "serde",
@@ -2139,7 +2139,7 @@ dependencies = [
 
 [[package]]
 name = "novanner"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2158,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "novanner-performance"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "rusqlite",
  "serde",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "novanner-settings"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
