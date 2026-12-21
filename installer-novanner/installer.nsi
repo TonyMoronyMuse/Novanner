@@ -29,15 +29,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.6.1"
+!define VERSION "0.6.2"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.6.1_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.6.2_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.6.1.0"
+VIProductVersion "0.6.2.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"

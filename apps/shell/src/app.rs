@@ -1193,6 +1193,8 @@ pub struct App {
     pointer_seen: Instant,
     pointer_polled: Option<Instant>,
     pointer_timer: bool,
+    /// 0.6.2: last CPU diagnostic line in novanner.log.
+    diag_at: Instant,
     /// Whether the pointer poll runs now.
     poll_running: bool,
     /// When to give back the memory that opening things took: a while after
@@ -1423,6 +1425,7 @@ impl App {
             pointer_seen: Instant::now(),
             pointer_polled: None,
             pointer_timer: false,
+            diag_at: Instant::now(),
             poll_running: false,
             rest_at: Some(Instant::now() + REST_AFTER),
             wallpaper_forced: false,
@@ -6192,8 +6195,25 @@ impl App {
                         screen.dirty |= screen.launcher.wanted;
                     }
                 }
-                self.poll_pointer();
-                self.desk_poll();
+                // 0.6.2: the 33 ms poll used to re-run pointer/desk
+                // hit-testing 30x/s for 1.5 s after every mouse move,
+                // even with the cursor already still (hover dwell has
+                // its own timers; PointerMoved polls on real moves).
+                // Only poll while the mouse is actually moving, or a
+                // drag/session/launcher needs watching.
+                let mirando = now.duration_since(self.pointer_seen)
+                    < Duration::from_millis(300)
+                    || self.screens.iter().any(|s| {
+                        s.drag.is_some()
+                            || s.pressed.is_some()
+                            || (s.session.wanted && !s.session_pinned)
+                            || s.launcher.wanted
+                    })
+                    || self.desks.iter().any(|d| d.drag.is_some());
+                if mirando {
+                    self.poll_pointer();
+                    self.desk_poll();
+                }
             }
             Event::Timer(TIMER_SECOND) => {
                 self.second();
@@ -6990,6 +7010,22 @@ impl App {
 
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
+        // 0.6.2: once a minute, what could keep the main process
+        // busy, in novanner.log (no personal data). Tony's shell sat
+        // at ~6% CPU; this names the suspects on his machine.
+        if self.diag_at.elapsed() >= Duration::from_secs(60) {
+            self.diag_at = Instant::now();
+            let now = Instant::now();
+            norbanner_shell::log::line(&format!(
+                "cpu diag: poll={} spectrum={} desk_anim={} screens_animating={} desks_dirty={} media_playing={}",
+                self.poll_running,
+                self.spectrum.is_some(),
+                self.desk_anim,
+                self.screens.iter().filter(|s| s.animating(now)).count(),
+                self.desks.iter().filter(|d| d.dirty || d.tick).count(),
+                self.state.media.as_ref().is_some_and(|t| t.playing),
+            ));
+        }
         self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
         // Invalidate only that page on its visible tick; the renderer does

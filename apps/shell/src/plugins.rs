@@ -68,7 +68,7 @@ use windows::{
             InvalidateRect, SetBkColor, SetTextColor, SetWindowRgn,
         },
         System::LibraryLoader::GetModuleHandleW,
-        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
+        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetFocus, VK_ESCAPE, VK_LBUTTON, VK_RETURN},
         UI::WindowsAndMessaging::{
             AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
             DefWindowProcW, DestroyMenu, DestroyWindow, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE,
@@ -77,7 +77,7 @@ use windows::{
             MF_SEPARATOR, MF_STRING, RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetWindowTextW, TPM_RETURNCMD,
             TPM_RIGHTBUTTON, TrackPopupMenu, WS_BORDER, WS_TABSTOP, WS_VSCROLL, SWP_NOZORDER,
-            SetForegroundWindow, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+            CallWindowProcW, GWLP_WNDPROC, SetForegroundWindow, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_KEYDOWN, WNDPROC,
             WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_RBUTTONUP,
             WM_SETFONT, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
             WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE, SetWindowLongPtrW,
@@ -459,6 +459,42 @@ struct View {
     app: Option<crate::plugin_app::AppWidget>,
     /// ft.15 native selector/bar controls (`tipo: "app"` only).
     nativa: Option<Nativa>,
+    /// 0.6.2: native control bar (`tipo: "web"` only). Before, the
+    /// bar was its own WebView2 renderer per widget (the two
+    /// "Página web" 10.4 MB processes in Tony's Task Manager).
+    barra_web: Option<BarraWeb>,
+    /// Download aviso shown under the native bar, and until when.
+    aviso: String,
+    aviso_hasta: Option<Instant>,
+}
+
+/// 0.6.2: native Win32 controls of a web card's bar — hamburger,
+/// address, go, reload, zoom, open externally, pin eye, download
+/// aviso. No renderer of its own.
+struct BarraWeb {
+    menu: HWND,
+    direccion: HWND,
+    ir: HWND,
+    recargar: HWND,
+    zoom_menos: HWND,
+    zoom_pct: HWND,
+    zoom_mas: HWND,
+    externo: HWND,
+    ojo: HWND,
+    aviso: HWND,
+    firma: String,
+}
+
+/// Actions queued by the native web bar.
+#[derive(Clone, Debug)]
+enum AccionWeb {
+    Menu,
+    Ir,
+    Recargar,
+    Zoom(f64),
+    Externo,
+    Ojo,
+    Escape,
 }
 
 /// ft.15: native Win32 controls of an app card — selector (search +
@@ -528,6 +564,15 @@ const ID_CAMBIAR: usize = 109;
 const ID_NORMAL: usize = 110;
 const ID_CERRAR: usize = 111;
 const ID_REABRIR: usize = 112;
+const ID_WEB_MENU: usize = 120;
+const ID_WEB_DIRECCION: usize = 121;
+const ID_WEB_IR: usize = 122;
+const ID_WEB_RECARGAR: usize = 123;
+const ID_WEB_ZOOM_MENOS: usize = 124;
+const ID_WEB_ZOOM_PCT: usize = 125;
+const ID_WEB_ZOOM_MAS: usize = 126;
+const ID_WEB_EXTERNO: usize = 127;
+const ID_WEB_OJO: usize = 128;
 const EN_CHANGE: usize = 0x0300;
 const LBN_DBLCLK: usize = 2;
 
@@ -550,9 +595,51 @@ thread_local! {
     static ACCIONES: RefCell<Vec<(isize, AccionApp)>> = const { RefCell::new(Vec::new()) };
     /// Overlay hwnds that are native app cards (themed background).
     static NATIVAS: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// 0.6.2: native web-bar actions (overlay hwnd, action).
+    static ACCIONES_WEB: RefCell<Vec<(isize, AccionWeb)>> = const { RefCell::new(Vec::new()) };
+    /// Original window procs of subclassed address edits, by edit hwnd.
+    static PROCESOS_EDIT: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     /// Theme colours for native controls: (surface, text, primary).
     static COLORES: RefCell<(u32, u32, u32)> =
         const { RefCell::new((0x1C212B, 0xE6E9F0, 0x00BFFF)) };
+}
+
+/// 0.6.2: address edit subclass — Enter navigates, Escape restores
+/// the current URL and folds the bar. Everything else is the edit's.
+unsafe extern "system" fn direccion_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_KEYDOWN && (wparam.0 == VK_RETURN.0 as usize || wparam.0 == VK_ESCAPE.0 as usize) {
+        // SAFETY: parent is our overlay.
+        let padre = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd).unwrap_or_default()
+        };
+        let accion = if wparam.0 == VK_RETURN.0 as usize {
+            AccionWeb::Ir
+        } else {
+            AccionWeb::Escape
+        };
+        ACCIONES_WEB.with(|a| a.borrow_mut().push((padre.0 as isize, accion)));
+        return LRESULT(0);
+    }
+    let viejo = PROCESOS_EDIT.with(|p| p.borrow().get(&(hwnd.0 as isize)).copied());
+    match viejo {
+        // SAFETY: the original EDIT proc stored at subclass time.
+        Some(proc) => unsafe {
+            CallWindowProcW(
+                std::mem::transmute::<isize, WNDPROC>(proc),
+                hwnd,
+                msg,
+                wparam,
+                lparam,
+            )
+        },
+        // SAFETY: plain default handling.
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
 
 unsafe extern "system" fn plugin_proc(
@@ -605,6 +692,22 @@ unsafe extern "system" fn plugin_proc(
                 (ID_NORMAL, _) => cola(AccionApp::Normal),
                 (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
                 (ID_REABRIR, _) => cola(AccionApp::Reabrir),
+                (ID_WEB_MENU, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Menu))),
+                (ID_WEB_IR, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Ir))),
+                (ID_WEB_RECARGAR, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Recargar))),
+                (ID_WEB_ZOOM_MENOS, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(-10.0)))),
+                (ID_WEB_ZOOM_PCT, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(0.0)))),
+                (ID_WEB_ZOOM_MAS, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(10.0)))),
+                (ID_WEB_EXTERNO, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Externo))),
+                (ID_WEB_OJO, _) => ACCIONES_WEB
+                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Ojo))),
                 _ => {}
             }
         }
@@ -777,8 +880,13 @@ impl PluginHost {
     }
 
     pub fn sync(&mut self, desired: &[Desired], tema_json: &str) {
+        // 0.6.2: sync runs on every rendered frame; parsing the theme
+        // JSON each time was pure waste. Only when it changed.
+        let tema_cambio = tema_json != self.tema_json;
         // ft.15: native app controls paint with the theme colours.
-        if let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json) {
+        if tema_cambio
+            && let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json)
+        {
             let hex = |k: &str, defecto: u32| {
                 tema[k]
                     .as_str()
@@ -873,6 +981,17 @@ impl PluginHost {
                 // or anywhere else); the hamburger itself toggles it
                 // from the HTML. No hover reveal any more.
                 // SAFETY: read-only key state query.
+                // SAFETY: read-only key state query.
+                let escape = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
+                if escape {
+                    for view in &mut self.views {
+                        if view.page.is_some() && !view.barra_visible && view.barra_expandida {
+                            view.barra_expandida = false;
+                            place(view);
+                            refrescar_barra_web(view);
+                        }
+                    }
+                }
                 let clic = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
                 if clic {
                     for view in &mut self.views {
@@ -892,10 +1011,18 @@ impl PluginHost {
                         if !dentro {
                             view.barra_expandida = false;
                             place(view);
-                            avisar_vista_web(view);
+                            refrescar_barra_web(view);
                         }
                     }
                 }
+            }
+        }
+        // 0.6.2: native web-bar actions.
+        let acciones_web: Vec<(isize, AccionWeb)> =
+            ACCIONES_WEB.with(|a| a.borrow_mut().drain(..).collect());
+        for (hwnd, accion) in acciones_web {
+            if let Some(index) = self.views.iter().position(|v| v.hwnd.0 as isize == hwnd) {
+                self.aplicar_accion_web(index, accion);
             }
         }
         // Refresh native labels/list when app state changed.
@@ -1061,12 +1188,30 @@ impl PluginHost {
                     place(view);
                 }
             }
+            if view.aviso_hasta.is_some_and(|hasta| Instant::now() >= hasta) {
+                view.aviso_hasta = None;
+                view.aviso.clear();
+                if !view.barra_visible {
+                    view.barra_expandida = false;
+                }
+                place(view);
+            }
+            refrescar_barra_web(view);
             if view.visible {
                 sink_above_desk(view);
             }
         }
-        if tema_json != self.tema_json {
+        if tema_cambio {
             self.tema_json = tema_json.to_string();
+            // Native bars repaint with the new theme colours.
+            for view in &self.views {
+                if view.nativa.is_some() || view.barra_web.is_some() {
+                    // SAFETY: our own window.
+                    unsafe {
+                        let _ = InvalidateRect(Some(view.hwnd), None, true);
+                    }
+                }
+            }
             let script = format!(
                 "window.Novanner && (window.Novanner.tema = {tema_json}, \
                  window.dispatchEvent(new CustomEvent('novanner-tema', {{detail: {tema_json}}})));"
@@ -1234,7 +1379,11 @@ impl PluginHost {
                     nativa.firma.clear();
                 }
             }
-            AccionApp::Menu => self.menu_nativo(index),
+            AccionApp::Menu => {
+                if self.views[index].app.is_some() {
+                    self.menu_nativo(index);
+                }
+            }
         }
         self.refrescar_nativa(index);
     }
@@ -1421,7 +1570,10 @@ impl PluginHost {
         let config = manifest.cargar_config(&instancia);
         // ft.15: tipo "app" is native — no HTML, no WebView2, no
         // browser menu. Other types keep their HTML face.
-        let webview = if manifest.es_app() {
+        // 0.6.2: tipo "web" also native now — its bar is Win32
+        // controls, not a WebView2 renderer per widget. HTML
+        // plugins keep their HTML face as before.
+        let webview = if manifest.es_app() || manifest.es_web() {
             NATIVAS.with(|n| {
                 n.borrow_mut().insert(hwnd.0 as isize);
             });
@@ -1609,9 +1761,17 @@ impl PluginHost {
             barra_expandida: false,
             app,
             nativa: None,
+            barra_web: None,
+            aviso: String::new(),
+            aviso_hasta: None,
         };
         if view.app.is_some() {
             view.nativa = crear_nativa(hwnd, want.scale, tema_json);
+        }
+        if view.page.is_some() {
+            view.barra_web = crear_barra_web(hwnd, want.scale, tema_json);
+            // No bar face to load: suspension only waits for the page.
+            view.cara_cargada = true;
         }
         if view.app.is_some() {
             norbanner_shell::log::line(&format!(
@@ -1630,10 +1790,10 @@ impl PluginHost {
         place(&mut view);
         if view.webview.is_some() || view.page.is_some() {
             norbanner_shell::log::line(&format!(
-                "plugin web {}/{}: creado, cargando (barra {}, pagina {})",
+                "plugin web {}/{}: creado, cargando (barra nativa {}, pagina {})",
                 view.plugin,
                 view.instancia,
-                view.webview.is_some(),
+                view.barra_web.is_some(),
                 view.page.is_some()
             ));
         }
@@ -1690,14 +1850,24 @@ impl PluginHost {
                 continue;
             }
             if metodo == "_descarga" {
-                let view = &self.views[index];
-                if let Some(webview) = &view.webview {
-                    let script = format!(
-                        "window.dispatchEvent(new CustomEvent('novanner-descarga', {{detail: {}}}));",
-                        args
-                    );
-                    let _ = webview.evaluate_script(&script);
+                // 0.6.2: the aviso lives in the native bar now.
+                let view = &mut self.views[index];
+                let nombre = args["nombre"].as_str().unwrap_or("archivo");
+                let estado = args["estado"].as_str().unwrap_or_default();
+                view.aviso = match estado {
+                    "completada" => format!("Descargado en Descargas: {nombre}"),
+                    "error" => format!("La descarga falló: {nombre}"),
+                    _ => format!("Descargando: {nombre}"),
+                };
+                view.aviso_hasta = Some(
+                    Instant::now()
+                        + Duration::from_millis(if estado == "iniciada" { 2500 } else { 4500 }),
+                );
+                if !view.barra_visible {
+                    view.barra_expandida = true;
                 }
+                place(view);
+                refrescar_barra_web(view);
                 continue;
             }
             let result = if metodo == "vistaWeb" {
@@ -1912,15 +2082,33 @@ fn guardar_vista_web(view: &View) {
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
-/// Pushes the web-view state into the control bar's HTML.
-fn avisar_vista_web(view: &View) {
-    let script = format!(
-        "window.dispatchEvent(new CustomEvent('novanner-vistaweb', {{detail: {}}}));",
-        estado_vista_web(view)
-    );
-    if let Some(webview) = &view.webview {
-        let _ = webview.evaluate_script(&script);
+/// 0.6.2: refreshes the native bar with the web-view state.
+fn avisar_vista_web(view: &mut View) {
+    refrescar_barra_web(view);
+}
+
+/// Normalizes what Tony typed in the address box, like the old
+/// HTML bar did: bare host gets https://, only http(s) passes.
+fn normalizar_url(texto: &str) -> Option<String> {
+    let texto = texto.trim();
+    if texto.is_empty() {
+        return None;
     }
+    let url = if texto.contains("://") {
+        texto.to_string()
+    } else {
+        format!("https://{texto}")
+    };
+    if !es_http(&url) {
+        return None;
+    }
+    let host = url.split("://").nth(1)?.split(['/', '?', '#']).next()?;
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.is_empty() || (!host.contains('.') && host != "localhost") {
+        return None;
+    }
+    Some(url)
 }
 
 /// `Novanner.vistaWeb({accion, ...})`: drives the native page view
@@ -2128,34 +2316,10 @@ fn place(view: &mut View) {
             // from the hamburger), and collapsed the controls shrink
             // to the hamburger button in the top-right corner.
             // Revealing the bar never moves the page (Tony).
+            // 0.6.2: the bar is native controls, raised above the
+            // page where they overlap; no renderer of its own.
             let _ = page.set_bounds(bounds(0, h));
-            if let Some(webview) = &view.webview {
-                if view.barra_visible || view.barra_expandida || view.editando {
-                    let barra = ((BARRA * view.scale).round() as i32).clamp(1, h.max(1));
-                    let _ = webview.set_bounds(bounds(0, barra));
-                } else {
-                    let lado = ((BOTON_MENU * view.scale).round() as i32)
-                        .clamp(1, w.max(1).min(h.max(1)));
-                    let _ = webview.set_bounds(WryRect {
-                        position: PhysicalPosition::new((w - lado).max(0), 0).into(),
-                        size: PhysicalSize::new(lado as u32, lado as u32).into(),
-                    });
-                }
-                // The page WebView was created after the controls, so
-                // raise the controls above it where they overlap.
-                // SAFETY: our own child window; z-order only.
-                unsafe {
-                    let _ = SetWindowPos(
-                        webview.hwnd(),
-                        Some(HWND_TOP),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
-            }
+            layout_barra_web(view);
         }
     }
 }
@@ -2191,6 +2355,270 @@ fn guardar_app(view: &View) {
     }
     config["barraVisible"] = serde_json::json!(app.barra_visible);
     let _ = view.manifest.guardar_config(&view.instancia, &config);
+}
+
+/// 0.6.2: creates the native controls of a web card's bar, themed
+/// like the app card's (ft.15). The address edit is subclassed for
+/// Enter/Escape.
+fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWeb> {
+    let fuente = serde_json::from_str::<serde_json::Value>(tema_json)
+        .ok()
+        .and_then(|t| t["fuente"].as_str().map(str::to_string))
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| "Segoe UI".into());
+    // SAFETY: creating our own child controls; font kept for the
+    // card's life (small, one per web card).
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?;
+        let familia = windows::core::HSTRING::from(fuente.as_str());
+        let font = CreateFontW(
+            -((13.0 * scale).round() as i32),
+            0,
+            0,
+            0,
+            500,
+            0,
+            0,
+            0,
+            windows::Win32::Graphics::Gdi::FONT_CHARSET(1),
+            windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+            windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+            windows::Win32::Graphics::Gdi::FONT_QUALITY(5),
+            0,
+            PCWSTR(familia.as_ptr()),
+        );
+        let control = |clase: PCWSTR, texto: &str, estilo: u32, id: usize| -> HWND {
+            let texto = windows::core::HSTRING::from(texto);
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                clase,
+                PCWSTR(texto.as_ptr()),
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | estilo,
+                ),
+                0,
+                0,
+                10,
+                10,
+                Some(overlay),
+                Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as _)),
+                Some(instance.into()),
+                None,
+            )
+            .unwrap_or_default();
+            if !hwnd.is_invalid() && !font.is_invalid() {
+                let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            }
+            hwnd
+        };
+        let barra = BarraWeb {
+            menu: control(w!("BUTTON"), "☰", WS_TABSTOP.0, ID_WEB_MENU),
+            direccion: control(
+                w!("EDIT"),
+                "",
+                WS_BORDER.0 | WS_TABSTOP.0 | 0x0080, // ES_AUTOHSCROLL
+                ID_WEB_DIRECCION,
+            ),
+            ir: control(w!("BUTTON"), "Ir", WS_TABSTOP.0, ID_WEB_IR),
+            recargar: control(w!("BUTTON"), "⟳", WS_TABSTOP.0, ID_WEB_RECARGAR),
+            zoom_menos: control(w!("BUTTON"), "−", WS_TABSTOP.0, ID_WEB_ZOOM_MENOS),
+            zoom_pct: control(w!("BUTTON"), "100 %", WS_TABSTOP.0, ID_WEB_ZOOM_PCT),
+            zoom_mas: control(w!("BUTTON"), "+", WS_TABSTOP.0, ID_WEB_ZOOM_MAS),
+            externo: control(w!("BUTTON"), "↗", WS_TABSTOP.0, ID_WEB_EXTERNO),
+            ojo: control(w!("BUTTON"), "Ocultar", WS_TABSTOP.0, ID_WEB_OJO),
+            aviso: control(w!("STATIC"), "", 0, 0),
+            firma: String::new(),
+        };
+        if !barra.direccion.is_invalid() {
+            let viejo = SetWindowLongPtrW(
+                barra.direccion,
+                GWLP_WNDPROC,
+                direccion_proc as *const () as isize,
+            );
+            PROCESOS_EDIT.with(|p| {
+                p.borrow_mut().insert(barra.direccion.0 as isize, viejo);
+            });
+        }
+        norbanner_shell::log::line("plugin web: barra nativa creada (sin WebView propio)");
+        Some(barra)
+    }
+}
+
+/// Positions/shows the native web bar: collapsed only the ☰ in the
+/// top-right corner; pinned/expanded/editing the full row floats
+/// over the page top, which never moves (0.5.1 behaviour).
+fn layout_barra_web(view: &View) {
+    let Some(b) = &view.barra_web else { return };
+    let (_, _, w, h) = view.rect;
+    let s = view.scale;
+    let px = |v: f32| (v * s).round() as i32;
+    let mostrar = |hwnd: HWND, visible: bool, x: i32, y: i32, ancho: i32, alto: i32| {
+        // SAFETY: our own child controls, above the page WebView.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                x,
+                y,
+                ancho.max(1),
+                alto.max(1),
+                SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(hwnd, if visible && view.visible { SW_SHOW } else { SW_HIDE });
+        }
+    };
+    let desplegada = view.barra_visible || view.barra_expandida || view.editando;
+    let lado = px(BOTON_MENU).clamp(1, w.max(1).min(h.max(1)));
+    if !desplegada {
+        for hwnd in [
+            b.direccion, b.ir, b.recargar, b.zoom_menos, b.zoom_pct, b.zoom_mas, b.externo, b.ojo,
+            b.aviso,
+        ] {
+            mostrar(hwnd, false, 0, 0, 1, 1);
+        }
+        mostrar(b.menu, true, (w - lado).max(0), 0, lado, lado);
+        return;
+    }
+    let barra = px(BARRA).clamp(1, h.max(1));
+    let pad = px(8.0);
+    let by = px(9.0);
+    let bh = (barra - px(18.0)).max(px(20.0));
+    // From the right: ☰, ojo, externo, zoom+, %, zoom-, recargar, Ir.
+    let mut x = w - pad;
+    let boton = |hwnd: HWND, ancho: f32, x: &mut i32| {
+        *x -= px(ancho);
+        mostrar(hwnd, true, *x, by, px(ancho), bh);
+        *x -= px(5.0);
+    };
+    boton(b.menu, 34.0, &mut x);
+    boton(b.ojo, 62.0, &mut x);
+    boton(b.externo, 32.0, &mut x);
+    boton(b.zoom_mas, 28.0, &mut x);
+    boton(b.zoom_pct, 52.0, &mut x);
+    boton(b.zoom_menos, 28.0, &mut x);
+    boton(b.recargar, 32.0, &mut x);
+    boton(b.ir, 40.0, &mut x);
+    mostrar(b.direccion, true, pad, by, (x - pad).max(px(60.0)), bh);
+    let con_aviso = !view.aviso.is_empty() && view.aviso_hasta.is_some();
+    mostrar(b.aviso, con_aviso, pad, barra + px(4.0), w - 2 * pad, px(22.0));
+    // SAFETY: repaint themed background behind the bar.
+    unsafe {
+        let _ = InvalidateRect(Some(view.hwnd), None, true);
+    }
+}
+
+/// Keeps the native bar's labels in step with the web state. The
+/// address is not overwritten while Tony is typing in it.
+fn refrescar_barra_web(view: &mut View) {
+    if view.barra_web.is_none() {
+        return;
+    }
+    let firma = format!(
+        "{}|{}|{}|{}|{}",
+        view.url, view.zoom, view.barra_visible, view.barra_expandida, view.aviso
+    );
+    let Some(b) = &mut view.barra_web else { return };
+    if firma == b.firma {
+        return;
+    }
+    b.firma = firma;
+    let texto = |hwnd: HWND, valor: &str| {
+        let valor = windows::core::HSTRING::from(valor);
+        // SAFETY: our own controls.
+        unsafe {
+            let _ = SetWindowTextW(hwnd, PCWSTR(valor.as_ptr()));
+        }
+    };
+    // SAFETY: read-only focus query.
+    let escribiendo = unsafe { GetFocus() } == b.direccion;
+    if !escribiendo {
+        texto(b.direccion, &view.url);
+    }
+    texto(b.zoom_pct, &format!("{} %", view.zoom.round() as i64));
+    texto(b.ojo, if view.barra_visible { "Ocultar" } else { "Fijar" });
+    texto(b.aviso, &view.aviso);
+    layout_barra_web(view);
+}
+
+impl PluginHost {
+    /// 0.6.2: one native web-bar action.
+    fn aplicar_accion_web(&mut self, index: usize, accion: AccionWeb) {
+        let view = &mut self.views[index];
+        if view.page.is_none() {
+            return;
+        }
+        match accion {
+            AccionWeb::Menu => {
+                if !view.barra_visible {
+                    view.barra_expandida = !view.barra_expandida;
+                    place(view);
+                }
+            }
+            AccionWeb::Ir => {
+                let texto = view.barra_web.as_ref().map(|b| {
+                    // SAFETY: reading our own edit control's text.
+                    unsafe {
+                        let mut buffer = [0u16; 2048];
+                        let len = GetWindowTextW(b.direccion, &mut buffer);
+                        if len > 0 {
+                            String::from_utf16_lossy(&buffer[..len as usize])
+                        } else {
+                            String::new()
+                        }
+                    }
+                });
+                if let Some(url) = texto.as_deref().and_then(normalizar_url) {
+                    view.url = url.clone();
+                    if let Some(page) = &view.page {
+                        let _ = page.load_url(&url);
+                    }
+                    guardar_vista_web(view);
+                }
+                if let Some(b) = &mut view.barra_web {
+                    b.firma.clear();
+                }
+            }
+            AccionWeb::Recargar => {
+                if let Some(page) = &view.page {
+                    let _ = page.reload();
+                }
+            }
+            AccionWeb::Zoom(paso) => {
+                view.zoom = if paso == 0.0 {
+                    100.0
+                } else {
+                    (view.zoom + paso).clamp(25.0, 300.0)
+                };
+                if let Some(page) = &view.page {
+                    let _ = page.zoom(view.zoom / 100.0);
+                }
+                guardar_vista_web(view);
+            }
+            AccionWeb::Externo => {
+                if !view.url.is_empty() {
+                    abrir_externo(&view.url.clone());
+                }
+            }
+            AccionWeb::Ojo => {
+                view.barra_visible = !view.barra_visible;
+                if !view.barra_visible {
+                    view.barra_expandida = false;
+                }
+                guardar_vista_web(view);
+                place(view);
+            }
+            AccionWeb::Escape => {
+                if let Some(b) = &mut view.barra_web {
+                    b.firma.clear();
+                }
+                if !view.barra_visible && view.barra_expandida {
+                    view.barra_expandida = false;
+                    place(view);
+                }
+            }
+        }
+        refrescar_barra_web(view);
+    }
 }
 
 /// ft.15: creates the native controls of an app card (selector +
@@ -2767,6 +3195,21 @@ mod tests {
             PathBuf::from(r"C:\Datos\sitios.json")
         );
         assert_eq!(expand("sin-vars"), PathBuf::from("sin-vars"));
+    }
+
+    #[test]
+    fn normalizar_url_barra_nativa() {
+        assert_eq!(
+            normalizar_url("muse.ai").as_deref(),
+            Some("https://muse.ai")
+        );
+        assert_eq!(
+            normalizar_url(" https://example.com/x ").as_deref(),
+            Some("https://example.com/x")
+        );
+        assert_eq!(normalizar_url("file:///C:/secreto"), None);
+        assert_eq!(normalizar_url("sinpunto"), None);
+        assert_eq!(normalizar_url(""), None);
     }
 
     #[test]
