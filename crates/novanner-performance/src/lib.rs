@@ -41,6 +41,10 @@ pub enum HelperCommand {
     RestoreDns,
     Clean { ids: Vec<String> },
     RestorePoint,
+    /// Habilitar servicios de restauración deshabilitados (srservice/
+    /// VSS/swprv a Manual + arrancar), activar Protección del sistema
+    /// en C: y crear el punto. Solo por clic expreso de Tony (0.5.5).
+    RestorePointFix,
     Boost { target: BoostTarget, options: BoostOptions },
     PurgeStandby,
     /// Perfil completo en UN viaje al helper: tweaks del perfil +
@@ -113,6 +117,7 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
             Ok(HelperCommand::Clean { ids })
         }
         "restore-point" => Ok(HelperCommand::RestorePoint),
+        "restore-point-fix" => Ok(HelperCommand::RestorePointFix),
         "purge-standby" => Ok(HelperCommand::PurgeStandby),
         "boost" => {
             let target: BoostTarget =
@@ -238,10 +243,28 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
 /// mensaje salía siempre genérico).
 pub fn classify_restore_point(probe: &Value, error: &str) -> &'static str {
     let lower = error.to_lowercase();
+    // Servicio deshabilitado (0.5.5, caso real de Tony): el error de
+    // Checkpoint-Computer dice «no se puede iniciar el servicio porque
+    // está deshabilitado…» y antes caía en «unknown» (el texto en
+    // español no casaba con ningún patrón y el genérico "disabled" en
+    // inglés se confundía con protección apagada). Va PRIMERO.
+    if lower.contains("0x80070422")
+        || lower.contains("deshabilitad")
+        || lower.contains("no se puede iniciar el servicio")
+        || lower.contains("cannot be started, either because it is disabled")
+        || lower.contains("service is disabled")
+        || lower.contains("service cannot be started")
+        || probe["startType"].as_str() == Some("Disabled")
+        || probe["vssStartType"].as_str() == Some("Disabled")
+        || probe["swprvStartType"].as_str() == Some("Disabled")
+    {
+        return "service-disabled";
+    }
     if probe["disableSr"].as_i64() == Some(1)
-        || lower.contains("disabled")
-        || lower.contains("desactivad")
         || lower.contains("system restore is turned off")
+        || lower.contains("restore is disabled on")
+        || lower.contains("protección del sistema está desactivada")
+        || lower.contains("proteccion del sistema esta desactivada")
     {
         return "protection-off";
     }
@@ -258,10 +281,7 @@ pub fn classify_restore_point(probe: &Value, error: &str) -> &'static str {
     {
         return "frequency";
     }
-    if lower.contains("srservice")
-        || lower.contains("0x80070422")
-        || probe["startType"].as_str() == Some("Disabled")
-    {
+    if lower.contains("srservice") || lower.contains("shadow copy") {
         return "service";
     }
     "unknown"
@@ -277,6 +297,8 @@ pub fn create_restore_point() -> Value {
         $age = $null; \
         if ($last) { try { $age = [Math]::Round(((Get-Date) - [Management.ManagementDateTimeConverter]::ToDateTime($last.CreationTime)).TotalMinutes, 1) } catch {} }; \
         $svc = Get-Service srservice -ErrorAction SilentlyContinue; \
+        $vss = Get-Service VSS -ErrorAction SilentlyContinue; \
+        $swprv = Get-Service swprv -ErrorAction SilentlyContinue; \
         $ok = $false; $err = $null; $errId = $null; \
         try { Checkpoint-Computer -Description 'Novanner by TonyMorony' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; $ok = $true } \
         catch { $err = $_.Exception.Message; $errId = $_.FullyQualifiedErrorId }; \
@@ -284,6 +306,8 @@ pub fn create_restore_point() -> Value {
           frequencyMinutes = $sr.SystemRestorePointCreationFrequency; \
           lastAgeMinutes = $age; srService = if ($svc) { [string]$svc.Status } else { $null }; \
           startType = if ($svc) { [string]$svc.StartType } else { $null }; \
+          vssStartType = if ($vss) { [string]$vss.StartType } else { $null }; \
+          swprvStartType = if ($swprv) { [string]$swprv.StartType } else { $null }; \
           error = $err; errorId = $errId }";
     match sys::ps(script, 180) {
         Ok(v) if v["ok"].as_bool() == Some(true) => {
@@ -295,7 +319,8 @@ pub fn create_restore_point() -> Value {
             let message = match reason {
                 "protection-off" => "La Protección del sistema está desactivada en C:. Actívala en «Crear un punto de restauración» → Configurar → Activar protección del sistema.",
                 "frequency" => "Windows solo permite un punto de restauración cada 24 horas por defecto y ya hay uno reciente.",
-                "service" => "El servicio de restauración de Windows (srservice) está desactivado o no respondió.",
+                "service-disabled" => "El servicio de restauración de Windows está deshabilitado en esta PC, por eso no se puede crear el punto. En Restaurar tienes «Habilitar servicio y crear punto».",
+                "service" => "El servicio de restauración de Windows (srservice) no respondió.",
                 _ => "Windows rechazó crear el punto de restauración (motivo no distinguible; ver novanner.log).",
             };
             json!({
@@ -314,6 +339,36 @@ pub fn create_restore_point() -> Value {
     }
 }
 
+/// Arreglo expreso (0.5.5): servicios de restauración a Manual +
+/// arrancarlos, Protección del sistema en C: y crear el punto, paso a
+/// paso con resultado honesto de cada paso. Solo lo llama el botón
+/// «Habilitar servicio y crear punto» tras confirmación de Tony;
+/// nunca automático.
+pub fn fix_restore_point() -> Value {
+    let script = "        $steps = @();         foreach ($name in @('srservice','VSS','swprv')) {           try { Set-Service -Name $name -StartupType Manual -ErrorAction Stop;                 Start-Service -Name $name -ErrorAction Stop;                 $steps += @{ name = $name; ok = $true; error = $null } }           catch { $steps += @{ name = $name; ok = $false; error = $_.Exception.Message } } };         try { Enable-ComputerRestore -Drive 'C:\\' -ErrorAction Stop;               $steps += @{ name = 'proteccion-c'; ok = $true; error = $null } }         catch { $steps += @{ name = 'proteccion-c'; ok = $false; error = $_.Exception.Message } };         $ok = $false; $err = $null; $errId = $null;         try { Checkpoint-Computer -Description 'Novanner by TonyMorony' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; $ok = $true }         catch { $err = $_.Exception.Message; $errId = $_.FullyQualifiedErrorId };         ConvertTo-Json -Compress -Depth 4 @{ ok = $ok; steps = $steps; error = $err; errorId = $errId }";
+    match sys::ps(script, 240) {
+        Ok(v) => {
+            let ok = v["ok"].as_bool() == Some(true);
+            let error = v["error"].as_str().unwrap_or_default().to_string();
+            let reason = if ok { "created" } else { classify_restore_point(&json!({}), &error) };
+            json!({
+                "ok": ok, "reason": reason, "steps": v["steps"],
+                "error": error, "errorId": v["errorId"],
+                "message": if ok {
+                    "Servicio habilitado y punto de restauración creado.".to_string()
+                } else {
+                    format!("Se intentó habilitar el servicio, pero el punto no se creó: {error}")
+                },
+            })
+        }
+        Err(e) => json!({
+            "ok": false, "reason": "unknown", "steps": [],
+            "error": e,
+            "message": "No se pudo ejecutar el arreglo del servicio de restauración (ver novanner.log).",
+        }),
+    }
+}
+
 /// Ejecuta un comando validado (en el helper elevado).
 pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
     store::diag_log(&format!("gaming: helper elevado arrancó: {}", match cmd {
@@ -322,6 +377,7 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
             format!("apply-profile {id} extra={} juegos={}", extra.join(","), games.len()),
         HelperCommand::RestoreProfile { id } => format!("restore-profile {id}"),
         HelperCommand::RestorePoint => "restore-point".into(),
+        HelperCommand::RestorePointFix => "restore-point-fix".into(),
         HelperCommand::RestoreAll => "restore-all".into(),
         HelperCommand::RestoreTweak { id } => format!("restore-tweak {id}"),
         _ => "otro comando".into(),
@@ -348,6 +404,17 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
                 result["reason"].as_str().unwrap_or("-"),
                 result["error"].as_str().unwrap_or(""),
                 result["errorId"].as_str().unwrap_or("")
+            ));
+            Ok(result)
+        }
+        HelperCommand::RestorePointFix => {
+            let result = fix_restore_point();
+            store::diag_log(&format!(
+                "gaming: arreglo servicio restauración: ok={} motivo={} pasos={} error={}",
+                result["ok"].as_bool().unwrap_or(false),
+                result["reason"].as_str().unwrap_or("-"),
+                result["steps"],
+                result["error"].as_str().unwrap_or("")
             ));
             Ok(result)
         }
@@ -609,8 +676,17 @@ mod tests {
         assert_eq!(classify_restore_point(&json!({ "frequencyMinutes": 0, "lastAgeMinutes": 5.0 }), "whatever"), "unknown");
         // Punto viejo: no es frecuencia.
         assert_eq!(classify_restore_point(&json!({ "lastAgeMinutes": 5000.0 }), "whatever"), "unknown");
-        // Servicio desactivado.
-        assert_eq!(classify_restore_point(&json!({ "startType": "Disabled" }), ""), "service");
+        // Servicio deshabilitado (0.5.5): texto exacto de la PC de Tony.
+        assert_eq!(classify_restore_point(&json!({}),
+            "Este comando no se puede ejecutar debido al siguiente error: no se puede iniciar el servicio porque está deshabilitado o no tiene dispositivos habilitados asociados a él."),
+            "service-disabled");
+        assert_eq!(classify_restore_point(&json!({}),
+            "The service cannot be started, either because it is disabled or because it has no enabled devices associated with it. (0x80070422)"),
+            "service-disabled");
+        assert_eq!(classify_restore_point(&json!({ "startType": "Disabled" }), ""), "service-disabled");
+        assert_eq!(classify_restore_point(&json!({ "vssStartType": "Disabled" }), ""), "service-disabled");
+        // Protección apagada no se confunde con servicio deshabilitado.
+        assert_eq!(classify_restore_point(&json!({}), "System Restore is disabled on this drive"), "protection-off");
         // Sin datos: desconocido, nunca inventado.
         assert_eq!(classify_restore_point(&json!({}), "powershell.exe exited with 1"), "unknown");
     }
@@ -637,6 +713,8 @@ mod tests {
         assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "valorant", "games": ["C:\\Riot\\VALORANT-Win64-Shipping.exe"] })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "apply-profile", "id": "seguro", "games": ["C:\\G\\juego.bat"] })).is_err());
         assert!(parse_helper_request(&json!({ "command": "restore-profile", "id": "portatil" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "restore-point" })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "restore-point-fix" })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "fps-session" })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 42, "seconds": 30 })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "fps-measure", "pid": 42, "seconds": 5 })).is_err());

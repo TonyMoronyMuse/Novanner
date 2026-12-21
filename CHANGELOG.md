@@ -6,6 +6,51 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.5] — Novanner by TonyMorony
+
+### Español
+
+- **Servicio de restauración deshabilitado, detectado y reparable**:
+  si Windows rechaza el punto porque el servicio está deshabilitado
+  («no se puede iniciar el servicio porque está deshabilitado…»),
+  Novanner ya lo dice por su nombre en vez de «motivo no
+  distinguible». En Restaurar, «Habilitar servicio y crear punto»
+  (con confirmación y UAC) pone srservice/VSS/swprv en inicio
+  manual, los arranca, activa la Protección del sistema en C: y
+  crea el punto, contando el resultado paso a paso. El mismo botón
+  aparece en el diálogo cuando un perfil no puede crear el punto.
+  El historial vacío ahora explica que se llenará con el primer
+  cambio real.
+- **Instalador del certificado corregido**: el .bat anterior solo
+  instalaba en los almacenes del usuario y no verificaba nada, así
+  que la confianza no quedó y SmartScreen siguió diciendo «Editor
+  desconocido». El nuevo pide administrador, instala en los
+  almacenes de la máquina y del usuario, verifica la huella al
+  final y dice con claridad si algo falló. Ojo: aun con el editor
+  reconocido, SmartScreen puede avisar por reputación del archivo
+  descargado (clic derecho → Propiedades → Desbloquear lo evita
+  para ese archivo).
+
+### English
+
+- **Disabled restore service, detected and fixable**: when Windows
+  refuses the point because the service is disabled, Novanner now
+  names that reason instead of “could not be told apart”. In
+  Restore, “Enable service and create point” (with confirmation
+  and UAC) sets srservice/VSS/swprv to manual start, starts them,
+  turns on System Protection on C: and creates the point,
+  reporting each step. The same action appears in the dialog when
+  a profile cannot create the point. Empty history now explains it
+  fills with the first real change.
+- **Certificate installer fixed**: the previous .bat only installed
+  into the user stores and verified nothing, so trust never landed
+  and SmartScreen kept saying “Unknown publisher”. The new one
+  asks for admin, installs into machine and user stores, verifies
+  the thumbprint at the end and clearly reports any failure. Note:
+  even with the publisher recognized, SmartScreen may still warn
+  over download reputation (right-click → Properties → Unblock
+  avoids it for that file).
+
 ## [0.5.4] — Novanner by TonyMorony
 
 ### Español

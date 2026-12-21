@@ -101,7 +101,8 @@ export function Gaming({ es, gaming, onGaming }: {
   // el WebView anunciaba como «tauri.localhost dice».
   const [dialog, setDialog] = useState<{
     title: string; body: string; confirmLabel: string; danger?: boolean;
-    resolve: (ok: boolean) => void;
+    extraLabel?: string;
+    resolve: (ok: boolean | "extra") => void;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -140,8 +141,14 @@ export function Gaming({ es, gaming, onGaming }: {
   const L = (esText: string, enText: string) => (es ? esText : enText);
   const askConfirm = (title: string, body: string, confirmLabel?: string, danger = false) =>
     new Promise<boolean>((resolve) => setDialog({
-      title, body, danger, resolve,
+      title, body, danger, resolve: (v) => resolve(v === true),
       confirmLabel: confirmLabel ?? L("Aceptar", "OK"),
+    }));
+  // Diálogo con tercera salida (0.5.5): p. ej. «Habilitar servicio y
+  // crear punto» junto a «Aplicar de todos modos» y Cancelar.
+  const askChoice = (title: string, body: string, confirmLabel: string, extraLabel: string) =>
+    new Promise<boolean | "extra">((resolve) => setDialog({
+      title, body, resolve, confirmLabel, extraLabel,
     }));
   const title = (t: PerfTweak) => (es ? t.es[0] : t.en[0]);
   const desc = (t: PerfTweak) => (es ? t.es[1] : t.en[1]);
@@ -243,13 +250,35 @@ export function Gaming({ es, gaming, onGaming }: {
         return L(`Windows solo permite un punto cada ${freqH} h por defecto${age != null ? ` y ya hay uno de hace ${age} min` : " y ya hay uno reciente"}. Ese punto reciente sigue ahí si lo necesitas.`,
           `Windows only allows one point every ${freqH} h by default${age != null ? ` and there is already one from ${age} min ago` : " and there is already a recent one"}. That recent point is still there if you need it.`);
       }
+      case "service-disabled":
+        return L("El servicio de restauración de Windows está deshabilitado en esta PC, por eso no se puede crear el punto. Con «Habilitar servicio y crear punto» Novanner lo pone en inicio manual, lo arranca, activa la Protección del sistema en C: y crea el punto.",
+          "The Windows restore service is disabled on this PC, so the point cannot be created. “Enable service and create point” sets it to manual start, starts it, turns on System Protection on C: and creates the point.");
       case "service":
-        return L("El servicio de restauración de Windows (srservice) está desactivado o no respondió.",
-          "The Windows restore service (srservice) is disabled or did not respond.");
+        return L("El servicio de restauración de Windows (srservice) no respondió.",
+          "The Windows restore service (srservice) did not respond.");
       default:
         return L(`Windows rechazó crear el punto de restauración${r.error ? ` (${String(r.error)})` : ""}. No se pudo distinguir el motivo exacto; quedó registrado en novanner.log.`,
           `Windows refused to create the restore point${r.error ? ` (${String(r.error)})` : ""}. The exact reason could not be told apart; it was logged in novanner.log.`);
     }
+  };
+
+  // Arreglo expreso del servicio de restauración (0.5.5): confirmación
+  // propia que dice qué se cambia; nada automático sin clic.
+  const fixRestoreService = async (): Promise<Record<string, unknown> | null> => {
+    const ok = await askConfirm(
+      L("Habilitar servicio y crear punto", "Enable service and create point"),
+      L("Novanner pedirá permiso de administrador (UAC) y hará solo esto:\n\n• Servicios de restauración de Windows (srservice, VSS y swprv): inicio manual y arrancarlos.\n• Activar la Protección del sistema en el disco C:.\n• Crear un punto de restauración ahora.\n\nNo se cambia ningún otro ajuste.",
+        "Novanner will ask for admin permission (UAC) and do only this:\n\n• Windows restore services (srservice, VSS and swprv): manual start and start them.\n• Turn on System Protection on drive C:.\n• Create a restore point now.\n\nNo other setting is changed."),
+      L("Habilitar y crear punto", "Enable and create point"),
+    );
+    if (!ok) return null;
+    return run({ command: "restore-point-fix" }, (r) => {
+      const steps = (r.steps as { name: string; ok: boolean; error?: string }[] | undefined) ?? [];
+      const detail = steps.map((st) => `${st.name}: ${st.ok ? "✓" : `✗ ${st.error ?? ""}`}`).join(" · ");
+      return r.ok === true
+        ? `${L("Servicio habilitado y punto de restauración creado.", "Service enabled and restore point created.")}${detail ? ` (${detail})` : ""}`
+        : `${L("El punto no se creó", "The point was not created")}: ${restoreReasonText(r)}${detail ? ` (${detail})` : ""}`;
+    });
   };
 
   // Devuelve si se sigue y la nota del punto de restauración, para que
@@ -264,9 +293,30 @@ export function Gaming({ es, gaming, onGaming }: {
     // Motivo real detectado por el helper (0.5.3): protección apagada,
     // límite de frecuencia, servicio o desconocido — sin inventar.
     const reasonText = restoreReasonText(r);
+    const body = `${reasonText}\n\n${L("¿Aplicar de todos modos sin punto de restauración? El historial de Novanner se guarda igual, antes de escribir, y puedes restaurar desde Restaurar.", "Apply anyway without a restore point? Novanner's history is still saved before writing, and you can restore from Restore.")}`;
+    const fixable = ["service-disabled", "service", "protection-off"].includes(String(r.reason ?? ""));
+    if (fixable) {
+      const choice = await askChoice(
+        L("Punto de restauración no creado", "Restore point not created"),
+        body,
+        L("Aplicar de todos modos", "Apply anyway"),
+        L("Habilitar servicio y crear punto", "Enable service and create point"),
+      );
+      if (choice === "extra") {
+        const fixed = await fixRestoreService();
+        if (fixed?.ok === true) {
+          return { proceed: true, note: L("Punto de restauración creado tras habilitar el servicio.", "Restore point created after enabling the service.") };
+        }
+        const proceed = await askConfirm(
+          L("Punto de restauración no creado", "Restore point not created"), body,
+          L("Aplicar de todos modos", "Apply anyway"));
+        return { proceed, note: `${L("Punto de restauración NO creado", "Restore point NOT created")} (${reasonText})` };
+      }
+      return { proceed: choice === true, note: `${L("Punto de restauración NO creado", "Restore point NOT created")} (${reasonText})` };
+    }
     const proceed = await askConfirm(
       L("Punto de restauración no creado", "Restore point not created"),
-      `${reasonText}\n\n${L("¿Aplicar de todos modos sin punto de restauración? El historial de Novanner se guarda igual, antes de escribir, y puedes restaurar desde Restaurar.", "Apply anyway without a restore point? Novanner's history is still saved before writing, and you can restore from Restore.")}`,
+      body,
       L("Aplicar de todos modos", "Apply anyway"),
     );
     return { proceed, note: `${L("Punto de restauración NO creado", "Restore point NOT created")} (${reasonText})` };
@@ -1364,14 +1414,21 @@ export function Gaming({ es, gaming, onGaming }: {
               : `${L("Punto de restauración NO creado", "Restore point NOT created")}: ${restoreReasonText(r)}`)}>
             {L("Crear punto de restauración ahora", "Create restore point now")}
           </button>
+          <button type="button" className="tonal-button" disabled={busy}
+            onClick={() => void fixRestoreService()}>
+            {L("Habilitar servicio y crear punto", "Enable service and create point")}
+          </button>
         </div>
+        <p className="card-note">{L("Si Windows dice que el servicio está deshabilitado, el segundo botón lo habilita (inicio manual), activa la Protección del sistema en C: y crea el punto, con tu confirmación y UAC. Nada se hace solo.",
+          "If Windows says the service is disabled, the second button enables it (manual start), turns on System Protection on C: and creates the point, with your confirmation and UAC. Nothing happens on its own.")}</p>
       </Card>
 
       <Card id="gaming-history" title={L("Historial y restauración", "History and restore")}
         hint={L("Todo lo que Novanner aplicó, con su valor anterior guardado antes de escribir. Restaurar devuelve el valor exacto (o borra el que no existía) y lo verifica releyendo.",
           "Everything Novanner applied, with its previous value saved before writing. Restore puts back the exact value (or deletes one that did not exist) and verifies by re-reading.")}>
         {status.changes.length === 0
-          ? <p className="card-note">{L("Todavía no hay cambios aplicados por Novanner.", "No changes applied by Novanner yet.")}</p>
+          ? <p className="card-note">{L("Todavía no hay cambios aplicados por Novanner. El historial se llenará cuando Novanner aplique un cambio real: cada ajuste guarda aquí su valor anterior antes de escribir, para poder restaurarlo. Si un perfil dice «ya estaban», no hubo cambio y no se guarda nada.",
+              "No changes applied by Novanner yet. History will fill when Novanner applies a real change: each tweak saves its previous value here before writing, so it can be restored. If a profile says “already on”, nothing changed and nothing is saved.")}</p>
           : status.changes.map((c) => (
             <Row key={c.id} label={changeLabel(c.id)}
               hint={`${new Date(c.applied_at).toLocaleString()} · ${c.count} ${L("valores", "values")} · ${c.status}${c.error ? ` · ${c.error}` : ""}`}>
@@ -1440,6 +1497,12 @@ export function Gaming({ es, gaming, onGaming }: {
               onClick={() => { dialog.resolve(false); setDialog(null); }}>
               {L("Cancelar", "Cancel")}
             </button>
+            {dialog.extraLabel ? (
+              <button type="button" className="nova-dialog-cancel"
+                onClick={() => { dialog.resolve("extra"); setDialog(null); }}>
+                {dialog.extraLabel}
+              </button>
+            ) : null}
             <button type="button" className="nova-dialog-confirm" data-danger={dialog.danger === true}
               autoFocus={!dialog.danger}
               onClick={() => { dialog.resolve(true); setDialog(null); }}>

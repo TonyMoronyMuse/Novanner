@@ -197,3 +197,11 @@ test("own Novanner dialog, restore-point reason, fluid content (0.5.3)", () => {
   assert.ok(!/\.page > \* \{[^}]*max-width: 820px/.test(css));
   assert.match(css, /\.gaming-optionals-grid \{[^}]*auto-fit/);
 });
+
+test("disabled restore service named and fixable, empty history explained (0.5.5)", () => {
+  const code = gamingSource();
+  assert.match(code, /service-disabled/);
+  assert.match(code, /Habilitar servicio y crear punto/);
+  assert.match(code, /restore-point-fix/);
+  assert.match(code, /se llenará cuando Novanner aplique un cambio real/);
+});
