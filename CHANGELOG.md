@@ -6,6 +6,31 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.1] — Novanner by TonyMorony
+
+### Español
+
+- **Norbanner 0.2.18 integrado** (código revisado): iconos de la barra
+  pequeños, medianos, grandes o de 20 a 100 con control deslizante.
+  El instalador animado del original NO se integró: Novanner conserva
+  su instalador con migración y marca propias.
+- **Botón hamburguesa en el widget de página web**: pasar el puntero
+  por arriba ya no desoculta la barra ni mueve la página. Queda un
+  botón ☰ arriba a la derecha; tocarlo despliega los controles
+  encima de la página, que conserva todo el alto de la tarjeta.
+
+## [0.2.18] — Norbanner (upstream)
+
+### English
+
+- **Bar icons your size**: the apps on the bar can be small, medium or large, or any size from 20 to 100 with a slider, in Settings, Bar. The bar widens when they need it.
+- **An installer with a face**: installing shows Norbanner's dragon lighting up, a trail of light and the progress along the foot, instead of a plain Windows box. Still one double-click and no questions.
+
+### Español
+
+- **Iconos de la barra a tu medida**: las apps de la barra pueden ser pequeñas, medianas o grandes, o del tamaño que quieras de 20 a 100 con un control deslizante, en Ajustes, Barra. La barra se ensancha cuando hace falta.
+- **Un instalador con cara propia**: al instalar se enciende el dragón de Norbanner, con una estela de luz y el progreso a lo largo del pie, en lugar de una ventana gris de Windows. Sigue siendo un doble clic y sin preguntas.
+
 ## [0.5.0] — Novanner by TonyMorony
 
 ### Español

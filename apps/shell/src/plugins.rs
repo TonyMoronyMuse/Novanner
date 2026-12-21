@@ -68,6 +68,7 @@ use windows::{
             InvalidateRect, SetBkColor, SetTextColor, SetWindowRgn,
         },
         System::LibraryLoader::GetModuleHandleW,
+        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
         UI::WindowsAndMessaging::{
             AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
             DefWindowProcW, DestroyMenu, DestroyWindow, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE,
@@ -86,6 +87,7 @@ use windows::{
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder,
+    WebViewExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -97,10 +99,15 @@ use wry::{
 /// the widget; the web view covers the rest.
 pub const GRIP: f32 = 24.0;
 
-/// Height of a `tipo: "web"` plugin's control bar (logical pixels), and
-/// of the hover strip it collapses to when the bar is hidden.
+/// Height of a `tipo: "web"` plugin's control bar (logical pixels).
+/// 0.5.1: the bar floats OVER the page (the page always takes the
+/// whole card); collapsed it is just the hamburger button in the
+/// top-right corner (`BOTON_MENU` square), no hover strip — hovering
+/// the top used to reveal the bar and shove the page down (Tony).
 pub const BARRA: f32 = 52.0;
 pub const BARRA_OCULTA: f32 = 14.0;
+/// Side of the collapsed hamburger button (logical pixels).
+pub const BOTON_MENU: f32 = 40.0;
 
 const CLASS: PCWSTR = w!("NovannerPlugin");
 
@@ -427,9 +434,10 @@ struct View {
     // `tipo: "web"` state, persisted in the plugin's config.json.
     url: String,
     zoom: f64,
-    /// Bar pinned visible; when false it collapses to a hover strip.
+    /// Bar pinned visible; when false it collapses to the hamburger
+    /// button in the top-right corner (0.5.1).
     barra_visible: bool,
-    /// Bar temporarily expanded by hovering the strip.
+    /// Bar temporarily expanded over the page by the hamburger button.
     barra_expandida: bool,
     /// `tipo: "app"` state (ft.11): the embedded / thumbnailed app.
     app: Option<crate::plugin_app::AppWidget>,
@@ -825,6 +833,34 @@ impl PluginHost {
                     if expandida != nativa.barra_expandida {
                         nativa.barra_expandida = expandida;
                         place(view);
+                    }
+                }
+                // 0.5.1: a web bar expanded from the hamburger folds
+                // back on a click outside the bar strip (on the page
+                // or anywhere else); the hamburger itself toggles it
+                // from the HTML. No hover reveal any more.
+                // SAFETY: read-only key state query.
+                let clic = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+                if clic {
+                    for view in &mut self.views {
+                        if view.page.is_none()
+                            || view.barra_visible
+                            || !view.barra_expandida
+                            || view.editando
+                        {
+                            continue;
+                        }
+                        let (x, y, w, _h) = view.rect;
+                        let barra = (BARRA * view.scale).round() as i32;
+                        let dentro = punto.x >= x
+                            && punto.x < x + w
+                            && punto.y >= y
+                            && punto.y < y + barra;
+                        if !dentro {
+                            view.barra_expandida = false;
+                            place(view);
+                            avisar_vista_web(view);
+                        }
                     }
                 }
             }
@@ -1738,6 +1774,7 @@ fn estado_vista_web(view: &View) -> serde_json::Value {
         "url": view.url,
         "zoom": view.zoom,
         "barraVisible": view.barra_visible,
+        "barraExpandida": view.barra_expandida,
     })
 }
 
@@ -1919,16 +1956,39 @@ fn place(view: &mut View) {
             }
         }
         Some(page) => {
-            let logical = if view.barra_visible || view.barra_expandida {
-                BARRA
-            } else {
-                BARRA_OCULTA
-            };
-            let barra = ((logical * view.scale).round() as i32).clamp(1, h.max(1));
+            // 0.5.1: the page always takes the whole card; the
+            // control bar floats over its top (pinned or expanded
+            // from the hamburger), and collapsed the controls shrink
+            // to the hamburger button in the top-right corner.
+            // Revealing the bar never moves the page (Tony).
+            let _ = page.set_bounds(bounds(0, h));
             if let Some(webview) = &view.webview {
-                let _ = webview.set_bounds(bounds(0, barra));
+                if view.barra_visible || view.barra_expandida || view.editando {
+                    let barra = ((BARRA * view.scale).round() as i32).clamp(1, h.max(1));
+                    let _ = webview.set_bounds(bounds(0, barra));
+                } else {
+                    let lado = ((BOTON_MENU * view.scale).round() as i32)
+                        .clamp(1, w.max(1).min(h.max(1)));
+                    let _ = webview.set_bounds(WryRect {
+                        position: PhysicalPosition::new((w - lado).max(0), 0).into(),
+                        size: PhysicalSize::new(lado as u32, lado as u32).into(),
+                    });
+                }
+                // The page WebView was created after the controls, so
+                // raise the controls above it where they overlap.
+                // SAFETY: our own child window; z-order only.
+                unsafe {
+                    let _ = SetWindowPos(
+                        webview.hwnd(),
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
-            let _ = page.set_bounds(bounds(barra, h - barra));
         }
     }
 }

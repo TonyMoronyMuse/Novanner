@@ -19,10 +19,12 @@
     {accion:'barraTemporal', expandida}   {accion:'estado'}
   y el shell avisa la URL real con el evento 'novanner-vistaweb'.
 
-  Ocultar la barra: botón del ojo. Queda una franja de 14 px con una
-  pastilla; al pasar el puntero la barra reaparece un momento y se
-  vuelve a ocultar al salir. El estado (url, zoom, barraVisible) lo
-  persiste el shell en config.json.
+  0.5.1: la página ocupa siempre toda la tarjeta y la barra flota
+  ENCIMA. Sin fijar, queda solo un botón hamburguesa ☰ en la esquina
+  superior derecha; tocarlo despliega la barra sobre la página sin
+  moverla, y tocarlo otra vez (o hacer clic fuera) la cierra. Pasar
+  el puntero por arriba ya no desoculta nada. El ojo fija/desfija.
+  El estado (url, zoom, barraVisible) lo persiste el shell.
 -->
 <style>
   :root{
@@ -130,19 +132,23 @@
   .zoom .porcentaje:hover{color:var(--azul-tony)}
   .zoom .porcentaje:focus-visible{outline:2px solid var(--azul-tony);outline-offset:1px;border-radius:6px}
 
-  /* ── Franja cuando la barra está oculta (14 px) ────────────────── */
-  .franja{
-    display:none;width:100%;height:100%;
-    align-items:center;justify-content:center;cursor:pointer;
-    background:var(--superficie);
-    border-bottom:1px solid var(--borde);
+  /* ── Botón hamburguesa (0.5.1): único resto de la barra oculta ── */
+  .hamburguesa{
+    position:absolute;top:5px;right:5px;z-index:6;
+    width:30px;height:30px;border-radius:9px;
+    display:grid;place-items:center;cursor:pointer;
+    color:var(--texto);
+    background:color-mix(in srgb, var(--superficie) 72%, transparent);
+    border:1px solid var(--borde);
+    opacity:.55;transition:opacity .15s ease, background .15s ease, transform .12s ease;
   }
-  .franja i{
-    display:block;width:44px;height:4px;border-radius:99px;
-    background:linear-gradient(90deg,var(--azul-tony),var(--rojo-tony));
-    opacity:.75;transition:opacity .15s ease, width .15s ease;
-  }
-  .franja:hover i{opacity:1;width:64px}
+  .hamburguesa:hover{opacity:1;background:var(--superficie)}
+  .hamburguesa:active{transform:scale(.93)}
+  .hamburguesa:focus-visible{outline:2px solid var(--azul-tony);outline-offset:2px}
+  .hamburguesa svg{width:16px;height:16px}
+  /* Con la barra desplegada/fijada, el ☰ vive dentro de ella a la derecha */
+  body:not(.oculta) .barra{padding-right:44px}
+  body.oculta .barra{display:none}
   /* Aviso de descarga (ft.17) */
   .aviso{
     position:absolute;left:10px;right:10px;bottom:6px;z-index:5;
@@ -156,8 +162,6 @@
   }
   .aviso.visible{opacity:1;transform:none}
   .aviso.error{background:linear-gradient(135deg,var(--rojo-tony),#B30D0D)}
-  body.oculta .barra{display:none}
-  body.oculta .franja{display:flex}
 </style>
 </head>
 <body>
@@ -192,7 +196,7 @@
       </svg>
     </button>
 
-    <button class="boton" id="btn-barra" type="button" title="Ocultar la barra (reaparece al pasar el puntero por arriba)" aria-label="Ocultar o fijar la barra">
+    <button class="boton" id="btn-barra" type="button" title="Ocultar la barra (queda el botón ☰ arriba a la derecha)" aria-label="Ocultar o fijar la barra">
       <svg class="ojo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
       </svg>
@@ -203,7 +207,11 @@
   </header>
 
   <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
-  <div class="franja" id="franja" title="Mostrar la barra" aria-label="Mostrar la barra"><i></i></div>
+  <button class="hamburguesa" id="btn-menu" type="button" title="Mostrar u ocultar los controles" aria-label="Mostrar u ocultar los controles" aria-expanded="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>
+    </svg>
+  </button>
 
 <script>
 "use strict";
@@ -223,15 +231,15 @@ const host = window.Novanner || window.NorbannerFt || {
 };
 
 const ZOOM_MIN = 25, ZOOM_MAX = 300, ZOOM_PASO = 10;
-const estado = { url:"", zoom:100, barraVisible:true };
+const estado = { url:"", zoom:100, barraVisible:true, barraExpandida:false };
 
 const elBarra     = document.getElementById("barra");
-const elFranja    = document.getElementById("franja");
+const btnMenu     = document.getElementById("btn-menu");
 const elInput     = document.getElementById("input-url");
 const btnRecargar = document.getElementById("btn-recargar");
 const btnZoom100  = document.getElementById("btn-zoom-100");
 const btnBarra    = document.getElementById("btn-barra");
-let temporizadorOcultar = null;
+
 
 /* ── Tema ──────────────────────────────────────────────────────────── */
 function aplicarTema(tema) {
@@ -256,12 +264,13 @@ function aplicarEstado(nuevo) {
   if (typeof nuevo.url === "string" && nuevo.url) estado.url = nuevo.url;
   if (typeof nuevo.zoom === "number" && isFinite(nuevo.zoom)) estado.zoom = nuevo.zoom;
   if (typeof nuevo.barraVisible === "boolean") estado.barraVisible = nuevo.barraVisible;
+  if (typeof nuevo.barraExpandida === "boolean") estado.barraExpandida = nuevo.barraExpandida;
   if (document.activeElement !== elInput) elInput.value = estado.url;
   btnZoom100.innerHTML = Math.round(estado.zoom) + "&nbsp;%";
   document.body.classList.toggle("auto-ocultar", !estado.barraVisible);
-  if (estado.barraVisible) mostrarBarra(false);
+  pintarBarra();
   btnBarra.title = estado.barraVisible
-    ? "Ocultar la barra (reaparece al pasar el puntero por arriba)"
+    ? "Ocultar la barra (queda el botón ☰ arriba a la derecha)"
     : "Fijar la barra visible";
 }
 function vistaWeb(obj) {
@@ -281,35 +290,36 @@ function normalizarUrl(texto) {
   } catch { return ""; }
 }
 
-/* ── Ocultar / mostrar la barra ────────────────────────────────────── */
-function mostrarBarra(temporal) {
-  clearTimeout(temporizadorOcultar);
-  if (!document.body.classList.contains("oculta") && !temporal) return;
-  document.body.classList.remove("oculta");
-  if (temporal) vistaWeb({ accion:"barraTemporal", expandida:true });
+/* ── Barra flotante con botón hamburguesa (0.5.1) ───────────────────
+   La página ocupa siempre toda la tarjeta; la barra se despliega
+   ENCIMA sin moverla. Sin franja hover: pasar el puntero no hace
+   nada. ☰ alterna; clic fuera cierra (lo detecta el shell y avisa
+   con barraExpandida:false); el ojo fija/desfija. */
+function pintarBarra() {
+  const desplegada = estado.barraVisible || estado.barraExpandida;
+  document.body.classList.toggle("oculta", !desplegada);
+  btnMenu.setAttribute("aria-expanded", String(desplegada));
 }
-function ocultarBarra() {
-  if (estado.barraVisible) return;
-  if (document.activeElement === elInput) return;
-  document.body.classList.add("oculta");
-  vistaWeb({ accion:"barraTemporal", expandida:false });
+function desplegarBarra(expandida) {
+  estado.barraExpandida = expandida;
+  pintarBarra();
+  vistaWeb({ accion:"barraTemporal", expandida });
 }
-elFranja.addEventListener("mouseenter", () => mostrarBarra(true));
-elFranja.addEventListener("click", () => mostrarBarra(true));
-elBarra.addEventListener("mouseenter", () => clearTimeout(temporizadorOcultar));
-elBarra.addEventListener("mouseleave", () => {
-  clearTimeout(temporizadorOcultar);
-  temporizadorOcultar = setTimeout(ocultarBarra, 700);
+btnMenu.addEventListener("click", () => {
+  if (estado.barraVisible) return; /* fijada: el ojo la desfija */
+  desplegarBarra(!estado.barraExpandida);
 });
 btnBarra.addEventListener("click", () => {
   const visible = !estado.barraVisible;
-  vistaWeb({ accion:"barra", visible }).then(() => {
-    if (!visible) {
-      /* Ocultar ya, sin esperar a que el puntero salga. */
-      document.body.classList.add("oculta");
-      elInput.blur();
-    }
-  });
+  estado.barraVisible = visible;
+  if (!visible) estado.barraExpandida = false;
+  pintarBarra();
+  if (!visible) elInput.blur();
+  vistaWeb({ accion:"barra", visible });
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !estado.barraVisible && estado.barraExpandida
+      && document.activeElement !== elInput) desplegarBarra(false);
 });
 
 /* ── Controles ─────────────────────────────────────────────────────── */
@@ -321,7 +331,7 @@ document.getElementById("form-direccion").addEventListener("submit", (e) => {
   vistaWeb({ accion:"navegar", url });
   elInput.blur();
 });
-elInput.addEventListener("focus", () => { clearTimeout(temporizadorOcultar); elInput.select(); });
+elInput.addEventListener("focus", () => elInput.select());
 elInput.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { elInput.value = estado.url; elInput.blur(); }
 });
@@ -360,19 +370,17 @@ window.addEventListener("novanner-descarga", (e) => {
                                 "Descargando: " + nombre;
   elAviso.classList.toggle("error", d.estado === "error");
   elAviso.classList.add("visible");
-  mostrarBarra(true);
+  if (!estado.barraVisible && !estado.barraExpandida) desplegarBarra(true);
   clearTimeout(temporizadorAviso);
   temporizadorAviso = setTimeout(() => {
     elAviso.classList.remove("visible");
-    ocultarBarra();
+    if (!estado.barraVisible) desplegarBarra(false);
   }, d.estado === "iniciada" ? 2500 : 4500);
 });
 
 /* ── Arranque: el shell manda el estado real ───────────────────────── */
 aplicarEstado(host.config);
-vistaWeb({ accion:"estado" }).then(() => {
-  if (!estado.barraVisible) document.body.classList.add("oculta");
-});
+vistaWeb({ accion:"estado" }).then(pintarBarra);
 </script>
 </body>
 </html>

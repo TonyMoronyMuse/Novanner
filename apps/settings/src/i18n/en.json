@@ -67,6 +67,8 @@
   "side": "Side",
   "barCentered": "Centered",
   "barCenteredHint": "Gathers the bar's items in the middle on a soft glass island, like a dock.",
+  "barIconSize": "Bar icon size",
+  "barIconSizeHint": "How large the bar's app icons are. Custom goes from 20 to 100.",
   "barEntries": "Items",
   "entryNames": {
     "logo": "Logo (opens the launcher)",
@@ -227,7 +229,7 @@
   "updates": "Updates",
   "checkUpdates": "Check for updates",
   "autoUpdate": "Install updates automatically",
-  "aboutBody": "Novanner by TonyMorony: a Caelestia-style desktop shell for Windows, based on Norbanner 0.2.17 by NobodyNot543 (MIT). The Performance / Gaming engine is based on Bear Performance 0.5.3 by Bear Client and Saayk (MIT). A frame around the screen, a vertical bar, drawers and plugin widgets, coloured with Material You.",
+  "aboutBody": "Novanner by TonyMorony: a Caelestia-style desktop shell for Windows, based on Norbanner 0.2.18 by NobodyNot543 (MIT). The Performance / Gaming engine is based on Bear Performance 0.5.3 by Bear Client and Saayk (MIT). A frame around the screen, a vertical bar, drawers and plugin widgets, coloured with Material You.",
   "version": "Version",
   "repository": "Source code",
   "checkNow": "Check now",

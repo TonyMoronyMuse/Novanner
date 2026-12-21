@@ -198,21 +198,24 @@ el login funcionan como en un navegador, y la sesión persiste en
 puente `Novanner` **no** se inyecta en la página, solo en tu barra.
 
 La barra maneja la vista con `vistaWeb(obj)`, que resuelve el estado
-`{ url, zoom, barraVisible }` (también persistido en la config de tu instancia):
+`{ url, zoom, barraVisible, barraExpandida }` (también persistido en la config de tu instancia):
 
 ```js
 await Novanner.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
 await Novanner.vistaWeb({ accion: "recargar" });
 await Novanner.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
 await Novanner.vistaWeb({ accion: "barra", visible: false }); // ocultar (persistente)
-await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // hover
+await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // desplegar sobre la página
 const estado = await Novanner.vistaWeb({ accion: "estado" });
 Novanner.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 ```
 
-Ocultar la barra la colapsa a una franja de 14 px y la página ocupa
-toda la tarjeta; tu HTML debe pintar esa franja (p. ej. una pastilla) y
-pedir `barraTemporal` al pasar el puntero. La franja nativa de agarre
+La página ocupa siempre toda la tarjeta y la barra flota ENCIMA de
+ella (0.5.1): desplegarla nunca mueve la página. Sin fijar, tu HTML
+se reduce a un botón hamburguesa en la esquina superior derecha
+(40×40 lógicos) que pide `barraTemporal` al tocarlo; un clic fuera
+de la barra la cierra y el shell avisa con `barraExpandida: false`
+en el estado. Nada de revelar por hover. La franja nativa de agarre
 del shell sigue arriba para mover el widget.
 
 **Enlaces y descargas (ft.17).** En la vista web, un enlace normal
