@@ -442,6 +442,7 @@ fn memory_held() -> Result<()> {
                         drop_fence: None,
                         drop_fade: 0.0,
                         palettes: (palette, palette, true),
+                        plugins: &[],
                     },
                 );
             })?;

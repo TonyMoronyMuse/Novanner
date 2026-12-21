@@ -153,10 +153,12 @@ const START_GRACE: Duration = Duration::from_millis(600);
 /// leaves them.
 const KEYBOARD_SHOWN: Duration = Duration::from_millis(1600);
 const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
-/// How long that is: longer than crossing to the other monitor takes.
-const EDGE_DWELL: Duration = Duration::from_millis(280);
+/// How long that is: longer than crossing to the other monitor takes,
+/// short enough that resting there feels instant (0.6.3; Tony measured
+/// about two seconds, see `osd_dwell_wait`).
+const EDGE_DWELL: Duration = Duration::from_millis(200);
 /// How long the pointer rests at the sliders' edge before they come out.
-const OSD_DWELL: Duration = Duration::from_millis(400);
+const OSD_DWELL: Duration = Duration::from_millis(150);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -6208,11 +6210,20 @@ impl App {
                             || s.pressed.is_some()
                             || (s.session.wanted && !s.session_pinned)
                             || s.launcher.wanted
+                            // 0.6.3: the sliders' dwell is still
+                            // counting with the mouse already still.
+                            || s.osd_dwell.is_some()
                     })
                     || self.desks.iter().any(|d| d.drag.is_some());
                 if mirando {
                     self.poll_pointer();
                     self.desk_poll();
+                }
+                // 0.6.3: an expanded web bar folds on a click outside
+                // or Escape; that check lives in `sync_plugins`,
+                // which otherwise only runs inside render.
+                if self.plugins.barra_expandida() {
+                    self.sync_plugins();
                 }
             }
             Event::Timer(TIMER_SECOND) => {
@@ -7017,10 +7028,11 @@ impl App {
             self.diag_at = Instant::now();
             let now = Instant::now();
             norbanner_shell::log::line(&format!(
-                "cpu diag: poll={} spectrum={} desk_anim={} screens_animating={} desks_dirty={} media_playing={}",
+                "cpu diag: poll={} spectrum={} desk_anim={} desk_anim_ms={} screens_animating={} desks_dirty={} media_playing={}",
                 self.poll_running,
                 self.spectrum.is_some(),
                 self.desk_anim,
+                self.desk_anim_ms,
                 self.screens.iter().filter(|s| s.animating(now)).count(),
                 self.desks.iter().filter(|d| d.dirty || d.tick).count(),
                 self.state.media.as_ref().is_some_and(|t| t.playing),
@@ -7261,7 +7273,9 @@ impl App {
         let mut wanted_previews: Option<Vec<isize>> = None;
         let mut wanted_tray = false;
         let mut wanted_session = false;
-        let mut wanted_dwell = false;
+        // 0.6.3: how long until the sliders' dwell is met, so the
+        // wake-up timer is armed for exactly that long (see below).
+        let mut wanted_dwell: Option<Duration> = None;
         let mut wanted_keyboard = false;
         // While something is carried over the bar only the folders open, to
         // take it.
@@ -7377,11 +7391,14 @@ impl App {
                 }
                 let dwell = if shared { EDGE_DWELL } else { OSD_DWELL };
                 if hovered && !screen.osd.wanted {
-                    let since = *screen.osd_dwell.get_or_insert_with(|| {
-                        wanted_dwell = true;
-                        now
-                    });
-                    hovered = now.duration_since(since) >= dwell;
+                    let since = *screen.osd_dwell.get_or_insert(now);
+                    match osd_dwell_wait(since, now, dwell) {
+                        None => hovered = true,
+                        Some(wait) => {
+                            hovered = false;
+                            wanted_dwell = Some(wanted_dwell.map_or(wait, |w| w.min(wait)));
+                        }
+                    }
                 } else {
                     screen.osd_dwell = None;
                 }
@@ -7657,13 +7674,19 @@ impl App {
         if wanted_keyboard {
             self.keyboard_timer(KEYBOARD_LEFT);
         }
-        if wanted_dwell {
-            // SAFETY: One-shot timer on our window.
+        if let Some(wait) = wanted_dwell {
+            // SAFETY: One-shot timer on our window. 0.6.3: armed for
+            // the dwell still missing, every time. Before it was a
+            // fixed 300 ms armed only when the dwell started — shorter
+            // than the 400 ms dwell, never re-armed, and with the
+            // mouse still the pointer poll had already stopped, so
+            // the sliders waited for the next mouse move (Tony: about
+            // two seconds).
             unsafe {
                 SetTimer(
                     Some(self.control),
                     TIMER_DWELL,
-                    EDGE_DWELL.as_millis() as u32 + 20,
+                    wait.as_millis() as u32 + 20,
                     None,
                 );
             }
@@ -7906,6 +7929,11 @@ impl App {
                 .screens
                 .iter()
                 .any(|s| s.drag.is_some() || s.pressed.is_some())
+            // 0.6.3: the sliders' edge dwell counts with the mouse
+            // still; the poll must outlive it. Same for an expanded
+            // web bar waiting for a click outside.
+            || self.screens.iter().any(|s| s.osd_dwell.is_some())
+            || self.plugins.barra_expandida()
             || self.desks.iter().any(|d| d.drag.is_some());
         if poll == self.poll_running {
             return;
@@ -7927,11 +7955,23 @@ impl App {
             .iter()
             .any(|s| s.dirty || s.tick || s.animating(now))
             || self.desk_wants_frame()
+            // 0.6.3: a native plugin-bar click (the hamburger) is
+            // drained by `sync_plugins` inside render.
+            || self.plugins.has_pending()
     }
 }
 
 fn is_windows_arrow(vk: u16, win: bool) -> bool {
     win && matches!(vk, 0x25..=0x28)
+}
+
+/// 0.6.3: how long the pointer still has to rest at the sliders' edge
+/// before they come out; `None` when the dwell is already met. The
+/// wake-up timer is armed for exactly this, so the sliders appear at
+/// the dwell (150/200 ms) even with the mouse perfectly still.
+fn osd_dwell_wait(since: Instant, now: Instant, dwell: Duration) -> Option<Duration> {
+    let rested = now.duration_since(since);
+    (rested < dwell).then(|| dwell - rested)
 }
 
 impl Drop for App {
@@ -8049,6 +8089,24 @@ mod tests {
         ));
         assert!(!starting(Some(&last), "brave", now + APP_KEY_STARTING));
         assert!(!starting(None, "brave", now));
+    }
+
+    #[test]
+    fn the_sliders_wait_is_the_dwell_still_missing() {
+        let since = Instant::now();
+        assert_eq!(osd_dwell_wait(since, since, OSD_DWELL), Some(OSD_DWELL));
+        assert_eq!(
+            osd_dwell_wait(since, since + Duration::from_millis(100), OSD_DWELL),
+            Some(Duration::from_millis(50))
+        );
+        assert_eq!(osd_dwell_wait(since, since + OSD_DWELL, OSD_DWELL), None);
+        assert_eq!(
+            osd_dwell_wait(since, since + Duration::from_secs(2), EDGE_DWELL),
+            None
+        );
+        // Both dwells stay under the 300 ms Tony asked for.
+        assert!(OSD_DWELL < Duration::from_millis(300));
+        assert!(EDGE_DWELL < Duration::from_millis(300));
     }
 
     #[test]

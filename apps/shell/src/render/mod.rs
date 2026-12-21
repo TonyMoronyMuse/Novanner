@@ -201,7 +201,6 @@ impl Gpu {
                 height: desc.Height,
                 steady: 0,
                 parts: Vec::new(),
-                steady_at: std::time::Instant::now(),
             };
             surface.create_views(self)?;
             Ok(surface)
@@ -448,39 +447,28 @@ pub struct Surface {
     views: Option<Views>,
     pub width: u32,
     pub height: u32,
-    /// How many whole frames in a row hold the same still content, the
-    /// parts that move over it, and when the last one was drawn.
+    /// How many whole frames in a row hold the same still content, and
+    /// the parts that move over it.
     steady: u32,
     parts: Vec<RECT>,
-    steady_at: std::time::Instant,
 }
 
 impl Surface {
-    /// Whether the next frame can draw only `parts`, the rest being what
-    /// it was. `fresh`: something else changed too. There are two buffers,
-    /// used in turns: both must hold the still content first, drawn at
-    /// nearly the same moment.
     /// Forgets the still content both buffers were assumed to hold, so
     /// the next frames are drawn whole again.
     pub fn invalidate(&mut self) {
         self.steady = 0;
     }
 
+    /// Whether the next frame can draw only `parts`, the rest being what
+    /// it was. `fresh`: something else changed too. There are two buffers,
+    /// used in turns: both must hold the still content first.
     pub fn in_parts(&mut self, fresh: bool, parts: &[RECT]) -> bool {
-        let now = std::time::Instant::now();
-        if fresh || parts.is_empty() || self.parts != parts {
-            self.steady = 0;
+        let changed = self.parts != parts;
+        if changed {
             self.parts = parts.to_vec();
         }
-        if self.steady >= 2 {
-            return true;
-        }
-        if now.duration_since(self.steady_at).as_millis() > 100 {
-            self.steady = 0;
-        }
-        self.steady += 1;
-        self.steady_at = now;
-        false
+        parts_ready(&mut self.steady, fresh || parts.is_empty(), changed)
     }
 
     fn create_views(&mut self, gpu: &Gpu) -> Result<()> {
@@ -575,5 +563,51 @@ impl Surface {
         self.width = width;
         self.height = height;
         self.create_views(gpu)
+    }
+}
+
+/// 0.6.3: whether both buffers already hold the still content, so only
+/// the moving parts need drawing. `steady` counts whole frames drawn
+/// with the same still content and parts; two fill both buffers.
+///
+/// There is deliberately no time limit between those whole frames.
+/// Before, frames more than 100 ms apart restarted the count — but the
+/// pace governor slows animation frames to 132-200 ms exactly when
+/// drawing is expensive, so on Tony's PC the partial path never
+/// engaged and every animation tick redrew the whole desktop layer
+/// (61% of a core in his log, frames stretched to 400%, which kept
+/// every frame past the limit forever). Anything that changes the
+/// still content arrives as `fresh`/`changed`, however long the gap.
+fn parts_ready(steady: &mut u32, fresh: bool, changed: bool) -> bool {
+    if fresh || changed {
+        *steady = 0;
+    }
+    if *steady >= 2 {
+        return true;
+    }
+    *steady += 1;
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts_ready;
+
+    #[test]
+    fn two_whole_frames_then_parts() {
+        let mut steady = 0;
+        assert!(!parts_ready(&mut steady, false, false));
+        assert!(!parts_ready(&mut steady, false, false));
+        assert!(parts_ready(&mut steady, false, false));
+        assert!(parts_ready(&mut steady, false, false));
+    }
+
+    #[test]
+    fn fresh_or_changed_restarts() {
+        let mut steady = 2;
+        assert!(!parts_ready(&mut steady, true, false));
+        assert!(!parts_ready(&mut steady, false, false));
+        assert!(parts_ready(&mut steady, false, false));
+        assert!(!parts_ready(&mut steady, false, true));
     }
 }

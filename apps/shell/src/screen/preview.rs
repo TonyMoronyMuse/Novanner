@@ -603,6 +603,7 @@ fn glass_widgets() -> Result<()> {
                 drop_fence: None,
                 drop_fade: 0.0,
                 palettes: (palette, light, true),
+                plugins: &[],
             };
             let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
             widgets::draw(
@@ -754,6 +755,7 @@ fn drip_widget() -> Result<()> {
                     drop_fence: None,
                     drop_fade: 0.0,
                     palettes: (palette, light, true),
+                    plugins: &[],
                 };
                 let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
                 widgets::draw(

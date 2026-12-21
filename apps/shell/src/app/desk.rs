@@ -369,7 +369,32 @@ impl App {
         if !shown {
             return false;
         }
-        self.desk_music_moves() || self.desk_moving_else(now)
+        // 0.6.3: the music widget must be on a shown layer; one on a
+        // covered monitor kept the animation timer (and its redraws)
+        // running for a widget nobody could see.
+        self.music_moves_on_shown() || self.desk_moving_else(now)
+    }
+
+    /// Whether a widget that moves with the music sits on a shown
+    /// layer while a song plays.
+    fn music_moves_on_shown(&self) -> bool {
+        if !self.state.media.as_ref().is_some_and(|t| t.playing) {
+            return false;
+        }
+        (0..self.desks.len()).any(|i| {
+            (!self.desks[i].covered || self.desks[i].raised())
+                && self.music_moves_on(self.desk_number(i))
+        })
+    }
+
+    /// Whether a widget that moves with the music sits on screen
+    /// `number` (the number widgets are stored with).
+    fn music_moves_on(&self, number: u32) -> bool {
+        self.config
+            .desktop
+            .widgets
+            .iter()
+            .any(|w| w.screen == number && widgets::moves_with_music(w))
     }
 
     /// Whether something on the desktop moves besides its music widgets.
@@ -498,8 +523,21 @@ impl App {
         if self.live.is_some() && !self.advance_live(now) && !self.desk_moves_besides_live(now) {
             return;
         }
-        for desk in &mut self.desks {
-            if !desk.covered || desk.raised() {
+        // 0.6.3: only the layers with something moving tick. Before,
+        // every shown layer ticked on every animation frame, so the
+        // monitor without the music widget redrew too (Tony's log:
+        // desk_anim=true and a dirty desk every minute, drawing at
+        // 61% of a core). Effects and the live wallpaper can be on
+        // any layer; music only moves its own widget's layer.
+        let everywhere = self.desk_effects(now)
+            || self
+                .live
+                .as_ref()
+                .is_some_and(crate::live_wallpaper::Live::moving);
+        let numbers: Vec<u32> = (0..self.desks.len()).map(|i| self.desk_number(i)).collect();
+        let music: Vec<bool> = numbers.iter().map(|n| self.music_moves_on(*n)).collect();
+        for (i, desk) in self.desks.iter_mut().enumerate() {
+            if (!desk.covered || desk.raised()) && (everywhere || music[i]) {
                 desk.tick = true;
             }
         }
@@ -697,19 +735,27 @@ impl App {
                 .iter()
                 .filter(|w| w.screen == numbers[i]);
             let mut needs = false;
+            let mut tick = false;
             for widget in shown {
-                needs |= match widget.kind.as_str() {
-                    "clock" => widget.shows("seconds") || clock_minute_changed,
-                    "music" => playing,
-                    "calendar" => clock_minute_changed,
+                match widget.kind.as_str() {
+                    "clock" => needs |= widget.shows("seconds") || clock_minute_changed,
+                    // 0.6.3: a music widget that moves with the song
+                    // already redraws in parts on the animation tick;
+                    // marking the whole layer dirty every second forced
+                    // a full redraw and restarted the partial path.
+                    // Still styles keep the per-second progress update.
+                    "music" if playing && widgets::moves_with_music(widget) => tick = true,
+                    "music" => needs |= playing,
+                    "calendar" => needs |= clock_minute_changed,
                     "system" => {
                         sample = true;
-                        true
+                        needs = true;
                     }
-                    _ => false,
-                };
+                    _ => {}
+                }
             }
             desk.dirty |= needs;
+            desk.tick |= tick;
         }
         if sample {
             self.state.usage = self.sampler.sample();
@@ -1043,6 +1089,25 @@ impl App {
             .map(|(_, _, reach)| widgets::pixels(*reach, scale))
             .collect();
         let fresh = desk.dirty;
+        // 0.6.3: a tick on a layer where nothing moves with the music
+        // (and nothing else changed) has nothing to draw. Before it
+        // fell through to a whole-layer redraw every animation frame.
+        // An empty `moving` with a music widget placed means overlap,
+        // which still needs the whole layer below.
+        if alone
+            && !fresh
+            && moving.is_empty()
+            && !desk.placed.iter().any(|(index, _)| {
+                config
+                    .desktop
+                    .widgets
+                    .get(*index)
+                    .is_some_and(widgets::moves_with_music)
+            })
+        {
+            desk.tick = false;
+            return true;
+        }
         if !desk.surface().in_parts(fresh, &parts) {
             return false;
         }

@@ -471,7 +471,17 @@ struct View {
 /// 0.6.2: native Win32 controls of a web card's bar — hamburger,
 /// address, go, reload, zoom, open externally, pin eye, download
 /// aviso. No renderer of its own.
+///
+/// 0.6.3: the controls live in their own popup window OWNED by the
+/// card overlay, not as children of it. As children (0.6.2) they
+/// shared the overlay with the page's WebView2 child, and nothing
+/// guarantees a native sibling stays above that child: WebView2
+/// raises its window when the page loads or takes focus, and Tony's
+/// hamburger simply vanished under the page. An owned window is
+/// always above its owner (and everything inside it) by construction,
+/// so the bar is visible whenever the card is.
 struct BarraWeb {
+    ventana: HWND,
     menu: HWND,
     direccion: HWND,
     ir: HWND,
@@ -483,6 +493,8 @@ struct BarraWeb {
     ojo: HWND,
     aviso: HWND,
     firma: String,
+    /// The bar was shown at least once (logged once per instance).
+    anunciada: bool,
 }
 
 /// Actions queued by the native web bar.
@@ -599,9 +611,23 @@ thread_local! {
     static ACCIONES_WEB: RefCell<Vec<(isize, AccionWeb)>> = const { RefCell::new(Vec::new()) };
     /// Original window procs of subclassed address edits, by edit hwnd.
     static PROCESOS_EDIT: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+    /// 0.6.3: web-bar popup hwnd -> its card overlay hwnd, so actions
+    /// queued from the popup find their view.
+    static BARRA_VENTANA: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     /// Theme colours for native controls: (surface, text, primary).
     static COLORES: RefCell<(u32, u32, u32)> =
         const { RefCell::new((0x1C212B, 0xE6E9F0, 0x00BFFF)) };
+}
+
+/// The card overlay a window belongs to: itself, or its owner card
+/// for a web-bar popup (0.6.3).
+fn overlay_de(hwnd: HWND) -> isize {
+    BARRA_VENTANA.with(|m| {
+        m.borrow()
+            .get(&(hwnd.0 as isize))
+            .copied()
+            .unwrap_or(hwnd.0 as isize)
+    })
 }
 
 /// 0.6.2: address edit subclass — Enter navigates, Escape restores
@@ -622,7 +648,7 @@ unsafe extern "system" fn direccion_proc(
         } else {
             AccionWeb::Escape
         };
-        ACCIONES_WEB.with(|a| a.borrow_mut().push((padre.0 as isize, accion)));
+        ACCIONES_WEB.with(|a| a.borrow_mut().push((overlay_de(padre), accion)));
         return LRESULT(0);
     }
     let viejo = PROCESOS_EDIT.with(|p| p.borrow().get(&(hwnd.0 as isize)).copied());
@@ -648,12 +674,14 @@ unsafe extern "system" fn plugin_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 0.6.3: actions from a web-bar popup belong to its card overlay.
+    let destino = overlay_de(hwnd);
     let cola = |accion: AccionApp| {
-        ACCIONES.with(|a| a.borrow_mut().push((hwnd.0 as isize, accion)));
+        ACCIONES.with(|a| a.borrow_mut().push((destino, accion)));
     };
     match msg {
         WM_LBUTTONDOWN => {
-            CLICS.with(|clics| clics.borrow_mut().push(hwnd.0 as isize));
+            CLICS.with(|clics| clics.borrow_mut().push(destino));
         }
         // ft.15: right-click on a native app card queues the shell's
         // own menu — never a browser menu (there is no browser).
@@ -693,21 +721,21 @@ unsafe extern "system" fn plugin_proc(
                 (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
                 (ID_REABRIR, _) => cola(AccionApp::Reabrir),
                 (ID_WEB_MENU, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Menu))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Menu))),
                 (ID_WEB_IR, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Ir))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Ir))),
                 (ID_WEB_RECARGAR, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Recargar))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Recargar))),
                 (ID_WEB_ZOOM_MENOS, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(-10.0)))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(-10.0)))),
                 (ID_WEB_ZOOM_PCT, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(0.0)))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(0.0)))),
                 (ID_WEB_ZOOM_MAS, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Zoom(10.0)))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(10.0)))),
                 (ID_WEB_EXTERNO, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Externo))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Externo))),
                 (ID_WEB_OJO, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((hwnd.0 as isize, AccionWeb::Ojo))),
+                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Ojo))),
                 _ => {}
             }
         }
@@ -863,6 +891,26 @@ impl PluginHost {
         for view in self.views.drain(..) {
             destroy(view);
         }
+    }
+
+    /// 0.6.3: native-control actions are waiting (a hamburger click,
+    /// an app-card button). The shell only renders when something
+    /// wants a frame, and `sync` — which drains these — runs from
+    /// render; without this a click on a quiet desktop waited for
+    /// the next unrelated frame.
+    pub fn has_pending(&self) -> bool {
+        ACCIONES_WEB.with(|a| !a.borrow().is_empty())
+            || ACCIONES.with(|a| !a.borrow().is_empty())
+            || CLICS.with(|c| !c.borrow().is_empty())
+    }
+
+    /// 0.6.3: a web bar is temporarily expanded; the pointer poll
+    /// must stay alive so a click outside folds it at once (0.5.1)
+    /// instead of at the next unrelated frame.
+    pub fn barra_expandida(&self) -> bool {
+        self.views
+            .iter()
+            .any(|v| v.visible && v.page.is_some() && !v.barra_visible && v.barra_expandida)
     }
 
     /// App windows already claimed by a card, so two cards never
@@ -1200,15 +1248,37 @@ impl PluginHost {
             if view.visible {
                 sink_above_desk(view);
             }
+            // 0.6.3: self-heal the web bar popup like the overlay
+            // above — a card that should show its hamburger/bar whose
+            // popup is hidden gets it back, logged per instance. The
+            // popup is owned by the overlay, so it cannot sit under
+            // the page; this only covers it being hidden outright.
+            if let Some(b) = &view.barra_web {
+                // SAFETY: read-only visibility query on our own popup.
+                let mostrada = unsafe { IsWindowVisible(b.ventana).as_bool() };
+                if mostrada != view.visible {
+                    norbanner_shell::log::line(&format!(
+                        "plugin web {}/{}: barra {} debiendo {}; recolocando",
+                        view.plugin,
+                        view.instancia,
+                        if mostrada { "visible" } else { "oculta" },
+                        if view.visible { "verse" } else { "ocultarse" }
+                    ));
+                    place(view);
+                }
+            }
         }
         if tema_cambio {
             self.tema_json = tema_json.to_string();
             // Native bars repaint with the new theme colours.
             for view in &self.views {
                 if view.nativa.is_some() || view.barra_web.is_some() {
-                    // SAFETY: our own window.
+                    // SAFETY: our own windows (overlay + bar popup).
                     unsafe {
                         let _ = InvalidateRect(Some(view.hwnd), None, true);
+                        if let Some(b) = &view.barra_web {
+                            let _ = InvalidateRect(Some(b.ventana), None, true);
+                        }
                     }
                 }
             }
@@ -1769,7 +1839,13 @@ impl PluginHost {
             view.nativa = crear_nativa(hwnd, want.scale, tema_json);
         }
         if view.page.is_some() {
-            view.barra_web = crear_barra_web(hwnd, want.scale, tema_json);
+            view.barra_web = crear_barra_web(
+                hwnd,
+                &view.plugin.clone(),
+                &view.instancia.clone(),
+                want.scale,
+                tema_json,
+            );
             // No bar face to load: suspension only waits for the page.
             view.cara_cargada = true;
         }
@@ -2359,17 +2435,49 @@ fn guardar_app(view: &View) {
 
 /// 0.6.2: creates the native controls of a web card's bar, themed
 /// like the app card's (ft.15). The address edit is subclassed for
-/// Enter/Escape.
-fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWeb> {
+/// Enter/Escape. 0.6.3: they live in a popup window owned by the
+/// overlay (see `BarraWeb`), so the page's WebView2 child can never
+/// cover them.
+fn crear_barra_web(
+    overlay: HWND,
+    plugin: &str,
+    instancia: &str,
+    scale: f32,
+    tema_json: &str,
+) -> Option<BarraWeb> {
     let fuente = serde_json::from_str::<serde_json::Value>(tema_json)
         .ok()
         .and_then(|t| t["fuente"].as_str().map(str::to_string))
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| "Segoe UI".into());
-    // SAFETY: creating our own child controls; font kept for the
-    // card's life (small, one per web card).
+    // SAFETY: creating our own popup and child controls; font kept
+    // for the card's life (small, one per web card).
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
+        // Owned by the overlay: always above it (and its WebView2
+        // child), destroyed with it, out of the taskbar/Alt-Tab.
+        let ventana = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            CLASS,
+            w!("Novanner barra web"),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            10,
+            Some(overlay),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        NATIVAS.with(|n| {
+            n.borrow_mut().insert(ventana.0 as isize);
+        });
+        BARRA_VENTANA.with(|m| {
+            m.borrow_mut()
+                .insert(ventana.0 as isize, overlay.0 as isize);
+        });
         let familia = windows::core::HSTRING::from(fuente.as_str());
         let font = CreateFontW(
             -((13.0 * scale).round() as i32),
@@ -2400,7 +2508,7 @@ fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWe
                 0,
                 10,
                 10,
-                Some(overlay),
+                Some(ventana),
                 Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as _)),
                 Some(instance.into()),
                 None,
@@ -2412,6 +2520,7 @@ fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWe
             hwnd
         };
         let barra = BarraWeb {
+            ventana,
             menu: control(w!("BUTTON"), "☰", WS_TABSTOP.0, ID_WEB_MENU),
             direccion: control(
                 w!("EDIT"),
@@ -2428,6 +2537,7 @@ fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWe
             ojo: control(w!("BUTTON"), "Ocultar", WS_TABSTOP.0, ID_WEB_OJO),
             aviso: control(w!("STATIC"), "", 0, 0),
             firma: String::new(),
+            anunciada: false,
         };
         if !barra.direccion.is_invalid() {
             let viejo = SetWindowLongPtrW(
@@ -2439,36 +2549,50 @@ fn crear_barra_web(overlay: HWND, scale: f32, tema_json: &str) -> Option<BarraWe
                 p.borrow_mut().insert(barra.direccion.0 as isize, viejo);
             });
         }
-        norbanner_shell::log::line("plugin web: barra nativa creada (sin WebView propio)");
+        norbanner_shell::log::line(&format!(
+            "plugin web {plugin}/{instancia}: barra nativa creada (ventana propia sobre la pagina, sin WebView)"
+        ));
         Some(barra)
     }
 }
 
-/// Positions/shows the native web bar: collapsed only the ☰ in the
-/// top-right corner; pinned/expanded/editing the full row floats
-/// over the page top, which never moves (0.5.1 behaviour).
-fn layout_barra_web(view: &View) {
+/// Positions/shows the native web bar popup over the card: collapsed
+/// only the ☰ in the top-right corner; pinned/expanded/editing the
+/// full row floats over the page top, which never moves (0.5.1
+/// behaviour). The popup is owned by the overlay, so it stays above
+/// the page's WebView2 child by construction (0.6.3); it follows the
+/// card on drags through `place`, hides with it, and is click-through
+/// while editing, like the overlay.
+fn layout_barra_web(view: &mut View) {
     let Some(b) = &view.barra_web else { return };
-    let (_, _, w, h) = view.rect;
+    let (x, y, w, h) = view.rect;
     let s = view.scale;
     let px = |v: f32| (v * s).round() as i32;
-    let mostrar = |hwnd: HWND, visible: bool, x: i32, y: i32, ancho: i32, alto: i32| {
-        // SAFETY: our own child controls, above the page WebView.
+    let desplegada = view.barra_visible || view.barra_expandida || view.editando;
+    let lado = px(BOTON_MENU).clamp(1, w.max(1).min(h.max(1)));
+    let barra = px(BARRA).clamp(1, h.max(1));
+    let con_aviso = desplegada && !view.aviso.is_empty() && view.aviso_hasta.is_some();
+    // The popup's place on screen and the controls inside it.
+    let (vx, vy, vw, vh) = if desplegada {
+        (x, y, w.max(1), barra + if con_aviso { px(30.0) } else { 0 })
+    } else {
+        (x + (w - lado).max(0), y, lado, lado)
+    };
+    let mostrar = |hwnd: HWND, visible: bool, cx: i32, cy: i32, ancho: i32, alto: i32| {
+        // SAFETY: our own child controls inside the bar popup.
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOP),
-                x,
-                y,
+                cx,
+                cy,
                 ancho.max(1),
                 alto.max(1),
                 SWP_NOACTIVATE,
             );
-            let _ = ShowWindow(hwnd, if visible && view.visible { SW_SHOW } else { SW_HIDE });
+            let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
         }
     };
-    let desplegada = view.barra_visible || view.barra_expandida || view.editando;
-    let lado = px(BOTON_MENU).clamp(1, w.max(1).min(h.max(1)));
     if !desplegada {
         for hwnd in [
             b.direccion, b.ir, b.recargar, b.zoom_menos, b.zoom_pct, b.zoom_mas, b.externo, b.ojo,
@@ -2476,34 +2600,74 @@ fn layout_barra_web(view: &View) {
         ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
-        mostrar(b.menu, true, (w - lado).max(0), 0, lado, lado);
-        return;
+        mostrar(b.menu, true, 0, 0, lado, lado);
+    } else {
+        let pad = px(8.0);
+        let by = px(9.0);
+        let bh = (barra - px(18.0)).max(px(20.0));
+        // From the right: ☰, ojo, externo, zoom+, %, zoom-, recargar, Ir.
+        let mut cx = w - pad;
+        let boton = |hwnd: HWND, ancho: f32, cx: &mut i32| {
+            *cx -= px(ancho);
+            mostrar(hwnd, true, *cx, by, px(ancho), bh);
+            *cx -= px(5.0);
+        };
+        boton(b.menu, 34.0, &mut cx);
+        boton(b.ojo, 62.0, &mut cx);
+        boton(b.externo, 32.0, &mut cx);
+        boton(b.zoom_mas, 28.0, &mut cx);
+        boton(b.zoom_pct, 52.0, &mut cx);
+        boton(b.zoom_menos, 28.0, &mut cx);
+        boton(b.recargar, 32.0, &mut cx);
+        boton(b.ir, 40.0, &mut cx);
+        mostrar(b.direccion, true, pad, by, (cx - pad).max(px(60.0)), bh);
+        mostrar(b.aviso, con_aviso, pad, barra + px(4.0), w - 2 * pad, px(22.0));
     }
-    let barra = px(BARRA).clamp(1, h.max(1));
-    let pad = px(8.0);
-    let by = px(9.0);
-    let bh = (barra - px(18.0)).max(px(20.0));
-    // From the right: ☰, ojo, externo, zoom+, %, zoom-, recargar, Ir.
-    let mut x = w - pad;
-    let boton = |hwnd: HWND, ancho: f32, x: &mut i32| {
-        *x -= px(ancho);
-        mostrar(hwnd, true, *x, by, px(ancho), bh);
-        *x -= px(5.0);
-    };
-    boton(b.menu, 34.0, &mut x);
-    boton(b.ojo, 62.0, &mut x);
-    boton(b.externo, 32.0, &mut x);
-    boton(b.zoom_mas, 28.0, &mut x);
-    boton(b.zoom_pct, 52.0, &mut x);
-    boton(b.zoom_menos, 28.0, &mut x);
-    boton(b.recargar, 32.0, &mut x);
-    boton(b.ir, 40.0, &mut x);
-    mostrar(b.direccion, true, pad, by, (x - pad).max(px(60.0)), bh);
-    let con_aviso = !view.aviso.is_empty() && view.aviso_hasta.is_some();
-    mostrar(b.aviso, con_aviso, pad, barra + px(4.0), w - 2 * pad, px(22.0));
-    // SAFETY: repaint themed background behind the bar.
+    // SAFETY: our own popup; just above the overlay (owned, so never
+    // below it), click-through while editing like the overlay.
     unsafe {
-        let _ = InvalidateRect(Some(view.hwnd), None, true);
+        let ex = GetWindowLongPtrW(b.ventana, GWL_EXSTYLE);
+        let bits = (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as isize;
+        let nuevo = if view.editando { ex | bits } else { ex & !bits };
+        if nuevo != ex {
+            SetWindowLongPtrW(b.ventana, GWL_EXSTYLE, nuevo);
+        }
+        let encima = GetWindow(view.hwnd, GW_HWNDPREV)
+            .ok()
+            .filter(|w| *w != b.ventana);
+        let _ = SetWindowPos(
+            b.ventana,
+            Some(encima.unwrap_or(HWND_TOP)),
+            vx,
+            vy,
+            vw,
+            vh,
+            SWP_NOACTIVATE,
+        );
+        let _ = ShowWindow(
+            b.ventana,
+            if view.visible {
+                SW_SHOWNOACTIVATE
+            } else {
+                SW_HIDE
+            },
+        );
+        if view.visible {
+            // Repaint the themed background behind the controls.
+            let _ = InvalidateRect(Some(b.ventana), None, true);
+        }
+    }
+    if view.visible
+        && let Some(b) = &mut view.barra_web
+        && !b.anunciada
+    {
+        b.anunciada = true;
+        norbanner_shell::log::line(&format!(
+            "plugin web {}/{}: barra visible sobre la pagina ({})",
+            view.plugin,
+            view.instancia,
+            if desplegada { "desplegada" } else { "hamburguesa" }
+        ));
     }
 }
 
@@ -2952,6 +3116,16 @@ fn destroy(mut view: View) {
     NATIVAS.with(|n| {
         n.borrow_mut().remove(&(view.hwnd.0 as isize));
     });
+    // 0.6.3: the web-bar popup is owned by the overlay and dies with
+    // it; just forget the bookkeeping.
+    if let Some(b) = &view.barra_web {
+        NATIVAS.with(|n| {
+            n.borrow_mut().remove(&(b.ventana.0 as isize));
+        });
+        BARRA_VENTANA.with(|m| {
+            m.borrow_mut().remove(&(b.ventana.0 as isize));
+        });
+    }
     let hwnd = view.hwnd;
     drop(view.page);
     drop(view.webview);
