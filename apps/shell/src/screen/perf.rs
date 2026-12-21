@@ -233,7 +233,7 @@ fn frame_cost() -> Result<()> {
         .enumerate()
         .map(|(i, w)| (i, widgets::rect_of(w, bounds, safe)))
         .collect();
-    let moving = widgets::moving(&all, &placed, &[], bounds);
+    let moving = widgets::moving(&all, &placed, bounds);
     println!("{} of {} widgets move", moving.len(), all.len());
     let parts: Vec<RECT> = moving
         .iter()

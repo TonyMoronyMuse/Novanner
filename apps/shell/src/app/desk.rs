@@ -624,7 +624,7 @@ impl App {
     pub(super) fn desk_wants_frame(&self) -> bool {
         self.desks
             .iter()
-            .any(|d| (d.dirty || d.tick) && (!d.covered || d.raised()))
+            .any(|d| (d.dirty || d.tick || d.second_tick) && (!d.covered || d.raised()))
     }
 
     /// Drops the wallpaper's cut out subject, its copy on the card too.
@@ -746,6 +746,7 @@ impl App {
                     // Still styles keep the per-second progress update.
                     "music" if playing && widgets::moves_with_music(widget) => tick = true,
                     "music" => needs |= playing,
+                    "claude" => needs = true,
                     "calendar" => needs |= clock_minute_changed,
                     "system" => {
                         sample = true;
@@ -754,7 +755,12 @@ impl App {
                     _ => {}
                 }
             }
-            desk.dirty |= needs;
+            // 0.6.4: per-second widgets redraw in their region
+            // (second_tick), not the whole layer. Marking dirty
+            // every second also reset the partial path, so a
+            // playing song cost two whole-layer frames a second
+            // on top of its animation ticks.
+            desk.second_tick |= needs;
             desk.tick |= tick;
         }
         if sample {
@@ -791,7 +797,9 @@ impl App {
         let drawn: Vec<bool> = self
             .desks
             .iter()
-            .map(|desk| (desk.dirty || desk.tick) && (!desk.covered || desk.raised()))
+            .map(|desk| {
+                (desk.dirty || desk.tick || desk.second_tick) && (!desk.covered || desk.raised())
+            })
             .collect();
         if !drawn.contains(&true) {
             return;
@@ -805,7 +813,7 @@ impl App {
             && !self.desk_moving_else(now);
         let mut drawn = drawn;
         for (i, whole) in drawn.iter_mut().enumerate() {
-            *whole = *whole && !self.draw_moving_widgets(i, alone, now);
+            *whole = *whole && !self.draw_moving_widgets(i, alone, now, &plugin_names);
         }
         if !drawn.contains(&true) {
             return;
@@ -848,6 +856,7 @@ impl App {
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
         let live = self.live.as_ref();
+        let (mut whole_frames, mut whole_ms, mut whole_max) = (0u32, 0u64, 0u64);
         for (i, desk) in self.desks.iter_mut().enumerate() {
             if !drawn[i] {
                 continue;
@@ -867,6 +876,7 @@ impl App {
             });
             desk.dirty = false;
             desk.tick = false;
+            desk.second_tick = false;
             let tokens = Tokens::for_scale(&self.config, desk.scale);
             let bounds = desk.bounds();
             let pointer = desk.pointer;
@@ -893,6 +903,7 @@ impl App {
                 let (w, h) = (surface.width, surface.height);
                 look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
             }
+            let frame_start = Instant::now();
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
                 p.glass = glass;
                 // The animated wallpaper first, under everything.
@@ -956,9 +967,15 @@ impl App {
             }
             desk.hits = hits;
             desk.placed = placed;
+            let ms = frame_start.elapsed().as_millis() as u64;
+            whole_frames += 1;
+            whole_ms += ms;
+            whole_max = whole_max.max(ms);
         }
+        self.diag_whole += whole_frames;
+        self.diag_draw_ms += whole_ms;
+        self.diag_draw_max_ms = self.diag_draw_max_ms.max(whole_max);
     }
-
 
     /// Fork ft TonyMorony: every placed plugin widget gets its own
     /// instance id (its own config), so several cards of one plugin are
@@ -1038,6 +1055,7 @@ impl App {
         let tema = serde_json::json!({
             "oscuro": self.theme.dark,
             "primario": format!("#{}", pal.primary.hex()),
+            "sobrePrimario": format!("#{}", pal.on_primary.hex()),
             "secundario": format!("#{}", pal.secondary.hex()),
             "terciario": format!("#{}", pal.tertiary.hex()),
             "superficie": format!("#{}", pal.surface_container.hex()),
@@ -1058,11 +1076,90 @@ impl App {
         }
     }
 
-    /// Draws again only the widgets of a layer that move with the music.
-    /// `false` when the whole layer has to be drawn: something else changed
-    /// (or moves, when they are not `alone`), or another item sits too
-    /// close to one of them.
-    fn draw_moving_widgets(&mut self, i: usize, alone: bool, now: Instant) -> bool {
+    /// Draws again only the regions of a layer that change on
+    /// their own: the widgets that move with the music and the
+    /// per-second widgets (system, clock, calendar, still music
+    /// progress). `false` when the whole layer has to be drawn:
+    /// something else changed, or another effect moves (`alone`
+    /// false), or the two buffers do not hold the still content
+    /// yet (the first frames after a whole change).
+    ///
+    /// 0.6.4: neighbours inside a region are redrawn clipped to
+    /// it instead of cancelling the partial redraw (see
+    /// `widgets::moving`), and the per-second widgets ride in the
+    /// same stable region so the presented parts do not alternate
+    /// and reset the partial path every second.
+    fn draw_moving_widgets(
+        &mut self,
+        i: usize,
+        alone: bool,
+        now: Instant,
+        plugin_names: &[(String, String)],
+    ) -> bool {
+        if !alone {
+            return false;
+        }
+        let number = self.desk_number(i);
+        let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
+        let (bounds, scale, placed, regions, need_layout) = {
+            let desk = &self.desks[i];
+            if desk.dirty || desk.drag.is_some() || !desk.under_glass.is_empty() {
+                return false;
+            }
+            let bounds = desk.bounds();
+            let mut reaches = Vec::new();
+            let mut seen: Vec<usize> = Vec::new();
+            for &(index, r) in &desk.placed {
+                if seen.contains(&index) {
+                    continue;
+                }
+                seen.push(index);
+                let Some(widget) = self.config.desktop.widgets.get(index) else {
+                    continue;
+                };
+                if widget.screen != number {
+                    continue;
+                }
+                let moves = desk.tick && playing && widgets::moves_with_music(widget);
+                let per_second = matches!(
+                    widget.kind.as_str(),
+                    "system" | "clock" | "calendar" | "claude"
+                ) || (widget.kind == "music"
+                    && !widgets::moves_with_music(widget));
+                if moves || per_second {
+                    reaches.push(widgets::reach_of(widget, r, bounds));
+                }
+            }
+            let regions = widgets::merge_rects(&reaches);
+            let need_layout = number == 0
+                && desk
+                    .icons
+                    .iter()
+                    .chain(&desk.fences)
+                    .any(|(_, r)| regions.iter().any(|region| widgets::rects_overlap(r, region)));
+            (
+                bounds,
+                desk.scale,
+                desk.placed.clone(),
+                regions,
+                need_layout,
+            )
+        };
+        if regions.is_empty() {
+            // A tick with nothing of its own on this layer.
+            self.desks[i].tick = false;
+            self.desks[i].second_tick = false;
+            return true;
+        }
+        let (icons, fences) = if need_layout {
+            self.icon_layout(&self.desks[i])
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let parts: Vec<windows::Win32::Foundation::RECT> = regions
+            .iter()
+            .map(|region| widgets::pixels(*region, scale))
+            .collect();
         let config = &self.config;
         let state = &self.state;
         let palettes = (
@@ -1071,47 +1168,11 @@ impl App {
             self.theme.dark,
         );
         let desk = &mut self.desks[i];
-        let bounds = desk.bounds();
-        let scale = desk.scale;
-        let moving = if alone && desk.drag.is_none() && desk.under_glass.is_empty() {
-            let around: Vec<Rect> = desk
-                .icons
-                .iter()
-                .chain(&desk.fences)
-                .map(|(_, r)| *r)
-                .collect();
-            widgets::moving(&config.desktop.widgets, &desk.placed, &around, bounds)
-        } else {
-            Vec::new()
-        };
-        let parts: Vec<windows::Win32::Foundation::RECT> = moving
-            .iter()
-            .map(|(_, _, reach)| widgets::pixels(*reach, scale))
-            .collect();
-        let fresh = desk.dirty;
-        // 0.6.3: a tick on a layer where nothing moves with the music
-        // (and nothing else changed) has nothing to draw. Before it
-        // fell through to a whole-layer redraw every animation frame.
-        // An empty `moving` with a music widget placed means overlap,
-        // which still needs the whole layer below.
-        if alone
-            && !fresh
-            && moving.is_empty()
-            && !desk.placed.iter().any(|(index, _)| {
-                config
-                    .desktop
-                    .widgets
-                    .get(*index)
-                    .is_some_and(widgets::moves_with_music)
-            })
-        {
-            desk.tick = false;
-            return true;
-        }
-        if !desk.surface().in_parts(fresh, &parts) {
+        if !desk.surface().in_parts(false, &parts) {
             return false;
         }
         desk.tick = false;
+        desk.second_tick = false;
         let tokens = Tokens::for_scale(config, scale);
         let mut glass = crate::ui::glass(config, &palettes.0);
         if let Some((look, _)) = &mut glass
@@ -1122,9 +1183,16 @@ impl App {
             look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
         }
         let pointer = desk.pointer;
+        let hover = self.desk_hover.as_ref().map(|(id, since)| {
+            let t = (now.duration_since(*since).as_secs_f32()
+                / widgets::HOVER_TIME.as_secs_f32())
+            .clamp(0.0, 1.0);
+            (id.clone(), 1.0 - (1.0 - t).powi(3))
+        });
         // What can be pressed on them does not move: the last whole frame's
         // regions stay.
         let mut hits = Vec::new();
+        let frame_start = Instant::now();
         let drawn = self
             .gpu
             .frame_parts(desk.surface(), 96.0 * scale, &parts, |p| {
@@ -1141,12 +1209,86 @@ impl App {
                     now,
                     layer: palettes.0.surface_container,
                 };
-                widgets::draw_moving(&mut ui, bounds, &config.desktop.widgets, &moving, palettes);
+                widgets::draw_region(
+                    &mut ui,
+                    bounds,
+                    &config.desktop.widgets,
+                    &placed,
+                    &icons,
+                    &fences,
+                    &regions,
+                    palettes,
+                    plugin_names,
+                    hover.as_ref().map(|(id, amount)| (id.as_str(), *amount)),
+                );
             });
         if let Err(error) = drawn {
             norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
         }
+        let ms = frame_start.elapsed().as_millis() as u64;
+        self.diag_parts += 1;
+        self.diag_draw_ms += ms;
+        self.diag_draw_max_ms = self.diag_draw_max_ms.max(ms);
         true
+    }
+
+    /// 0.6.4 cpu diag: what keeps the desktop animation timer
+    /// running, named — `music:crystal@0`, `lyrics@1`, `hover`,
+    /// `live`, `flip`, `wallpaper-fade`, `liquid`, `drag`, or
+    /// `none`. Tony's 0.6.3 log showed desk_anim=true forever
+    /// without saying which widget or effect held it.
+    pub(super) fn desk_anim_reason(&self, now: Instant) -> String {
+        let mut reasons: Vec<String> = Vec::new();
+        if self.state.media.as_ref().is_some_and(|t| t.playing) {
+            for widget in &self.config.desktop.widgets {
+                if widgets::moves_with_music(widget) {
+                    let name = if widget.kind == "music" {
+                        format!("music:{}@{}", widget.style, widget.screen)
+                    } else {
+                        format!("{}@{}", widget.kind, widget.screen)
+                    };
+                    if !reasons.contains(&name) {
+                        reasons.push(name);
+                    }
+                }
+            }
+        }
+        if self
+            .live
+            .as_ref()
+            .is_some_and(crate::live_wallpaper::Live::moving)
+        {
+            reasons.push("live".into());
+        }
+        if self.desk_hover.is_some() || self.desk_hover_left.is_some() {
+            reasons.push("hover".into());
+        }
+        if self.desk_icon_drag.as_ref().is_some_and(|d| d.moved)
+            || self.desk_fence_drag.as_ref().is_some_and(|d| d.moved)
+        {
+            reasons.push("drag".into());
+        }
+        if self
+            .config
+            .desktop
+            .widgets
+            .iter()
+            .any(|w| w.kind == "clock" && crate::modules::clocks::flipping(w))
+        {
+            reasons.push("flip".into());
+        }
+        if self.state.wallpaper_before.is_some() {
+            reasons.push("wallpaper-fade".into());
+        }
+        if crate::render::gel::awaited() {
+            reasons.push("liquid".into());
+        }
+        let _ = now;
+        if reasons.is_empty() {
+            "none".into()
+        } else {
+            reasons.join(",")
+        }
     }
 
     /// Follows the pointer over the layers: whether they take the mouse,
@@ -2612,7 +2754,6 @@ pub(super) fn open_item(id: String) {
         desktop_items::open(&id);
     });
 }
-
 
 /// A fresh plugin instance id: time-based, unique enough per card.
 fn nueva_instancia() -> String {

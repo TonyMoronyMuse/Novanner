@@ -64,23 +64,34 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, FillRect,
-            InvalidateRect, SetBkColor, SetTextColor, SetWindowRgn,
+            CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_CENTER, DT_SINGLELINE,
+            DT_VCENTER, DeleteObject, DrawTextW, FillRect, InvalidateRect, PS_SOLID, RoundRect,
+            RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SelectObject, SetBkColor,
+            SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
         },
         System::LibraryLoader::GetModuleHandleW,
-        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetFocus, VK_ESCAPE, VK_LBUTTON, VK_RETURN},
-        UI::WindowsAndMessaging::{
-            AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
-            DefWindowProcW, DestroyMenu, DestroyWindow, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE,
-            GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
-            HWND_TOP, IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MF_CHECKED,
-            MF_SEPARATOR, MF_STRING, RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetWindowTextW, TPM_RETURNCMD,
-            TPM_RIGHTBUTTON, TrackPopupMenu, WS_BORDER, WS_TABSTOP, WS_VSCROLL, SWP_NOZORDER,
-            CallWindowProcW, GWLP_WNDPROC, SetForegroundWindow, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_KEYDOWN, WNDPROC,
-            WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_RBUTTONUP,
-            WM_SETFONT, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE, SetWindowLongPtrW,
+        UI::{
+            Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, GetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+                VK_LBUTTON, VK_RETURN,
+            },
+            WindowsAndMessaging::{
+                AppendMenuW, BS_OWNERDRAW, CS_HREDRAW, CS_VREDRAW, CallWindowProcW,
+                CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+                GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetDlgCtrlID,
+                GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, HWND_TOP,
+                IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MF_CHECKED,
+                MF_SEPARATOR, MF_STRING,
+                RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+                SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenu, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+                WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETFONT,
+                WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+            },
         },
     },
     core::{PCWSTR, w},
@@ -117,6 +128,8 @@ pub const BARRA_OCULTA: f32 = 14.0;
 pub const BOTON_MENU: f32 = 40.0;
 
 const CLASS: PCWSTR = w!("NovannerPlugin");
+/// Not in the windows crate's messaging list under this name.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -199,7 +212,9 @@ impl Manifest {
         };
         leer(&self.config_path_instancia(instancia))
             .or_else(|| {
-                (instancia == "principal").then(|| leer(&self.config_path())).flatten()
+                (instancia == "principal")
+                    .then(|| leer(&self.config_path()))
+                    .flatten()
             })
             .unwrap_or_else(|| serde_json::json!({}))
     }
@@ -291,15 +306,23 @@ pub fn scan() -> Vec<Manifest> {
 /// folders present beside the exe, marked incluido, and newer, sync.
 /// The mtime stamp then makes placed cards reload with the new type.
 fn sync_incluidos() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let Some(bundled_root) = exe.parent().map(|d| d.join("plugins")) else { return };
-    let Ok(entries) = fs::read_dir(&bundled_root) else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(bundled_root) = exe.parent().map(|d| d.join("plugins")) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&bundled_root) else {
+        return;
+    };
     for entry in entries.flatten() {
         let src = entry.path();
         if !src.is_dir() {
             continue;
         }
-        let Some(bundled) = read_manifest(&src) else { continue };
+        let Some(bundled) = read_manifest(&src) else {
+            continue;
+        };
         if !bundled.incluido || bundled.id.is_empty() {
             continue;
         }
@@ -318,9 +341,7 @@ fn sync_incluidos() {
         let differs = ["manifest.json", bundled.entrada.as_str()]
             .iter()
             .filter(|name| !name.is_empty())
-            .any(|name| {
-                fs::read(src.join(name)).ok() != fs::read(dst.join(name)).ok()
-            });
+            .any(|name| fs::read(src.join(name)).ok() != fs::read(dst.join(name)).ok());
         if newer || differs {
             let errores = copy_plugin(&src, &dst);
             norbanner_shell::log::line(&format!(
@@ -357,7 +378,9 @@ fn copy_plugin(src: &Path, dst: &Path) -> usize {
     if fs::create_dir_all(dst).is_err() {
         errores += 1;
     }
-    let Ok(entries) = fs::read_dir(src) else { return errores + 1 };
+    let Ok(entries) = fs::read_dir(src) else {
+        return errores + 1;
+    };
     for entry in entries.flatten() {
         let from = entry.path();
         let to = dst.join(entry.file_name());
@@ -599,6 +622,48 @@ impl HasWindowHandle for HwndHandle {
     }
 }
 
+/// The active theme resolved to 0xRRGGBB roles for native controls.
+#[derive(Clone, Copy)]
+struct Colores {
+    superficie: u32,
+    texto: u32,
+    primario: u32,
+    sobre_primario: u32,
+    borde: u32,
+    texto_suave: u32,
+}
+
+impl Colores {
+    const DEFECTO: Self = Self {
+        superficie: 0x1C212B,
+        texto: 0xE6E9F0,
+        primario: 0xE61414,
+        sobre_primario: 0xFFFFFF,
+        borde: 0x3A4152,
+        texto_suave: 0xA8B0C0,
+    };
+    /// Address field well: surface stepped toward the text colour
+    /// (lighter on dark themes, darker on light ones).
+    fn campo(self) -> u32 {
+        mezcla(self.superficie, self.texto, 0.10)
+    }
+    fn boton(self) -> u32 {
+        mezcla(self.superficie, self.texto, 0.07)
+    }
+    fn boton_hover(self) -> u32 {
+        mezcla(self.superficie, self.texto, 0.17)
+    }
+}
+
+/// `a` stepped toward `b` by `t` (0-1), per channel.
+fn mezcla(a: u32, b: u32, t: f32) -> u32 {
+    let canal = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        (x + (y - x) * t).round().clamp(0.0, 255.0) as u32
+    };
+    (canal(16) << 16) | (canal(8) << 8) | canal(0)
+}
+
 thread_local! {
     /// Clicks on overlay areas not covered by a child (the vista viva
     /// thumbnail of a `tipo: "app"` card), drained by the host sync.
@@ -614,9 +679,14 @@ thread_local! {
     /// 0.6.3: web-bar popup hwnd -> its card overlay hwnd, so actions
     /// queued from the popup find their view.
     static BARRA_VENTANA: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
-    /// Theme colours for native controls: (surface, text, primary).
-    static COLORES: RefCell<(u32, u32, u32)> =
-        const { RefCell::new((0x1C212B, 0xE6E9F0, 0x00BFFF)) };
+    /// Theme colours for native controls (0.6.4: the whole palette
+    /// roles the web bar needs, so its owner-drawn buttons follow the
+    /// active Novanner theme instead of Win32's white defaults).
+    static COLORES: RefCell<Colores> = const { RefCell::new(Colores::DEFECTO) };
+    /// Original procs of subclassed owner-drawn web-bar buttons.
+    static PROCESOS_BOTON: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+    /// Web-bar buttons the pointer is over (hover fill).
+    static BOTON_HOVER: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
 }
 
 /// The card overlay a window belongs to: itself, or its owner card
@@ -640,9 +710,8 @@ unsafe extern "system" fn direccion_proc(
 ) -> LRESULT {
     if msg == WM_KEYDOWN && (wparam.0 == VK_RETURN.0 as usize || wparam.0 == VK_ESCAPE.0 as usize) {
         // SAFETY: parent is our overlay.
-        let padre = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd).unwrap_or_default()
-        };
+        let padre =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd).unwrap_or_default() };
         let accion = if wparam.0 == VK_RETURN.0 as usize {
             AccionWeb::Ir
         } else {
@@ -665,6 +734,135 @@ unsafe extern "system" fn direccion_proc(
         },
         // SAFETY: plain default handling.
         None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// 0.6.4: hover tracking for the owner-drawn web-bar buttons, so
+/// the themed fill can brighten under the pointer. Everything else
+/// is the BUTTON proc's (clicks, keyboard, focus).
+unsafe extern "system" fn boton_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_MOUSEMOVE => {
+            let nuevo = BOTON_HOVER.with(|h| h.borrow_mut().insert(hwnd.0 as isize));
+            if nuevo {
+                // SAFETY: asking Windows to tell us when it leaves.
+                unsafe {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut track);
+                    let _ = InvalidateRect(Some(hwnd), None, true);
+                }
+            }
+        }
+        WM_MOUSELEAVE => {
+            BOTON_HOVER.with(|h| {
+                h.borrow_mut().remove(&(hwnd.0 as isize));
+            });
+            // SAFETY: repainting our own button without the hover fill.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+        }
+        _ => {}
+    }
+    let viejo = PROCESOS_BOTON.with(|p| p.borrow().get(&(hwnd.0 as isize)).copied());
+    match viejo {
+        // SAFETY: the original BUTTON proc stored at subclass time.
+        Some(proc) => unsafe {
+            CallWindowProcW(
+                std::mem::transmute::<isize, WNDPROC>(proc),
+                hwnd,
+                msg,
+                wparam,
+                lparam,
+            )
+        },
+        // SAFETY: plain default handling.
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// 0.6.4: one web-bar button, owner-drawn in the active theme:
+/// rounded pill stepped up from the bar surface, brighter on hover,
+/// the theme accent while pressed, accent outline on keyboard
+/// focus. Before, plain BUTTON controls ignored WM_CTLCOLORBTN
+/// under visual styles and stayed Win32 white (Tony, 0.6.3).
+fn dibujar_boton(item: &DRAWITEMSTRUCT) {
+    let colores = COLORES.with(|c| *c.borrow());
+    let pressed = item.itemState.0 & ODS_SELECTED.0 != 0;
+    let focused = item.itemState.0 & ODS_FOCUS.0 != 0;
+    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
+    let hover = BOTON_HOVER.with(|h| h.borrow().contains(&(item.hwndItem.0 as isize)));
+    let (fill, ink) = if pressed {
+        (colores.primario, colores.sobre_primario)
+    } else if hover {
+        (colores.boton_hover(), colores.texto)
+    } else {
+        (colores.boton(), colores.texto)
+    };
+    let ink = if disabled { colores.texto_suave } else { ink };
+    let edge = if focused || pressed {
+        colores.primario
+    } else {
+        colores.borde
+    };
+    // SAFETY: item.hDC/rcItem are valid for this message; every GDI
+    // object made here is deleted before returning.
+    unsafe {
+        let hdc = item.hDC;
+        let r = item.rcItem;
+        // Corners first with the bar surface, then the pill.
+        let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(colores.superficie)));
+        let _ = FillRect(hdc, &r, fondo);
+        let _ = DeleteObject(fondo.into());
+        let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(fill)));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(rgb_a_colorref(edge)));
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, pen.into());
+        let radio = ((r.bottom - r.top) / 2).clamp(4, 14);
+        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio * 2, radio * 2);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
+        // The control's own font (the theme family, set at creation).
+        let fuente = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+        let old_font = if fuente.0 != 0 {
+            SelectObject(
+                hdc,
+                windows::Win32::Graphics::Gdi::HGDIOBJ(fuente.0 as *mut core::ffi::c_void),
+            )
+        } else {
+            windows::Win32::Graphics::Gdi::HGDIOBJ::default()
+        };
+        let mut buffer = [0u16; 64];
+        let len = GetWindowTextW(item.hwndItem, &mut buffer);
+        let mut texto: Vec<u16> = if len > 0 {
+            buffer[..len as usize].to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut rect = r;
+        DrawTextW(
+            hdc,
+            &mut texto,
+            &mut rect,
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+        );
+        if fuente.0 != 0 {
+            SelectObject(hdc, old_font);
+        }
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+        let _ = DeleteObject(brush.into());
     }
 }
 
@@ -720,48 +918,75 @@ unsafe extern "system" fn plugin_proc(
                 (ID_NORMAL, _) => cola(AccionApp::Normal),
                 (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
                 (ID_REABRIR, _) => cola(AccionApp::Reabrir),
-                (ID_WEB_MENU, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Menu))),
-                (ID_WEB_IR, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Ir))),
-                (ID_WEB_RECARGAR, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Recargar))),
-                (ID_WEB_ZOOM_MENOS, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(-10.0)))),
-                (ID_WEB_ZOOM_PCT, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(0.0)))),
-                (ID_WEB_ZOOM_MAS, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(10.0)))),
-                (ID_WEB_EXTERNO, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Externo))),
-                (ID_WEB_OJO, _) => ACCIONES_WEB
-                    .with(|a| a.borrow_mut().push((destino, AccionWeb::Ojo))),
+                (ID_WEB_MENU, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Menu)))
+                }
+                (ID_WEB_IR, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Ir)))
+                }
+                (ID_WEB_RECARGAR, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Recargar)))
+                }
+                (ID_WEB_ZOOM_MENOS, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(-10.0))))
+                }
+                (ID_WEB_ZOOM_PCT, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(0.0))))
+                }
+                (ID_WEB_ZOOM_MAS, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Zoom(10.0))))
+                }
+                (ID_WEB_EXTERNO, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Externo)))
+                }
+                (ID_WEB_OJO, _) => {
+                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Ojo)))
+                }
                 _ => {}
             }
         }
-        // ft.15: theme colours for the native controls.
+        // 0.6.4: web-bar buttons are owner-drawn in the theme.
+        WM_DRAWITEM => {
+            // SAFETY: lparam points at the DRAWITEMSTRUCT Windows
+            // filled in for this message.
+            let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            dibujar_boton(item);
+            return LRESULT(1);
+        }
+        // ft.15: theme colours for the native controls. 0.6.4: the
+        // address/search fields get their own darker well so they
+        // read as fields on the bar, and the download aviso uses
+        // the soft text role.
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
-            let (superficie, texto, _) = COLORES.with(|c| *c.borrow());
+            let colores = COLORES.with(|c| *c.borrow());
+            // SAFETY: lparam is the control asking for colours.
+            let id = unsafe { GetDlgCtrlID(HWND(lparam.0 as *mut core::ffi::c_void)) } as usize;
+            let (fondo, texto) = if msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX {
+                (colores.campo(), colores.texto)
+            } else if id == 0 && msg == WM_CTLCOLORSTATIC {
+                (colores.superficie, colores.texto_suave)
+            } else {
+                (colores.superficie, colores.texto)
+            };
             // SAFETY: wparam is the DC to colour; brush is cached per
             // colour and intentionally leaked (one per theme colour).
             unsafe {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
                 SetTextColor(hdc, COLORREF(rgb_a_colorref(texto)));
-                SetBkColor(hdc, COLORREF(rgb_a_colorref(superficie)));
+                SetBkColor(hdc, COLORREF(rgb_a_colorref(fondo)));
             }
-            return LRESULT(brush_de(superficie) as isize);
+            return LRESULT(brush_de(fondo) as isize);
         }
         WM_ERASEBKGND => {
             if NATIVAS.with(|n| n.borrow().contains(&(hwnd.0 as isize))) {
-                let (superficie, _, _) = COLORES.with(|c| *c.borrow());
+                let superficie = COLORES.with(|c| c.borrow().superficie);
                 // SAFETY: painting our own background with theme colour.
                 unsafe {
-                    let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
+                    let hdc =
+                        windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut core::ffi::c_void);
                     let mut rect = RECT::default();
-                    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(
-                        hwnd,
-                        &raw mut rect,
-                    );
+                    let _ =
+                        windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &raw mut rect);
                     let brush = CreateSolidBrush(COLORREF(rgb_a_colorref(superficie)));
                     FillRect(hdc, &rect, brush);
                     let _ = DeleteObject(brush.into());
@@ -773,7 +998,11 @@ unsafe extern "system" fn plugin_proc(
             norbanner_shell::log::line(&format!(
                 "plugin overlay {:#x}: {}",
                 hwnd.0 as isize,
-                if wparam.0 == 0 { "deactivated" } else { "activated (keyboard focus)" }
+                if wparam.0 == 0 {
+                    "deactivated"
+                } else {
+                    "activated (keyboard focus)"
+                }
             ));
         }
         _ => {}
@@ -932,9 +1161,7 @@ impl PluginHost {
         // JSON each time was pure waste. Only when it changed.
         let tema_cambio = tema_json != self.tema_json;
         // ft.15: native app controls paint with the theme colours.
-        if tema_cambio
-            && let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json)
-        {
+        if tema_cambio && let Ok(tema) = serde_json::from_str::<serde_json::Value>(tema_json) {
             let hex = |k: &str, defecto: u32| {
                 tema[k]
                     .as_str()
@@ -942,11 +1169,14 @@ impl PluginHost {
                     .unwrap_or(defecto)
             };
             COLORES.with(|c| {
-                *c.borrow_mut() = (
-                    hex("superficie", 0x1C212B),
-                    hex("texto", 0xE6E9F0),
-                    hex("primario", 0x00BFFF),
-                )
+                *c.borrow_mut() = Colores {
+                    superficie: hex("superficie", Colores::DEFECTO.superficie),
+                    texto: hex("texto", Colores::DEFECTO.texto),
+                    primario: hex("primario", Colores::DEFECTO.primario),
+                    sobre_primario: hex("sobrePrimario", Colores::DEFECTO.sobre_primario),
+                    borde: hex("borde", Colores::DEFECTO.borde),
+                    texto_suave: hex("textoSuave", Colores::DEFECTO.texto_suave),
+                }
             });
         }
         self.answer();
@@ -1018,7 +1248,12 @@ impl PluginHost {
                     let barra = barra_nativa(view.scale);
                     let expandida = dentro_x
                         && punto.y >= y
-                        && punto.y < y + if nativa.barra_expandida { barra } else { franja };
+                        && punto.y
+                            < y + if nativa.barra_expandida {
+                                barra
+                            } else {
+                                franja
+                            };
                     if expandida != nativa.barra_expandida {
                         nativa.barra_expandida = expandida;
                         place(view);
@@ -1052,10 +1287,8 @@ impl PluginHost {
                         }
                         let (x, y, w, _h) = view.rect;
                         let barra = (BARRA * view.scale).round() as i32;
-                        let dentro = punto.x >= x
-                            && punto.x < x + w
-                            && punto.y >= y
-                            && punto.y < y + barra;
+                        let dentro =
+                            punto.x >= x && punto.x < x + w && punto.y >= y && punto.y < y + barra;
                         if !dentro {
                             view.barra_expandida = false;
                             place(view);
@@ -1160,9 +1393,7 @@ impl PluginHost {
             // WebView2 hiccup) used to sit as an empty native card with
             // only the grip title (Tony's Aplicación selector). Show it
             // again and re-place; cheap IsWindowVisible per sync.
-            if want.visible
-                && !unsafe { IsWindowVisible(view.hwnd).as_bool() }
-            {
+            if want.visible && !unsafe { IsWindowVisible(view.hwnd).as_bool() } {
                 norbanner_shell::log::line(&format!(
                     "plugin {}: overlay estaba oculto debiendo verse; mostrando",
                     view.plugin
@@ -1236,7 +1467,10 @@ impl PluginHost {
                     place(view);
                 }
             }
-            if view.aviso_hasta.is_some_and(|hasta| Instant::now() >= hasta) {
+            if view
+                .aviso_hasta
+                .is_some_and(|hasta| Instant::now() >= hasta)
+            {
                 view.aviso_hasta = None;
                 view.aviso.clear();
                 if !view.barra_visible {
@@ -1271,13 +1505,16 @@ impl PluginHost {
         if tema_cambio {
             self.tema_json = tema_json.to_string();
             // Native bars repaint with the new theme colours.
+            // 0.6.4: all children too — invalidating the popup alone
+            // left the owner-drawn buttons in the old theme.
             for view in &self.views {
                 if view.nativa.is_some() || view.barra_web.is_some() {
                     // SAFETY: our own windows (overlay + bar popup).
                     unsafe {
-                        let _ = InvalidateRect(Some(view.hwnd), None, true);
+                        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+                        let _ = RedrawWindow(Some(view.hwnd), None, None, flags);
                         if let Some(b) = &view.barra_web {
-                            let _ = InvalidateRect(Some(b.ventana), None, true);
+                            let _ = RedrawWindow(Some(b.ventana), None, None, flags);
                         }
                     }
                 }
@@ -1308,9 +1545,7 @@ impl PluginHost {
             AccionApp::Elegir => {
                 let elegida = self.views[index].nativa.as_ref().and_then(|n| {
                     // SAFETY: reading our own listbox selection.
-                    let sel = unsafe {
-                        SendMessageW(n.lista, LB_GETCURSEL, None, None)
-                    };
+                    let sel = unsafe { SendMessageW(n.lista, LB_GETCURSEL, None, None) };
                     if sel.0 >= 0 {
                         n.apps.get(sel.0 as usize).cloned()
                     } else {
@@ -1364,7 +1599,11 @@ impl PluginHost {
                     app.barra_visible = !app.barra_visible;
                     norbanner_shell::log::line(&format!(
                         "app widget: barra {}",
-                        if app.barra_visible { "fijada visible" } else { "oculta (franja al pasar el puntero)" }
+                        if app.barra_visible {
+                            "fijada visible"
+                        } else {
+                            "oculta (franja al pasar el puntero)"
+                        }
                     ));
                 }
                 if let Some(nativa) = &mut view.nativa {
@@ -1408,10 +1647,7 @@ impl PluginHost {
             }
             AccionApp::Normal => {
                 let view = &mut self.views[index];
-                let en_normal = view
-                    .app
-                    .as_ref()
-                    .is_some_and(|a| a.estado == "normal");
+                let en_normal = view.app.as_ref().is_some_and(|a| a.estado == "normal");
                 if let Some(app) = &mut view.app {
                     if en_normal {
                         app.panel = false;
@@ -1432,10 +1668,7 @@ impl PluginHost {
             }
             AccionApp::CerrarApp => {
                 let view = &mut self.views[index];
-                let confirmar = view
-                    .nativa
-                    .as_ref()
-                    .is_some_and(|n| n.confirmar_cerrar);
+                let confirmar = view.nativa.as_ref().is_some_and(|n| n.confirmar_cerrar);
                 if confirmar {
                     if let Some(app) = &mut view.app {
                         app.cerrar_app();
@@ -1473,22 +1706,39 @@ impl PluginHost {
                 let texto = windows::core::HSTRING::from(texto);
                 let _ = AppendMenuW(
                     menu,
-                    MF_STRING | if marcado { MF_CHECKED } else { Default::default() },
+                    MF_STRING
+                        | if marcado {
+                            MF_CHECKED
+                        } else {
+                            Default::default()
+                        },
                     id,
                     PCWSTR(texto.as_ptr()),
                 );
             };
             item(201, "Cambiar aplicación…", false);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(202, "Modo automático", modo == crate::plugin_app::Modo::Auto);
-            item(203, "Modo interactivo", modo == crate::plugin_app::Modo::Interactiva);
+            item(
+                202,
+                "Modo automático",
+                modo == crate::plugin_app::Modo::Auto,
+            );
+            item(
+                203,
+                "Modo interactivo",
+                modo == crate::plugin_app::Modo::Interactiva,
+            );
             item(204, "Vista viva", modo == crate::plugin_app::Modo::Vista);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(205, "Mostrar la barra", barra_fijada);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(
                 207,
-                if en_normal { "Volver a la tarjeta" } else { "Abrir en ventana normal" },
+                if en_normal {
+                    "Volver a la tarjeta"
+                } else {
+                    "Abrir en ventana normal"
+                },
                 false,
             );
             item(208, "Cerrar la app", false);
@@ -1702,10 +1952,23 @@ impl PluginHost {
                 .with_navigation_handler(navegacion)
                 .with_new_window_req_handler(ventana_nueva)
                 .with_download_started_handler(move |uri, path| {
-                    descarga_iniciada(&sender_descarga, &plugin_descarga, &instancia_descarga, &uri, path)
+                    descarga_iniciada(
+                        &sender_descarga,
+                        &plugin_descarga,
+                        &instancia_descarga,
+                        &uri,
+                        path,
+                    )
                 })
                 .with_download_completed_handler(move |uri, path, success| {
-                    descarga_terminada(&sender_fin, &plugin_fin, &instancia_fin, &uri, path, success)
+                    descarga_terminada(
+                        &sender_fin,
+                        &plugin_fin,
+                        &instancia_fin,
+                        &uri,
+                        path,
+                        success,
+                    )
                 })
                 .with_ipc_handler(move |request: wry::http::Request<String>| {
                     let _ = sender.send((
@@ -1764,10 +2027,23 @@ impl PluginHost {
                 .with_navigation_handler(navegacion)
                 .with_new_window_req_handler(ventana_nueva)
                 .with_download_started_handler(move |uri, path| {
-                    descarga_iniciada(&sender_descarga, &plugin_descarga, &instancia_descarga, &uri, path)
+                    descarga_iniciada(
+                        &sender_descarga,
+                        &plugin_descarga,
+                        &instancia_descarga,
+                        &uri,
+                        path,
+                    )
                 })
                 .with_download_completed_handler(move |uri, path, success| {
-                    descarga_terminada(&sender_fin, &plugin_fin, &instancia_fin, &uri, path, success)
+                    descarga_terminada(
+                        &sender_fin,
+                        &plugin_fin,
+                        &instancia_fin,
+                        &uri,
+                        path,
+                        success,
+                    )
                 })
                 .with_on_page_load_handler(move |event, cargada| {
                     if matches!(event, PageLoadEvent::Finished) {
@@ -1854,7 +2130,10 @@ impl PluginHost {
                 "app widget: tarjeta creada (instancia {}, panel {}, app {:?})",
                 view.instancia,
                 view.app.as_ref().is_some_and(|a| a.panel),
-                view.app.as_ref().map(|a| a.app_id.as_str()).unwrap_or_default()
+                view.app
+                    .as_ref()
+                    .map(|a| a.app_id.as_str())
+                    .unwrap_or_default()
             ));
             let reclamadas = self.reclamadas();
             if let Some(app) = &mut view.app {
@@ -2037,9 +2316,7 @@ fn destino_descarga(sugerido: &Path) -> PathBuf {
     let carpeta = norbanner_shell::system::downloads_folder()
         .map(PathBuf::from)
         .filter(|d| d.is_dir())
-        .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"))
-        })
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads")))
         .unwrap_or_else(|| PathBuf::from("."));
     let nombre = sugerido
         .file_name()
@@ -2077,7 +2354,6 @@ fn avisar_descarga(
     .to_string();
     let _ = sender.send((plugin.to_string(), instancia.to_string(), message));
 }
-
 
 /// DownloadStarting (ft.17): real destination in Downloads, log and
 /// aviso in the bar. Before, downloads had no destination handling
@@ -2124,7 +2400,9 @@ fn descarga_terminada(
     norbanner_shell::log::line(&format!(
         "plugin web: descarga {} {uri} -> {}",
         if success { "completada" } else { "fallida" },
-        path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        path.as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
     ));
     avisar_descarga(
         sender,
@@ -2257,8 +2535,7 @@ fn sink_above_desk(view: &View) {
         // which lands the overlay directly in front of the layer. A
         // topmost neighbour (or none) means the top of the normal band.
         let above = GetWindow(view.owner, GW_HWNDPREV).ok().filter(|w| {
-            *w != view.hwnd
-                && GetWindowLongPtrW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
+            *w != view.hwnd && GetWindowLongPtrW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
         });
         let _ = SetWindowPos(
             view.hwnd,
@@ -2293,9 +2570,7 @@ fn fijar_suspension(view: &mut View, suspender: bool) {
         if let Err(error) = webview.set_visible(!suspender) {
             norbanner_shell::log::line(&format!(
                 "plugin web {}/{}: set_visible({}) fallo: {error}",
-                view.plugin,
-                view.instancia,
-                !suspender
+                view.plugin, view.instancia, !suspender
             ));
         }
         let _ = webview.set_memory_usage_level(if suspender {
@@ -2515,26 +2790,68 @@ fn crear_barra_web(
             )
             .unwrap_or_default();
             if !hwnd.is_invalid() && !font.is_invalid() {
-                let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(1)),
+                );
             }
             hwnd
         };
         let barra = BarraWeb {
             ventana,
-            menu: control(w!("BUTTON"), "☰", WS_TABSTOP.0, ID_WEB_MENU),
+            menu: control(
+                w!("BUTTON"),
+                "☰",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_MENU,
+            ),
+            // 0.6.4: no WS_BORDER (its white frame); the themed
+            // well colour from WM_CTLCOLOREDIT is the field.
             direccion: control(
                 w!("EDIT"),
                 "",
-                WS_BORDER.0 | WS_TABSTOP.0 | 0x0080, // ES_AUTOHSCROLL
+                WS_TABSTOP.0 | 0x0080, // ES_AUTOHSCROLL
                 ID_WEB_DIRECCION,
             ),
-            ir: control(w!("BUTTON"), "Ir", WS_TABSTOP.0, ID_WEB_IR),
-            recargar: control(w!("BUTTON"), "⟳", WS_TABSTOP.0, ID_WEB_RECARGAR),
-            zoom_menos: control(w!("BUTTON"), "−", WS_TABSTOP.0, ID_WEB_ZOOM_MENOS),
-            zoom_pct: control(w!("BUTTON"), "100 %", WS_TABSTOP.0, ID_WEB_ZOOM_PCT),
-            zoom_mas: control(w!("BUTTON"), "+", WS_TABSTOP.0, ID_WEB_ZOOM_MAS),
-            externo: control(w!("BUTTON"), "↗", WS_TABSTOP.0, ID_WEB_EXTERNO),
-            ojo: control(w!("BUTTON"), "Ocultar", WS_TABSTOP.0, ID_WEB_OJO),
+            ir: control(w!("BUTTON"), "Ir", WS_TABSTOP.0 | BS_OWNERDRAW as u32, ID_WEB_IR),
+            recargar: control(
+                w!("BUTTON"),
+                "⟳",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_RECARGAR,
+            ),
+            zoom_menos: control(
+                w!("BUTTON"),
+                "−",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_ZOOM_MENOS,
+            ),
+            zoom_pct: control(
+                w!("BUTTON"),
+                "100 %",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_ZOOM_PCT,
+            ),
+            zoom_mas: control(
+                w!("BUTTON"),
+                "+",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_ZOOM_MAS,
+            ),
+            externo: control(
+                w!("BUTTON"),
+                "↗",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_EXTERNO,
+            ),
+            ojo: control(
+                w!("BUTTON"),
+                "Ocultar",
+                WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+                ID_WEB_OJO,
+            ),
             aviso: control(w!("STATIC"), "", 0, 0),
             firma: String::new(),
             anunciada: false,
@@ -2548,6 +2865,35 @@ fn crear_barra_web(
             PROCESOS_EDIT.with(|p| {
                 p.borrow_mut().insert(barra.direccion.0 as isize, viejo);
             });
+        }
+        if !barra.direccion.is_invalid() {
+            // EM_SETMARGINS: breathing room inside the address well.
+            let margen = ((8.0 * scale).round() as isize).clamp(4, 24);
+            let _ = SendMessageW(
+                barra.direccion,
+                0x00D3,
+                Some(WPARAM(3)), // EC_LEFTMARGIN | EC_RIGHTMARGIN
+                Some(LPARAM(margen | (margen << 16))),
+            );
+        }
+        // 0.6.4: hover tracking on the owner-drawn buttons.
+        for boton in [
+            barra.menu,
+            barra.ir,
+            barra.recargar,
+            barra.zoom_menos,
+            barra.zoom_pct,
+            barra.zoom_mas,
+            barra.externo,
+            barra.ojo,
+        ] {
+            if !boton.is_invalid() {
+                let viejo =
+                    SetWindowLongPtrW(boton, GWLP_WNDPROC, boton_proc as *const () as isize);
+                PROCESOS_BOTON.with(|p| {
+                    p.borrow_mut().insert(boton.0 as isize, viejo);
+                });
+            }
         }
         norbanner_shell::log::line(&format!(
             "plugin web {plugin}/{instancia}: barra nativa creada (ventana propia sobre la pagina, sin WebView)"
@@ -2595,7 +2941,14 @@ fn layout_barra_web(view: &mut View) {
     };
     if !desplegada {
         for hwnd in [
-            b.direccion, b.ir, b.recargar, b.zoom_menos, b.zoom_pct, b.zoom_mas, b.externo, b.ojo,
+            b.direccion,
+            b.ir,
+            b.recargar,
+            b.zoom_menos,
+            b.zoom_pct,
+            b.zoom_mas,
+            b.externo,
+            b.ojo,
             b.aviso,
         ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
@@ -2620,8 +2973,25 @@ fn layout_barra_web(view: &mut View) {
         boton(b.zoom_menos, 28.0, &mut cx);
         boton(b.recargar, 32.0, &mut cx);
         boton(b.ir, 40.0, &mut cx);
-        mostrar(b.direccion, true, pad, by, (cx - pad).max(px(60.0)), bh);
-        mostrar(b.aviso, con_aviso, pad, barra + px(4.0), w - 2 * pad, px(22.0));
+        let ancho_dir = (cx - pad).max(px(60.0));
+        mostrar(b.direccion, true, pad, by, ancho_dir, bh);
+        // 0.6.4: the address well's corners round like the pills.
+        // SAFETY: region for our own edit; Windows owns it after.
+        unsafe {
+            let radio = (bh / 2).clamp(4, px(12.0).max(4));
+            let region = CreateRoundRectRgn(0, 0, ancho_dir + 1, bh + 1, radio * 2, radio * 2);
+            if !region.is_invalid() {
+                let _ = SetWindowRgn(b.direccion, Some(region), true);
+            }
+        }
+        mostrar(
+            b.aviso,
+            con_aviso,
+            pad,
+            barra + px(4.0),
+            w - 2 * pad,
+            px(22.0),
+        );
     }
     // SAFETY: our own popup; just above the overlay (owned, so never
     // below it), click-through while editing like the overlay.
@@ -2644,6 +3014,13 @@ fn layout_barra_web(view: &mut View) {
             vh,
             SWP_NOACTIVATE,
         );
+        // 0.6.4: rounded corners like the shell's cards, collapsed
+        // (the hamburger chip) and expanded (the floating bar).
+        let radio = px(12.0).max(4);
+        let region = CreateRoundRectRgn(0, 0, vw + 1, vh + 1, radio * 2, radio * 2);
+        if !region.is_invalid() {
+            let _ = SetWindowRgn(b.ventana, Some(region), true);
+        }
         let _ = ShowWindow(
             b.ventana,
             if view.visible {
@@ -2666,7 +3043,11 @@ fn layout_barra_web(view: &mut View) {
             "plugin web {}/{}: barra visible sobre la pagina ({})",
             view.plugin,
             view.instancia,
-            if desplegada { "desplegada" } else { "hamburguesa" }
+            if desplegada {
+                "desplegada"
+            } else {
+                "hamburguesa"
+            }
         ));
     }
 }
@@ -2699,7 +3080,14 @@ fn refrescar_barra_web(view: &mut View) {
         texto(b.direccion, &view.url);
     }
     texto(b.zoom_pct, &format!("{} %", view.zoom.round() as i64));
-    texto(b.ojo, if view.barra_visible { "Ocultar" } else { "Fijar" });
+    texto(
+        b.ojo,
+        if view.barra_visible {
+            "Ocultar"
+        } else {
+            "Fijar"
+        },
+    );
     texto(b.aviso, &view.aviso);
     layout_barra_web(view);
 }
@@ -2836,7 +3224,12 @@ fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
             )
             .unwrap_or_default();
             if !hwnd.is_invalid() && !font.is_invalid() {
-                let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(1)),
+                );
             }
             hwnd
         };
@@ -2850,7 +3243,12 @@ fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
                 ID_LISTA,
             ),
             elegir: control(w!("BUTTON"), "Elegir", WS_TABSTOP.0, ID_ELEGIR),
-            ejecutable: control(w!("BUTTON"), "Elegir un ejecutable…", WS_TABSTOP.0, ID_EJECUTABLE),
+            ejecutable: control(
+                w!("BUTTON"),
+                "Elegir un ejecutable…",
+                WS_TABSTOP.0,
+                ID_EJECUTABLE,
+            ),
             cancelar: control(w!("BUTTON"), "Cancelar", WS_TABSTOP.0, ID_CANCELAR),
             incompatibles: control(
                 w!("BUTTON"),
@@ -2903,7 +3301,14 @@ fn layout_nativa(view: &View) {
                 alto.max(1),
                 SWP_NOACTIVATE,
             );
-            let _ = ShowWindow(hwnd, if visible && view.visible { SW_SHOW } else { SW_HIDE });
+            let _ = ShowWindow(
+                hwnd,
+                if visible && view.visible {
+                    SW_SHOW
+                } else {
+                    SW_HIDE
+                },
+            );
         }
     };
     if app.panel {
@@ -2938,11 +3343,22 @@ fn layout_nativa(view: &View) {
             px(100.0),
             px(36.0),
         );
-        for hwnd in [n.nombre, n.ojo, n.franja, n.modo, n.cambiar, n.normal, n.cerrar, n.estado, n.reabrir] {
+        for hwnd in [
+            n.nombre, n.ojo, n.franja, n.modo, n.cambiar, n.normal, n.cerrar, n.estado, n.reabrir,
+        ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
     } else if barra_mostrada(view) {
-        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar, n.incompatibles, n.franja] {
+        for hwnd in [
+            n.titulo,
+            n.buscar,
+            n.lista,
+            n.elegir,
+            n.ejecutable,
+            n.cancelar,
+            n.incompatibles,
+            n.franja,
+        ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
         let barra = barra_nativa(s);
@@ -2984,15 +3400,43 @@ fn layout_nativa(view: &View) {
         // ft.16: bar hidden — app fills the card; only the thin
         // hover strip on top (click pins the bar) plus, when the
         // app is not live, its status/reopen so Tony is never stuck.
-        for hwnd in [n.titulo, n.buscar, n.lista, n.elegir, n.ejecutable, n.cancelar, n.incompatibles, n.nombre, n.ojo, n.modo, n.cambiar, n.normal, n.cerrar] {
+        for hwnd in [
+            n.titulo,
+            n.buscar,
+            n.lista,
+            n.elegir,
+            n.ejecutable,
+            n.cancelar,
+            n.incompatibles,
+            n.nombre,
+            n.ojo,
+            n.modo,
+            n.cambiar,
+            n.normal,
+            n.cerrar,
+        ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
         let franja = ((BARRA_OCULTA * s).round() as i32).max(1);
         mostrar(n.franja, true, 0, 0, w, franja);
         let con_estado = app.estado != "lista" || !app.mensaje.is_empty();
-        mostrar(n.estado, con_estado, pad, franja + px(8.0), w - 2 * pad, px(40.0));
+        mostrar(
+            n.estado,
+            con_estado,
+            pad,
+            franja + px(8.0),
+            w - 2 * pad,
+            px(40.0),
+        );
         let reabrir = matches!(app.estado.as_str(), "cerrada" | "error" | "normal");
-        mostrar(n.reabrir, reabrir, pad, franja + px(52.0), px(120.0), px(36.0));
+        mostrar(
+            n.reabrir,
+            reabrir,
+            pad,
+            franja + px(52.0),
+            px(120.0),
+            px(36.0),
+        );
     }
     // SAFETY: repaint themed background/controls after layout.
     unsafe {
@@ -3031,12 +3475,20 @@ fn refrescar_nativa(view: &mut View, todas: &[(String, String, bool)]) {
     };
     texto(
         n.nombre,
-        if app.nombre.is_empty() { "Aplicación" } else { &app.nombre },
+        if app.nombre.is_empty() {
+            "Aplicación"
+        } else {
+            &app.nombre
+        },
     );
     texto(n.franja, "▾");
     texto(
         n.ojo,
-        if app.barra_visible { "Ocultar" } else { "Fijar" },
+        if app.barra_visible {
+            "Ocultar"
+        } else {
+            "Fijar"
+        },
     );
     texto(
         n.modo,
@@ -3048,15 +3500,27 @@ fn refrescar_nativa(view: &mut View, todas: &[(String, String, bool)]) {
     );
     texto(
         n.normal,
-        if app.estado == "normal" { "Volver" } else { "Normal" },
+        if app.estado == "normal" {
+            "Volver"
+        } else {
+            "Normal"
+        },
     );
     texto(
         n.cerrar,
-        if n.confirmar_cerrar { "¿Cerrar?" } else { "Cerrar" },
+        if n.confirmar_cerrar {
+            "¿Cerrar?"
+        } else {
+            "Cerrar"
+        },
     );
     texto(
         n.reabrir,
-        if app.estado == "normal" { "Volver a la tarjeta" } else { "Reabrir" },
+        if app.estado == "normal" {
+            "Volver a la tarjeta"
+        } else {
+            "Reabrir"
+        },
     );
     let estado = if !app.mensaje.is_empty() {
         app.mensaje.clone()
@@ -3119,6 +3583,26 @@ fn destroy(mut view: View) {
     // 0.6.3: the web-bar popup is owned by the overlay and dies with
     // it; just forget the bookkeeping.
     if let Some(b) = &view.barra_web {
+        for boton in [
+            b.menu,
+            b.ir,
+            b.recargar,
+            b.zoom_menos,
+            b.zoom_pct,
+            b.zoom_mas,
+            b.externo,
+            b.ojo,
+        ] {
+            PROCESOS_BOTON.with(|p| {
+                p.borrow_mut().remove(&(boton.0 as isize));
+            });
+            BOTON_HOVER.with(|h| {
+                h.borrow_mut().remove(&(boton.0 as isize));
+            });
+        }
+        PROCESOS_EDIT.with(|p| {
+            p.borrow_mut().remove(&(b.direccion.0 as isize));
+        });
         NATIVAS.with(|n| {
             n.borrow_mut().remove(&(b.ventana.0 as isize));
         });
@@ -3355,7 +3839,6 @@ fn process_running(nombre: &str) -> bool {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3397,7 +3880,10 @@ mod tests {
             &manifest,
             Path::new(r"C:\Datos\AgrupacionIA\sitios.json")
         ));
-        assert!(allowed(&manifest, Path::new(r"C:\Plugins\demo\config.json")));
+        assert!(allowed(
+            &manifest,
+            Path::new(r"C:\Plugins\demo\config.json")
+        ));
         assert!(!allowed(
             &manifest,
             Path::new(r"C:\Datos\AgrupacionIA\..\secreto.txt")

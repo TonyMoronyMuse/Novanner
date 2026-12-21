@@ -407,7 +407,16 @@ pub fn draw(
             wallpaper(ui, bounds);
             ui.p.unclip();
         }
-        let date = draw_one(ui, widget, i, r, bounds, view, extras.palettes, extras.plugins);
+        let date = draw_one(
+            ui,
+            widget,
+            i,
+            r,
+            bounds,
+            view,
+            extras.palettes,
+            extras.plugins,
+        );
         if view.editing {
             ui.hits
                 .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
@@ -522,46 +531,82 @@ pub fn moves_with_music(widget: &Widget) -> bool {
     }
 }
 
-/// The widgets that move with the music among those `placed`: their index,
-/// their place and how far what they draw reaches. None when something else
-/// (`around`, another widget) is within that reach, as it would be wiped
-/// with it.
+/// How far what a widget draws reaches: its shadow and light, and
+/// the side a turned one brings closer.
+pub fn reach_of(widget: &Widget, r: Rect, bounds: Rect) -> Rect {
+    let turned = widget.tilt.abs() >= 0.5 || widget.tilt_y.abs() >= 0.5;
+    let by = if turned { r.w.max(r.h) * 0.3 } else { 0.0 } + 24.0;
+    let (x, y) = ((r.x - by).max(bounds.x), (r.y - by).max(bounds.y));
+    Rect::new(
+        x.floor(),
+        y.floor(),
+        (r.right() + by).min(bounds.right()).ceil() - x.floor(),
+        (r.bottom() + by).min(bounds.bottom()).ceil() - y.floor(),
+    )
+}
+
+/// The widgets that move with the music among those `placed`: their
+/// index, their place and how far what they draw reaches.
+///
+/// 0.6.4: a neighbour inside that reach no longer cancels the
+/// partial redraw. It used to return nothing then, and the caller
+/// redrew the whole 1920x1080 layer on every animation tick —
+/// Tony's log: desk_anim every 132 ms at 55% of a core while a song
+/// played, because on a real desktop something (an icon, another
+/// widget) is almost always within 24 px of the music widget.
+/// Neighbours are redrawn inside the region instead (see
+/// [`draw_region`]).
+#[cfg(test)]
 pub fn moving(
     widgets: &[Widget],
     placed: &[(usize, Rect)],
-    around: &[Rect],
     bounds: Rect,
 ) -> Vec<(usize, Rect, Rect)> {
-    let touch = |a: &Rect, b: &Rect| {
-        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
-    };
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, Rect, Rect)> = Vec::new();
     for &(i, r) in placed {
-        let Some(widget) = widgets.get(i) else {
-            return Vec::new();
-        };
-        if !moves_with_music(widget) {
+        if out.iter().any(|(j, _, _)| *j == i) {
             continue;
         }
-        // Its shadow and light, and the side a turned one brings closer.
-        let turned = widget.tilt.abs() >= 0.5 || widget.tilt_y.abs() >= 0.5;
-        let by = if turned { r.w.max(r.h) * 0.3 } else { 0.0 } + 24.0;
-        let (x, y) = ((r.x - by).max(bounds.x), (r.y - by).max(bounds.y));
-        let reach = Rect::new(
-            x.floor(),
-            y.floor(),
-            (r.right() + by).min(bounds.right()).ceil() - x.floor(),
-            (r.bottom() + by).min(bounds.bottom()).ceil() - y.floor(),
-        );
-        if around.iter().any(|a| touch(a, &reach))
-            || placed
-                .iter()
-                .any(|(j, other)| *j != i && touch(other, &reach))
-            || out.iter().any(|(_, _, other)| touch(other, &reach))
-        {
-            return Vec::new();
+        let Some(widget) = widgets.get(i) else {
+            continue;
+        };
+        if moves_with_music(widget) {
+            out.push((i, r, reach_of(widget, r, bounds)));
         }
-        out.push((i, r, reach));
+    }
+    out
+}
+
+/// Whether two rectangles overlap (touching edges do not count).
+pub fn rects_overlap(a: &Rect, b: &Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// `rects` with overlapping ones merged into their union, so a
+/// region is wiped and presented once however many widgets move
+/// inside it.
+pub fn merge_rects(rects: &[Rect]) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    for &r in rects {
+        let mut merged = r;
+        let mut i = 0;
+        while i < out.len() {
+            if rects_overlap(&merged, &out[i]) {
+                let o = out.remove(i);
+                let x = merged.x.min(o.x);
+                let y = merged.y.min(o.y);
+                merged = Rect::new(
+                    x,
+                    y,
+                    merged.right().max(o.right()) - x,
+                    merged.bottom().max(o.bottom()) - y,
+                );
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+        out.push(merged);
     }
     out
 }
@@ -576,7 +621,82 @@ pub fn pixels(r: Rect, scale: f32) -> windows::Win32::Foundation::RECT {
     }
 }
 
-/// Draws again only `which` (from [`moving`]): what is under each, then it.
+/// Draws again only `regions` of the desktop (0.6.4): the wallpaper
+/// under each, then every fence, icon and widget that reaches into
+/// it, clipped to it — in the same order the whole layer draws
+/// them. A moving widget's neighbours come back exactly as they
+/// were instead of cancelling the partial redraw.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_region(
+    ui: &mut Ui,
+    bounds: Rect,
+    widgets: &[Widget],
+    placed: &[(usize, Rect)],
+    icons: &[DeskIcon],
+    fences: &[Fence],
+    regions: &[Rect],
+    palettes: (Palette, Palette, bool),
+    plugins: &[(String, String)],
+    hover: Option<(&str, f32)>,
+) {
+    for &region in regions {
+        ui.p.wipe(region);
+        ui.p.clip(region);
+        if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+            wallpaper(ui, bounds);
+        }
+        for fence in fences.iter().filter(|f| rects_overlap(&f.rect, &region)) {
+            draw_fence(ui, fence, bounds, palettes);
+        }
+        for icon in icons.iter().filter(|i| rects_overlap(&i.rect, &region)) {
+            // The hovered icon keeps its hover amount, as the whole
+            // layer would draw it.
+            let amount = match hover {
+                Some((id, amount)) if id == icon.id => amount,
+                _ => 0.0,
+            };
+            desk_icon(ui, icon, icon.rect, amount);
+        }
+        // Widgets in placed order, each once (a clock's free date is
+        // a second placed entry for the same widget).
+        let mut drawn: Vec<usize> = Vec::new();
+        for &(i, r) in placed {
+            if drawn.contains(&i) || !rects_overlap(&r, &region) {
+                // A free date reaching in still needs its widget.
+                let date_reaches = placed
+                    .iter()
+                    .any(|(j, other)| *j == i && rects_overlap(other, &region));
+                if drawn.contains(&i) || !date_reaches {
+                    continue;
+                }
+            }
+            let Some(widget) = widgets.get(i) else {
+                continue;
+            };
+            // The widget's own place is its first placed entry.
+            let main = placed
+                .iter()
+                .find(|(j, _)| *j == i)
+                .map_or(r, |(_, main)| *main);
+            drawn.push(i);
+            draw_one(
+                ui,
+                widget,
+                i,
+                main,
+                bounds,
+                DeskView::default(),
+                palettes,
+                plugins,
+            );
+        }
+        ui.p.unclip();
+    }
+}
+
+/// Draws again only `which` (from [`moving`]): what is under each,
+/// then it and whatever neighbour reaches into its region.
+#[cfg(test)]
 pub fn draw_moving(
     ui: &mut Ui,
     bounds: Rect,
@@ -584,17 +704,20 @@ pub fn draw_moving(
     which: &[(usize, Rect, Rect)],
     palettes: (Palette, Palette, bool),
 ) {
-    for &(i, r, reach) in which {
-        ui.p.wipe(reach);
-        if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
-            ui.p.clip(reach);
-            wallpaper(ui, bounds);
-            ui.p.unclip();
-        }
-        if let Some(widget) = widgets.get(i) {
-            draw_one(ui, widget, i, r, bounds, DeskView::default(), palettes, &[]);
-        }
-    }
+    let placed: Vec<(usize, Rect)> = which.iter().map(|(i, r, _)| (*i, *r)).collect();
+    let regions = merge_rects(&which.iter().map(|(_, _, reach)| *reach).collect::<Vec<_>>());
+    draw_region(
+        ui,
+        bounds,
+        widgets,
+        &placed,
+        &[],
+        &[],
+        &regions,
+        palettes,
+        &[],
+        None,
+    );
 }
 
 /// How long a new wallpaper takes to show over the one before.
@@ -1056,7 +1179,12 @@ fn plugin_card(ui: &mut Ui, widget: &Widget, r: Rect, plugins: &[(String, String
         );
         ui.p.text(
             "Editando el escritorio: sal de edición para usarlo",
-            Rect::new(r.x + 8.0, r.y + grip + alto / 2.0, (r.w - 16.0).max(1.0), 20.0),
+            Rect::new(
+                r.x + 8.0,
+                r.y + grip + alto / 2.0,
+                (r.w - 16.0).max(1.0),
+                20.0,
+            ),
             TextStyle::new(11.5).weight(500.0).center(),
             p.on_surface.with_alpha(0.45),
         );
@@ -4346,7 +4474,13 @@ fn palette_for(
 /// each kind with its icon.
 /// The editor's toolbar, at the bottom of the part of the screen the bar
 /// and frame leave free (above a bottom bar, not under it).
-fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32, plugins: &[(String, String)]) -> Rect {
+fn toolbar(
+    ui: &mut Ui,
+    bounds: Rect,
+    safe: Rect,
+    screen: u32,
+    plugins: &[(String, String)],
+) -> Rect {
     let p = *ui.pal;
     let s = text();
     let kinds: [(&str, char); 8] = [
@@ -4418,7 +4552,11 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32, plugins: &[(Strin
     }
     for (j, (id, nombre)) in plugin_chips.iter().enumerate() {
         let chip = Rect::new(x, bar.y + 10.0, widths[kinds.len() + j], chip_h);
-        ui.p.rect(chip, chip_h / 2.0, Color::from_u32(0x00BFFF).with_alpha(0.16));
+        ui.p.rect(
+            chip,
+            chip_h / 2.0,
+            Color::from_u32(0x00BFFF).with_alpha(0.16),
+        );
         ui.button(
             chip,
             chip_h / 2.0,
@@ -4435,7 +4573,12 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32, plugins: &[(Strin
         );
         ui.p.text(
             nombre,
-            Rect::new(chip.x + 34.0, chip.y, widths[kinds.len() + j] - 40.0, chip_h),
+            Rect::new(
+                chip.x + 34.0,
+                chip.y,
+                widths[kinds.len() + j] - 40.0,
+                chip_h,
+            ),
             style,
             p.on_surface,
         );
@@ -4593,6 +4736,43 @@ pub fn place_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_regions_merge_and_neighbours_do_not_cancel() {
+        // 0.6.4: a neighbour within the music widget's reach used
+        // to cancel the partial redraw (whole layer every tick).
+        let bounds = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let music = Widget {
+            kind: "music".into(),
+            style: "crystal".into(),
+            ..sample(0, 0.0, 0.0, 300.0, 200.0)
+        };
+        let clock = Widget {
+            kind: "clock".into(),
+            ..sample(0, 0.0, 0.0, 200.0, 200.0)
+        };
+        let widgets = vec![music, clock];
+        // The clock sits 10 px from the music widget: inside its
+        // 24 px reach.
+        let placed = vec![
+            (0, Rect::new(100.0, 100.0, 300.0, 200.0)),
+            (1, Rect::new(410.0, 100.0, 200.0, 200.0)),
+        ];
+        let moving = moving(&widgets, &placed, bounds);
+        assert_eq!(moving.len(), 1);
+        assert!(rects_overlap(&moving[0].2, &placed[1].1));
+        // Overlapping reaches present as one region; apart, two.
+        let merged = merge_rects(&[moving[0].2, placed[1].1]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merge_rects(&[
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+                Rect::new(100.0, 100.0, 10.0, 10.0)
+            ])
+            .len(),
+            2
+        );
+    }
 
     #[test]
     fn icons_keep_out_of_widgets() {

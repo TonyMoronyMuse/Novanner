@@ -29,11 +29,15 @@ use windows::{
 };
 
 /// As much as it should use, of a core or of the graphics card.
-const MOST: f32 = 0.5;
+/// 0.6.4: a fifth, not a half. At a half the governor happily
+/// settled at 55% of a core on Tony's PC (8% of the whole CPU in
+/// Task Manager) stretching frames to 400% instead of slowing
+/// the animation to a rate a desktop widget actually needs.
+const MOST: f32 = 0.2;
 /// How long between looks.
 const EVERY: Duration = Duration::from_secs(2);
-/// The slowest it goes: a quarter of the frames.
-const SLOWEST: u32 = 400;
+/// The slowest it goes: an eighth of the frames.
+const SLOWEST: u32 = 800;
 
 /// How much longer a frame lasts than it would, in per cent.
 static SLOW: AtomicU32 = AtomicU32::new(100);
@@ -41,6 +45,11 @@ static SLOW: AtomicU32 = AtomicU32::new(100);
 /// The milliseconds between frames, `ms` when all is well.
 pub fn frame(ms: u32) -> u32 {
     ms * SLOW.load(Ordering::Relaxed) / 100
+}
+
+/// How stretched frames are right now, in per cent (cpu diag).
+pub fn slow_percent() -> u32 {
+    SLOW.load(Ordering::Relaxed)
 }
 
 /// Makes the calling thread give way to the interface and to other programs:
@@ -248,14 +257,14 @@ mod tests {
     #[test]
     fn a_light_load_is_left_alone() {
         assert_eq!(settled(0.1).0, 100);
-        assert_eq!(settled(0.49).0, 100);
+        assert_eq!(settled(0.19).0, 100);
     }
 
     #[test]
-    fn a_heavy_load_settles_under_half() {
-        for full in [0.6, 0.9, 1.4, 1.9] {
+    fn a_heavy_load_settles_under_the_cap() {
+        for full in [0.3, 0.6, 0.9, 1.4] {
             let (slow, load) = settled(full);
-            assert!(load <= MOST && load > 0.35, "{full}: {slow} {load}");
+            assert!(load <= MOST && load > 0.12, "{full}: {slow} {load}");
         }
         assert_eq!(settled(9.0).0, SLOWEST);
     }
@@ -263,7 +272,7 @@ mod tests {
     #[test]
     fn it_comes_back_when_the_load_goes() {
         let mut slow = SLOWEST;
-        for _ in 0..20 {
+        for _ in 0..40 {
             slow = next(slow, 0.02);
         }
         assert_eq!(slow, 100);

@@ -90,6 +90,29 @@ impl Drawer {
         }
     }
 
+    /// 0.6.4: opens at once, for the volume/brightness sliders.
+    /// Tony still measured about a second after 0.6.3: the dwell
+    /// (150/200 ms) and the 500 ms expressive slide ran in series,
+    /// and the sliders were not usable until the slide settled.
+    /// Here most of the drawer is on screen in the first frame and
+    /// the rest settles in about 100 ms, whatever the user's
+    /// animation scale (capped, never stretched).
+    pub fn open_quick(&mut self, anim_scale: f32, now: Instant) {
+        if self.wanted {
+            return;
+        }
+        self.wanted = true;
+        if self.open.value(now) < 0.72 {
+            self.open.snap(0.72);
+        }
+        self.open.set(
+            1.0,
+            Curve::ExpressiveFastEffects,
+            anim_scale.clamp(0.0, 0.7),
+            now,
+        );
+    }
+
     /// Closes at once: another drawer takes its place.
     pub fn close_now(&mut self) {
         self.wanted = false;
@@ -228,6 +251,17 @@ pub fn hand_over(drawers: &mut [&mut Drawer], taken: bool, anim_scale: f32, now:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sliders_open_in_the_first_frame() {
+        let now = Instant::now();
+        let mut osd = Drawer::default();
+        // Even with a slow animation scale, most of it shows at once
+        // and it settles in about 100 ms (0.6.4).
+        osd.open_quick(5.0, now);
+        assert!(osd.progress(now) >= 0.72);
+        assert!(osd.progress(now + std::time::Duration::from_millis(120)) >= 0.99);
+    }
 
     #[test]
     fn a_drawer_taking_over_leaves_no_other_showing() {

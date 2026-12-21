@@ -156,9 +156,13 @@ const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 /// How long that is: longer than crossing to the other monitor takes,
 /// short enough that resting there feels instant (0.6.3; Tony measured
 /// about two seconds, see `osd_dwell_wait`).
-const EDGE_DWELL: Duration = Duration::from_millis(200);
+const EDGE_DWELL: Duration = Duration::from_millis(90);
 /// How long the pointer rests at the sliders' edge before they come out.
-const OSD_DWELL: Duration = Duration::from_millis(150);
+/// 0.6.4: 150/200 ms of dwell plus the 500 ms slide still felt like
+/// about a second to Tony; the dwell is now just long enough to tell
+/// resting from crossing, and `Drawer::open_quick` puts the sliders
+/// on screen in the first frame after it.
+const OSD_DWELL: Duration = Duration::from_millis(45);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -1136,6 +1140,13 @@ pub struct App {
     /// The desktop's animation timer runs, and how often.
     desk_anim: bool,
     desk_anim_ms: u32,
+    /// 0.6.4 cpu diag counters since the last line: whole-layer
+    /// frames, partial-region frames, and milliseconds spent
+    /// drawing the desktop layers (total and worst frame).
+    diag_whole: u32,
+    diag_parts: u32,
+    diag_draw_ms: u64,
+    diag_draw_max_ms: u64,
     /// When the drip liquid last moved on.
     drip_last: Option<Instant>,
     /// Follows Claude Code's logs between refreshes, on a worker.
@@ -1380,6 +1391,10 @@ impl App {
             desk_hover_left: None,
             desk_anim: false,
             desk_anim_ms: 0,
+            diag_whole: 0,
+            diag_parts: 0,
+            diag_draw_ms: 0,
+            diag_draw_max_ms: 0,
             drip_last: None,
             claude: Arc::default(),
             claude_busy: Arc::default(),
@@ -4625,7 +4640,7 @@ impl App {
         let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
         let screen = &mut self.screens[i];
         screen.osd_state.until = Some(now + delay);
-        screen.osd.set(true, self.config.appearance.anim(), now);
+        screen.osd.open_quick(self.config.appearance.anim(), now);
         screen.dirty = true;
         // SAFETY: One-shot timer on our window (re-armed on every change).
         unsafe {
@@ -6203,8 +6218,7 @@ impl App {
                 // its own timers; PointerMoved polls on real moves).
                 // Only poll while the mouse is actually moving, or a
                 // drag/session/launcher needs watching.
-                let mirando = now.duration_since(self.pointer_seen)
-                    < Duration::from_millis(300)
+                let mirando = now.duration_since(self.pointer_seen) < Duration::from_millis(300)
                     || self.screens.iter().any(|s| {
                         s.drag.is_some()
                             || s.pressed.is_some()
@@ -6389,18 +6403,28 @@ impl App {
                         pid == std::process::id()
                     };
                 if monitor != self.last_front_monitor || own_overlay {
+                    // 0.6.4: only the layers of the monitors the
+                    // focus left and landed on repaint whole. Before
+                    // every layer on every monitor did (252 times
+                    // in Tony's log), and each invalidate also
+                    // reset the partial path to two whole frames.
+                    let previous = self.last_front_monitor;
                     norbanner_shell::log::line(&format!(
-                        "foreground: monitor {} -> {}{}; repainting every layer whole",
-                        self.last_front_monitor,
+                        "foreground: monitor {} -> {}{}; repainting those monitors' layers whole",
+                        previous,
                         monitor,
                         if own_overlay { " (plugin overlay)" } else { "" }
                     ));
                     self.last_front_monitor = monitor;
                     for screen in &mut self.screens {
-                        screen.invalidate();
+                        if screen.monitor == monitor || screen.monitor == previous {
+                            screen.invalidate();
+                        }
                     }
                     for desk in &mut self.desks {
-                        desk.invalidate();
+                        if desk.monitor == monitor || desk.monitor == previous {
+                            desk.invalidate();
+                        }
                     }
                     self.keep_desks_low();
                 }
@@ -7027,16 +7051,33 @@ impl App {
         if self.diag_at.elapsed() >= Duration::from_secs(60) {
             self.diag_at = Instant::now();
             let now = Instant::now();
+            // 0.6.4: name what holds the animation timer and what
+            // drawing actually cost since the last line (whole vs
+            // partial frames, total/worst draw ms, pace stretch).
+            let reason = self.desk_anim_reason(now);
             norbanner_shell::log::line(&format!(
-                "cpu diag: poll={} spectrum={} desk_anim={} desk_anim_ms={} screens_animating={} desks_dirty={} media_playing={}",
+                "cpu diag: poll={} spectrum={} desk_anim={} desk_anim_ms={} screens_animating={} desks_dirty={} media_playing={} reason={} whole={} parts={} draw_ms={} draw_max_ms={} pace={}%",
                 self.poll_running,
                 self.spectrum.is_some(),
                 self.desk_anim,
                 self.desk_anim_ms,
                 self.screens.iter().filter(|s| s.animating(now)).count(),
-                self.desks.iter().filter(|d| d.dirty || d.tick).count(),
+                self.desks
+                    .iter()
+                    .filter(|d| d.dirty || d.tick || d.second_tick)
+                    .count(),
                 self.state.media.as_ref().is_some_and(|t| t.playing),
+                reason,
+                self.diag_whole,
+                self.diag_parts,
+                self.diag_draw_ms,
+                self.diag_draw_max_ms,
+                crate::pace::slow_percent(),
             ));
+            self.diag_whole = 0;
+            self.diag_parts = 0;
+            self.diag_draw_ms = 0;
+            self.diag_draw_max_ms = 0;
         }
         self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
@@ -7406,7 +7447,13 @@ impl App {
                 let dragging = screen.drag.is_some() && screen.osd.wanted;
                 let want = hovered || timed || dragging;
                 if want != screen.osd.wanted {
-                    screen.osd.set(want, scale, now);
+                    // 0.6.4: opening is instant (see open_quick);
+                    // closing keeps the normal slide.
+                    if want {
+                        screen.osd.open_quick(scale, now);
+                    } else {
+                        screen.osd.set(false, scale, now);
+                    }
                     screen.dirty = true;
                 }
                 if !want && mixing {
@@ -7686,7 +7733,7 @@ impl App {
                 SetTimer(
                     Some(self.control),
                     TIMER_DWELL,
-                    wait.as_millis() as u32 + 20,
+                    (wait.as_millis() as u32).max(1),
                     None,
                 );
             }
@@ -8096,17 +8143,18 @@ mod tests {
         let since = Instant::now();
         assert_eq!(osd_dwell_wait(since, since, OSD_DWELL), Some(OSD_DWELL));
         assert_eq!(
-            osd_dwell_wait(since, since + Duration::from_millis(100), OSD_DWELL),
-            Some(Duration::from_millis(50))
+            osd_dwell_wait(since, since + Duration::from_millis(20), OSD_DWELL),
+            Some(OSD_DWELL - Duration::from_millis(20))
         );
         assert_eq!(osd_dwell_wait(since, since + OSD_DWELL, OSD_DWELL), None);
         assert_eq!(
             osd_dwell_wait(since, since + Duration::from_secs(2), EDGE_DWELL),
             None
         );
-        // Both dwells stay under the 300 ms Tony asked for.
-        assert!(OSD_DWELL < Duration::from_millis(300));
-        assert!(EDGE_DWELL < Duration::from_millis(300));
+        // 0.6.4: dwell + first frame stays under the 150 ms Tony
+        // asked for; the slide no longer runs in series after it.
+        assert!(OSD_DWELL < Duration::from_millis(150));
+        assert!(EDGE_DWELL < Duration::from_millis(150));
     }
 
     #[test]

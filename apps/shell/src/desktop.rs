@@ -78,6 +78,11 @@ pub struct DesktopLayer {
     pub dirty: bool,
     /// Only what moves on its own has to be drawn again.
     pub tick: bool,
+    /// 0.6.4: only the per-second widgets (system, clock, still
+    /// music progress) have to be drawn again, in their region.
+    /// Before they marked the whole layer dirty every second,
+    /// which also reset the partial path to two whole frames.
+    pub second_tick: bool,
     /// Windows cover the whole screen: nothing to draw.
     pub covered: bool,
     /// Click regions of the last frame (logical pixels).
@@ -153,6 +158,7 @@ impl DesktopLayer {
             scale,
             dirty: true,
             tick: false,
+            second_tick: false,
             covered: false,
             hits: Vec::new(),
             placed: Vec::new(),
