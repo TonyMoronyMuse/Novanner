@@ -1093,28 +1093,219 @@ page::before {
 }
 
 /* ---- Editor de mira por capas (crosshair/Editor.tsx) ------------------ */
-.crosshair-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.crosshair-preview-wrap { flex: 0 1 280px; min-width: min(220px, 100%); }
+/* Mesa 240x240 tipo Illustrator: opciones arriba, herramientas a la
+   izquierda, lienzo con reglas en el centro y panel a la derecha.
+   En estrecho el panel baja debajo del lienzo (sin desbordes). */
+.crosshair-editor { min-width: 0; }
+.crosshair-workspace { display: grid; gap: 10px; padding: 12px 16px 4px; min-width: 0; }
+.crosshair-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  min-width: 0;
+}
+.crosshair-option-group { display: flex; align-items: center; gap: 6px; }
+.crosshair-option-label { font-size: 12.5px; color: var(--m3-on-surface-variant); }
+.crosshair-tool-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32px; height: 32px; padding: 0 6px; border-radius: 9px;
+  color: var(--m3-on-surface-variant); font-size: 16px; line-height: 1;
+  border: 1px solid transparent;
+}
+.crosshair-tool-button:hover:not(:disabled) {
+  color: var(--m3-on-surface); border-color: var(--line);
+  background: var(--m3-surface-container-high);
+}
+.crosshair-tool-button[data-active] {
+  color: var(--m3-on-primary-container);
+  background: var(--m3-primary-container);
+}
+.crosshair-tool-button:disabled { opacity: 0.35; cursor: default; }
+.crosshair-fit { font-size: 12.5px; font-weight: 550; padding: 0 10px; }
+.crosshair-zoom-label {
+  min-width: 44px; text-align: center; font-size: 12.5px;
+  color: var(--m3-on-surface-variant); font-variant-numeric: tabular-nums;
+}
+.crosshair-small-button { height: 32px; padding: 0 14px; font-size: 12.5px; }
+
+.crosshair-main {
+  display: grid; gap: 10px; min-width: 0; align-items: start;
+  grid-template-columns: 44px minmax(0, 1fr) 300px;
+  grid-template-areas: "tools canvas panel";
+}
+.crosshair-tools {
+  grid-area: tools; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 4px; border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--m3-surface-container-low);
+}
+.crosshair-tool {
+  display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; margin: 0 auto; border-radius: 9px;
+  color: var(--m3-on-surface-variant); border: 1px solid transparent;
+}
+.crosshair-tool:hover {
+  color: var(--m3-on-surface); background: var(--m3-surface-container-high);
+}
+.crosshair-tool[data-active] {
+  color: var(--m3-on-primary-container);
+  background: var(--m3-primary-container);
+  border-color: color-mix(in srgb, var(--m3-primary) 45%, transparent);
+}
+
+.crosshair-canvas-area {
+  grid-area: canvas; display: grid; min-width: 0;
+  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-rows: 22px auto;
+}
+.crosshair-ruler-corner {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9px; color: var(--m3-on-surface-variant);
+  background: var(--m3-surface-container-low);
+  border: 1px solid var(--line); border-right: 0; border-bottom: 0;
+  border-radius: var(--radius-m) 0 0 0;
+}
+.crosshair-ruler {
+  display: block; background: var(--m3-surface-container-low);
+  border: 1px solid var(--line);
+}
+.crosshair-ruler-x { border-left: 0; border-bottom: 0; border-radius: 0 var(--radius-m) 0 0; width: 100%; }
+.crosshair-ruler-y { border-top: 0; border-right: 0; border-radius: 0 0 0 var(--radius-m); height: 100%; }
+.crosshair-ruler-tick { stroke: var(--m3-outline); stroke-width: 1; }
+.crosshair-ruler-label {
+  fill: var(--m3-on-surface-variant); font-size: 8.5px;
+  font-family: inherit; font-variant-numeric: tabular-nums;
+}
+.crosshair-canvas-wrap {
+  min-width: 0; height: clamp(340px, 58vh, 520px);
+  border-radius: 0 0 var(--radius-m) 0; overflow: hidden;
+  border: 1px solid var(--line); touch-action: none;
+}
+.crosshair-canvas-wrap:focus-visible {
+  outline: 2px solid var(--m3-primary); outline-offset: 2px;
+}
+.crosshair-canvas { display: block; width: 100%; height: 100%; }
+.crosshair-canvas-wrap[data-tool="pen"] .crosshair-canvas,
+.crosshair-canvas-wrap[data-tool="line"] .crosshair-canvas,
+.crosshair-canvas-wrap[data-tool="rect"] .crosshair-canvas,
+.crosshair-canvas-wrap[data-tool="ellipse"] .crosshair-canvas,
+.crosshair-canvas-wrap[data-tool="polygon"] .crosshair-canvas { cursor: crosshair; }
+.crosshair-canvas-wrap[data-tool="text"] .crosshair-canvas { cursor: text; }
+.crosshair-canvas-wrap[data-space] .crosshair-canvas { cursor: grab; }
+.crosshair-canvas-wrap[data-space]:active .crosshair-canvas { cursor: grabbing; }
+
+.crosshair-bg-dark { background: #0c0f12; }
+.crosshair-bg-light { background: #d7dbe0; }
+.crosshair-bg-grid { background: #11151a; }
+.crosshair-artboard { fill: #171c21; stroke: rgb(255 255 255 / 28%); stroke-width: 1; }
+.crosshair-bg-light .crosshair-artboard { fill: #ffffff; stroke: rgb(0 0 0 / 30%); }
+.crosshair-bg-grid .crosshair-artboard { fill: #151a1f; }
+.crosshair-grid-line { stroke: rgb(255 255 255 / 10%); }
+.crosshair-outside { fill: rgb(0 0 0 / 32%); }
+.crosshair-bg-light .crosshair-outside { fill: rgb(60 64 72 / 22%); }
+.crosshair-guide { stroke: rgb(255 255 255 / 26%); }
+.crosshair-bg-light .crosshair-guide { stroke: rgb(0 0 0 / 24%); }
+.crosshair-origin { fill: none; stroke: #00bfff; }
+.crosshair-snap-guide { stroke: #ff2fb3; }
 .crosshair-preview {
   width: 100%; aspect-ratio: 1; max-height: 320px; display: block;
   border-radius: var(--radius-m); border: 1px solid var(--line);
 }
-.crosshair-bg-dark { background: #101418; }
-.crosshair-bg-light { background: #e8eaed; }
-.crosshair-bg-grid {
-  background-color: #181c20;
-  background-image:
-    linear-gradient(color-mix(in srgb, #fff 9%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, #fff 9%, transparent) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-.crosshair-guide { stroke: color-mix(in srgb, var(--m3-on-surface) 22%, transparent); stroke-width: 0.4; }
-.crosshair-bg-light .crosshair-guide { stroke: rgb(0 0 0 / 18%); }
 .crosshair-selected-ring { fill: none; stroke: #00bfff; stroke-width: 0.7; stroke-dasharray: 3 2; }
-.crosshair-preview-controls {
-  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;
+.crosshair-selection-box { fill: none; stroke: #00bfff; }
+.crosshair-handle { fill: #ffffff; stroke: #0090d6; }
+.crosshair-handle-rotate { cursor: grab; fill: #e6f6ff; }
+.crosshair-node { fill: #ffffff; stroke: #0090d6; cursor: move; }
+.crosshair-node[data-selected] { fill: #00bfff; }
+.crosshair-node-handle { fill: #ffffff; stroke: #0090d6; cursor: move; }
+.crosshair-node-line { stroke: #00bfff; opacity: 0.75; }
+.crosshair-pen-path { fill: none; stroke: #00bfff; stroke-linecap: round; }
+.crosshair-pen-preview { fill: none; stroke: #00bfff; stroke-dasharray: 4 3; opacity: 0.8; }
+.crosshair-pen-close { fill: none; stroke: #ff2fb3; }
+.crosshair-draft-box { fill: none; stroke: #00bfff; stroke-dasharray: 4 3; }
+.crosshair-hint {
+  margin: 0; font-size: 12px; line-height: 1.45;
+  color: var(--m3-on-surface-variant);
 }
-.crosshair-side { flex: 1 1 300px; min-width: min(260px, 100%); display: grid; gap: 10px; }
+
+.crosshair-panel {
+  grid-area: panel; display: grid; gap: 8px; min-width: 0;
+  align-content: start; max-height: 640px; overflow-y: auto;
+  padding-right: 2px;
+}
+.crosshair-panel-title {
+  margin: 2px 0 0; font-size: 12px; font-weight: 650;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--m3-on-surface-variant);
+}
+.crosshair-layers {
+  max-height: 240px; overflow-y: auto; display: grid; gap: 2px;
+  padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-m);
+  background: var(--m3-surface-container-low);
+}
+.crosshair-layer-row {
+  display: flex; align-items: center; gap: 1px; padding: 2px 3px;
+  border-radius: 9px; min-width: 0;
+}
+.crosshair-layer-row[data-selected] { background: color-mix(in srgb, var(--m3-primary) 18%, transparent); }
+.crosshair-layer-row[data-hidden] .crosshair-layer-name { opacity: 0.45; }
+.crosshair-layer-name {
+  flex: 1; min-width: 0; text-align: left; background: none; border: 0;
+  cursor: pointer; color: var(--m3-on-surface); font: inherit;
+  font-size: 13px; padding: 4px 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.crosshair-layer-name span { color: var(--m3-on-surface-variant); font-size: 11px; }
+.crosshair-rename {
+  flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px;
+  border-radius: 7px; border: 1px solid var(--m3-primary);
+  background: var(--m3-surface-container); color: var(--m3-on-surface);
+}
+.crosshair-mini {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 1px solid transparent; border-radius: 8px;
+  color: var(--m3-on-surface-variant); cursor: pointer; font-size: 13px;
+  min-width: 27px; height: 27px; padding: 0 3px; flex: none;
+}
+.crosshair-mini:hover:not(:disabled) {
+  border-color: var(--line); color: var(--m3-on-surface);
+  background: var(--m3-surface-container-high);
+}
+.crosshair-mini[data-active] { color: var(--m3-primary); }
+.crosshair-mini:disabled { opacity: 0.35; cursor: default; }
+.crosshair-props {
+  display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0;
+}
+.crosshair-props:disabled { opacity: 0.55; }
+.crosshair-props-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px; align-items: end;
+}
+.crosshair-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--m3-on-surface-variant); min-width: 0; }
+.crosshair-num {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+}
+.crosshair-num input {
+  flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 13px;
+  padding: 6px 8px; border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--m3-surface-container-low); color: var(--m3-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+.crosshair-num span { font-size: 11.5px; flex: none; }
+.crosshair-align { display: flex; flex-wrap: wrap; gap: 4px; }
+.crosshair-align-button {
+  gap: 5px; padding: 0 8px; font-size: 12px; height: 30px;
+  border-color: var(--line);
+}
+
+.crosshair-design {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 4px 20px; padding: 4px 4px 0; min-width: 0;
+}
+.crosshair-side { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 0 12px; }
+.crosshair-add {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 0 8px; min-width: 0;
+}
 .crosshair-hidden-input { display: none; }
 .crosshair-io {
   width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px;
@@ -1128,38 +1319,27 @@ page::before {
   color: var(--m3-error); font-size: 12.5px; line-height: 1.45;
 }
 .crosshair-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: 8px 16px; align-items: center;
 }
-.crosshair-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--m3-on-surface-variant); }
-.crosshair-layers {
-  max-height: 220px; overflow-y: auto; display: grid; gap: 4px;
-  padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-m);
-  background: var(--m3-surface-container-low);
+
+/* Panel debajo del lienzo cuando no cabe a la derecha. */
+@media (max-width: 1120px) {
+  .crosshair-main {
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-areas: "tools canvas" "tools panel";
+  }
+  .crosshair-panel { max-height: none; overflow: visible; }
+  .crosshair-layers { max-height: 200px; }
+  .crosshair-props-grid { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); }
 }
-.crosshair-layer-row {
-  display: flex; align-items: center; gap: 4px; padding: 4px 6px;
-  border-radius: 10px;
+@media (max-width: 640px) {
+  .crosshair-workspace { padding: 10px 10px 2px; }
+  .crosshair-main { grid-template-columns: 40px minmax(0, 1fr); gap: 8px; }
+  .crosshair-tool { width: 31px; height: 31px; }
+  .crosshair-canvas-wrap { height: clamp(300px, 52vh, 440px); }
+  .crosshair-side { padding: 0 6px; }
 }
-.crosshair-layer-row[data-selected] { background: color-mix(in srgb, var(--m3-primary) 16%, transparent); }
-.crosshair-layer-row[data-hidden] .crosshair-layer-name { opacity: 0.45; }
-.crosshair-layer-name {
-  flex: 1; text-align: left; background: none; border: 0; cursor: pointer;
-  color: var(--m3-on-surface); font: inherit; font-size: 13px; padding: 4px 2px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.crosshair-layer-name span { color: var(--m3-on-surface-variant); font-size: 11.5px; }
-.crosshair-mini {
-  background: none; border: 1px solid transparent; border-radius: 8px;
-  color: var(--m3-on-surface-variant); cursor: pointer; font-size: 13px;
-  min-width: 28px; height: 28px; padding: 0 4px;
-}
-.crosshair-mini:hover:not(:disabled) {
-  border-color: var(--line); color: var(--m3-on-surface);
-  background: var(--m3-surface-container-high);
-}
-.crosshair-mini:disabled { opacity: 0.35; cursor: default; }
-.crosshair-props { display: grid; gap: 10px; margin-top: 6px; }
 /* ---- Colour editor --------------------------------------------------- */
 .colour-editor { display: flex; flex-direction: column; gap: 14px; width: 100%; padding: 4px 4px 8px 0; }
 .colour-slots { display: flex; flex-wrap: wrap; gap: 8px; }

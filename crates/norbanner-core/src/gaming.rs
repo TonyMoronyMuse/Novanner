@@ -192,14 +192,33 @@ pub fn covers_monitor(window: Rect, monitor: Rect) -> bool {
 //   grados centrada arriba (0 = elipse completa).
 // - `thickness`: grosor del trazo (línea/círculo/arco/chevron/forma en T).
 // - `glow`: radio en píxeles del halo translúcido; 0 = sin halo.
+// - `path` (0.6.0): Bézier cúbico por `points`; relleno `color` si
+//   `filled` (cierra implícito como SVG aunque `closed` sea false),
+//   trazo `outline_color` de grosor `thickness` centrado, y `closed`
+//   une el último punto con el primero con curva. `locked` es solo
+//   del editor; el render lo ignora.
 // ---------------------------------------------------------------------
+
+/// Un punto de ancla de una capa `path`, todo en coordenadas locales
+/// absolutas como el SVG (`C out, in, ancla`): `x`/`y` el ancla y
+/// `in_x`/`in_y`, `out_x`/`out_y` los tiradores; sin curva en un
+/// lado = tirador igual al ancla.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrosshairPointSpec {
+    pub x: f32,
+    pub y: f32,
+    pub in_x: f32,
+    pub in_y: f32,
+    pub out_x: f32,
+    pub out_y: f32,
+}
 
 /// Una capa de mira, forma pura compartida por presets y render.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrosshairLayerSpec {
     pub id: String,
     pub name: String,
-    /// line|rect|triangle|chevron|arc|circle|dot|tshape|text|image
+    /// line|rect|triangle|chevron|arc|circle|dot|tshape|text|image|path
     pub kind: String,
     pub visible: bool,
     pub x: f32,
@@ -219,6 +238,10 @@ pub struct CrosshairLayerSpec {
     pub font_size: f32,
     pub asset_name: String,
     pub asset_data: String,
+    pub locked: bool,
+    pub closed: bool,
+    pub filled: bool,
+    pub points: Vec<CrosshairPointSpec>,
 }
 
 impl Default for CrosshairLayerSpec {
@@ -245,6 +268,10 @@ impl Default for CrosshairLayerSpec {
             font_size: 24.0,
             asset_name: String::new(),
             asset_data: String::new(),
+            locked: false,
+            closed: false,
+            filled: true,
+            points: Vec::new(),
         }
     }
 }
@@ -262,6 +289,150 @@ pub struct CrosshairPresetSpec {
 pub struct CrosshairPerGameSpec {
     pub exe: String,
     pub preset_id: String,
+}
+
+fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+/// Aplana una capa `path` a polilínea: cada tramo ancla→ancla es un
+/// Bézier cúbico con controles `a.out` y `b.in` (coordenadas
+/// absolutas, como el `C` de SVG), muestreado en 24 segmentos fijos.
+/// Tramo degenerado (tiradores pegados a sus anclas) = recta de un
+/// solo segmento. Si `closed`,
+/// el último tramo curva de vuelta al primer ancla y la polilínea
+/// termina repitiéndola; si no, queda abierta (el relleno cierra
+/// implícito recto, como SVG, vía [`polygon_signed_distance`]).
+/// Con menos de 2 puntos devuelve las anclas tal cual (no se dibuja).
+#[must_use]
+pub fn flatten_path(points: &[CrosshairPointSpec], closed: bool) -> Vec<(f32, f32)> {
+    let anchor = |p: &CrosshairPointSpec| (finite_or_zero(p.x), finite_or_zero(p.y));
+    if points.len() < 2 {
+        return points.iter().map(anchor).collect();
+    }
+    let segments = if closed {
+        points.len()
+    } else {
+        points.len() - 1
+    };
+    let mut out = Vec::with_capacity(segments * 24 + 1);
+    out.push(anchor(&points[0]));
+    for i in 0..segments {
+        let a = &points[i];
+        let b = &points[(i + 1) % points.len()];
+        let p0 = anchor(a);
+        let p3 = anchor(b);
+        let p1 = (finite_or_zero(a.out_x), finite_or_zero(a.out_y));
+        let p2 = (finite_or_zero(b.in_x), finite_or_zero(b.in_y));
+        if p1 == p0 && p2 == p3 {
+            out.push(p3);
+            continue;
+        }
+        for step in 1..=24 {
+            let t = step as f32 / 24.0;
+            let u = 1.0 - t;
+            let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            out.push((
+                w0 * p0.0 + w1 * p1.0 + w2 * p2.0 + w3 * p3.0,
+                w0 * p0.1 + w1 * p1.1 + w2 * p2.1 + w3 * p3.1,
+            ));
+        }
+    }
+    out
+}
+
+/// Radio que acota la capa `path` desde su origen: la mayor distancia
+/// a un ancla o a un tirador (`in`/`out` absolutos). La curva
+/// vive en la envolvente convexa de sus controles, así que este radio
+/// también acota todo lo aplanado; es el extent para dimensionar la
+/// ventana y la caja de dibujo. Sin puntos = 0.
+#[must_use]
+pub fn path_bounds_radius(points: &[CrosshairPointSpec]) -> f32 {
+    let mut radius = 0.0f32;
+    for p in points {
+        for (hx, hy) in [
+            (finite_or_zero(p.x), finite_or_zero(p.y)),
+            (finite_or_zero(p.in_x), finite_or_zero(p.in_y)),
+            (finite_or_zero(p.out_x), finite_or_zero(p.out_y)),
+        ] {
+            radius = radius.max((hx * hx + hy * hy).sqrt());
+        }
+    }
+    radius
+}
+
+fn segment_distance(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((px - a.0) * dx + (py - a.1) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (cx, cy) = (a.0 + dx * t, a.1 + dy * t);
+    ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt()
+}
+
+/// Distancia (sin signo) de `(x, y)` a una polilínea aplanada: la
+/// menor distancia a sus segmentos, que da uniones y extremos
+/// redondos (linejoin/linecap round de SVG). Con `closed` añade el
+/// segmento de vuelta del último vértice al primero. Vacía = ∞.
+#[must_use]
+pub fn polyline_distance(polyline: &[(f32, f32)], closed: bool, x: f32, y: f32) -> f32 {
+    let Some(&first) = polyline.first() else {
+        return f32::INFINITY;
+    };
+    if polyline.len() == 1 {
+        return segment_distance(x, y, first, first);
+    }
+    let mut dist = f32::INFINITY;
+    for pair in polyline.windows(2) {
+        dist = dist.min(segment_distance(x, y, pair[0], pair[1]));
+    }
+    if closed && let Some(&last) = polyline.last() {
+        dist = dist.min(segment_distance(x, y, last, first));
+    }
+    dist
+}
+
+/// ¿Está `(x, y)` dentro del polígono (cierre implícito recto del
+/// último vértice al primero)? Regla nonzero por winding, la misma
+/// que el `fill-rule` por defecto de SVG: una región enrollada dos
+/// veces en el mismo sentido sigue rellena.
+#[must_use]
+pub fn point_in_polygon(polyline: &[(f32, f32)], x: f32, y: f32) -> bool {
+    if polyline.len() < 3 {
+        return false;
+    }
+    let mut winding = 0i32;
+    for i in 0..polyline.len() {
+        let a = polyline[i];
+        let b = polyline[(i + 1) % polyline.len()];
+        // Producto cruzado: >0 si el punto queda a la izquierda de a→b.
+        let left = (b.0 - a.0) * (y - a.1) - (x - a.0) * (b.1 - a.1);
+        if a.1 <= y {
+            if b.1 > y && left > 0.0 {
+                winding += 1;
+            }
+        } else if b.1 <= y && left < 0.0 {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+/// Distancia con signo al relleno de una polilínea: negativa dentro,
+/// positiva fuera, cerrando implícito recto como el fill de SVG (aun
+/// en un path abierto; si la polilínea ya viene cerrada con curva de
+/// [`flatten_path`], ese cierre manda y el recto es degenerado).
+#[must_use]
+pub fn polygon_signed_distance(polyline: &[(f32, f32)], x: f32, y: f32) -> f32 {
+    let dist = polyline_distance(polyline, true, x, y);
+    if point_in_polygon(polyline, x, y) {
+        -dist
+    } else {
+        dist
+    }
 }
 
 fn layer(id: &str, name: &str, kind: &str, color: &str) -> CrosshairLayerSpec {
@@ -639,6 +810,111 @@ mod tests {
         assert_eq!(cycle_next(&ids, "c").as_deref(), Some("a"));
         assert_eq!(cycle_next(&ids, "inventado").as_deref(), Some("a"));
         assert_eq!(cycle_next(&[], "a"), None);
+    }
+
+    fn point(x: f32, y: f32, in_x: f32, in_y: f32, out_x: f32, out_y: f32) -> CrosshairPointSpec {
+        CrosshairPointSpec {
+            x,
+            y,
+            in_x,
+            in_y,
+            out_x,
+            out_y,
+        }
+    }
+
+    #[test]
+    fn path_layer_spec_defaults_match_the_editor_contract() {
+        let spec = CrosshairLayerSpec::default();
+        assert!(!spec.locked && !spec.closed && spec.filled);
+        assert!(spec.points.is_empty());
+    }
+
+    #[test]
+    fn flatten_path_straight_curved_and_closed() {
+        // Tiradores pegados al ancla (esquinas): rectas, un vértice
+        // por ancla.
+        let corners = [
+            point(-10.0, 0.0, -10.0, 0.0, -10.0, 0.0),
+            point(10.0, 0.0, 10.0, 0.0, 10.0, 0.0),
+            point(10.0, 10.0, 10.0, 10.0, 10.0, 10.0),
+        ];
+        assert_eq!(
+            flatten_path(&corners, false),
+            [(-10.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+        );
+        // Cerrado: curva/recta de vuelta y repite el primer ancla.
+        let closed = flatten_path(&corners, true);
+        assert_eq!(closed.len(), 4);
+        assert_eq!(closed.first(), closed.last());
+
+        // Con tiradores: 24 segmentos por curva, extremos exactos y
+        // el punto medio de una curva simétrica donde toca (Bézier
+        // (0,0) c(0,10) c(10,10) (10,0) en t=0.5 -> (5, 7.5)).
+        let curve = [
+            point(0.0, 0.0, 0.0, 0.0, 0.0, 10.0),
+            point(10.0, 0.0, 10.0, 10.0, 10.0, 0.0),
+        ];
+        let flat = flatten_path(&curve, false);
+        assert_eq!(flat.len(), 25);
+        assert_eq!(flat[0], (0.0, 0.0));
+        assert_eq!(flat[24], (10.0, 0.0));
+        assert!((flat[12].0 - 5.0).abs() < 0.001 && (flat[12].1 - 7.5).abs() < 0.001);
+
+        // Menos de 2 puntos: anclas tal cual; NaN no se propaga.
+        assert!(flatten_path(&[], true).is_empty());
+        assert_eq!(
+            flatten_path(&[point(f32::NAN, 3.0, 0.0, 0.0, 0.0, 0.0)], false),
+            [(0.0, 3.0)]
+        );
+    }
+
+    #[test]
+    fn path_bounds_radius_covers_anchors_and_handles() {
+        assert_eq!(path_bounds_radius(&[]), 0.0);
+        // El tirador manda: ancla (3,4) con out absoluto (12,4),
+        // radio sqrt(160); el in cae en el origen.
+        let points = [point(3.0, 4.0, 0.0, 0.0, 12.0, 4.0)];
+        assert!((path_bounds_radius(&points) - 160.0f32.sqrt()).abs() < 0.001);
+        // Tiradores en el ancla: es el radio del ancla; NaN cuenta 0.
+        let points = [
+            point(6.0, 8.0, 6.0, 8.0, 6.0, 8.0),
+            point(f32::NAN, f32::INFINITY, 0.0, 0.0, 0.0, 0.0),
+        ];
+        assert_eq!(path_bounds_radius(&points), 10.0);
+    }
+
+    #[test]
+    fn path_distances_and_fill_winding() {
+        // Triángulo abierto: el relleno cierra implícito recto.
+        let tri = [(-10.0, 10.0), (0.0, -10.0), (10.0, 10.0)];
+        assert!(point_in_polygon(&tri, 0.0, 0.0));
+        assert!(!point_in_polygon(&tri, 0.0, 20.0));
+        assert!(polygon_signed_distance(&tri, 0.0, 0.0) < 0.0);
+        // Fuera, bajo la base implícita: distancia a esa base.
+        assert!((polygon_signed_distance(&tri, 0.0, 14.0) - 4.0).abs() < 0.001);
+        // El trazo abierto NO incluye el cierre: (0,14) dista más de
+        // los lados que de la base; cerrado sí lo incluye.
+        assert!(polyline_distance(&tri, false, 0.0, 14.0) > 4.0);
+        assert!((polyline_distance(&tri, true, 0.0, 14.0) - 4.0).abs() < 0.001);
+        // Extremo redondo: más allá del vértice manda la distancia a él.
+        assert!((polyline_distance(&tri, false, -13.0, 14.0) - 5.0).abs() < 0.001);
+        assert_eq!(polyline_distance(&[], true, 0.0, 0.0), f32::INFINITY);
+
+        // Nonzero como SVG: cuadrado enrollado dos veces en el mismo
+        // sentido sigue dentro (paridad lo dejaría hueco).
+        let square = [
+            (-10.0, -10.0),
+            (10.0, -10.0),
+            (10.0, 10.0),
+            (-10.0, 10.0),
+            (-10.0, -10.0),
+            (10.0, -10.0),
+            (10.0, 10.0),
+            (-10.0, 10.0),
+        ];
+        assert!(point_in_polygon(&square, 0.0, 0.0));
+        assert!(!point_in_polygon(&square, 20.0, 0.0));
     }
 
     #[test]

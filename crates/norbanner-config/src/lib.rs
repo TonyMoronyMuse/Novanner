@@ -998,11 +998,33 @@ where
     })
 }
 
+/// Novanner 0.6.0: un punto de ancla de una capa `path` (Bézier
+/// cúbico). Todo en coordenadas locales absolutas de la capa, como
+/// el lienzo SVG (`C out, in, ancla`): `x`/`y` el ancla y
+/// `in_x`/`in_y`, `out_x`/`out_y` los tiradores de entrada y
+/// salida; sin curva en un lado = tirador igual al ancla. Campos
+/// ausentes = 0.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CrosshairPoint {
+    pub x: f32,
+    pub y: f32,
+    pub in_x: f32,
+    pub in_y: f32,
+    pub out_x: f32,
+    pub out_y: f32,
+}
+
 section!(
     /// Novanner 0.4.0: una capa del diseñador de miras. Origen en el
     /// centro de la mira, píxeles lógicos; `rotation` en grados horario.
-    /// `kind`: line|rect|triangle|chevron|arc|circle|dot|tshape|text|image.
-    /// En `arc`, `gap` es el barrido en grados (90 si es 0).
+    /// `kind`: line|rect|triangle|chevron|arc|circle|dot|tshape|text|image|path.
+    /// En `arc`, `gap` es el barrido en grados (90 si es 0). En `path`
+    /// (0.6.0) la forma vive en `points`; `closed` une el último punto
+    /// con el primero con curva y `filled` rellena con `color` (como
+    /// SVG, el relleno cierra implícito aunque `closed` sea false);
+    /// el trazo es `outline_color` con grosor `thickness` centrado.
+    /// `locked` es solo del editor (no se puede mover ni borrar).
     CrosshairLayer {
         id: String = String::new(),
         name: String = String::new(),
@@ -1030,6 +1052,14 @@ section!(
         asset_name: String = String::new(),
         /// Data URL `data:image/png|gif;base64,…` (solo capas image).
         asset_data: String = String::new(),
+        /// Novanner 0.6.0: capa bloqueada en el editor.
+        locked: bool = false,
+        /// Solo `path`: cierra la curva del último punto al primero.
+        closed: bool = false,
+        /// Solo `path`: rellena la forma con `color`.
+        filled: bool = true,
+        /// Solo `path`: anclas Bézier (máx. 128 al sanitizar).
+        points: Vec<CrosshairPoint> = Vec::new(),
     }
 );
 
@@ -1261,6 +1291,7 @@ fn sane_asset_data(text: &str) -> String {
 
 const CROSSHAIR_KINDS: &[&str] = &[
     "line", "rect", "triangle", "chevron", "arc", "circle", "dot", "tshape", "text", "image",
+    "path",
 ];
 
 fn sanitize_crosshair_layer(layer: &mut CrosshairLayer, index: usize) {
@@ -1310,6 +1341,27 @@ fn sanitize_crosshair_layer(layer: &mut CrosshairLayer, index: usize) {
         128,
     );
     layer.asset_data = sane_asset_data(&layer.asset_data);
+    // Puntos Bézier: solo viven en capas `path` (en cualquier otro
+    // tipo se limpian para no arrastrar geometría muerta en el JSON).
+    // Un `path` con menos de 2 puntos se conserva tal cual (el editor
+    // puede estar a mitad de dibujarlo); simplemente no se dibuja.
+    if layer.kind == "path" {
+        layer.points.truncate(128);
+        for point in &mut layer.points {
+            for coord in [
+                &mut point.x,
+                &mut point.y,
+                &mut point.in_x,
+                &mut point.in_y,
+                &mut point.out_x,
+                &mut point.out_y,
+            ] {
+                *coord = clamp_finite(*coord, -512.0, 512.0, 0.0);
+            }
+        }
+    } else {
+        layer.points.clear();
+    }
 }
 
 fn sanitize_crosshair_design(design: &mut CrosshairDesign) {
@@ -2384,6 +2436,120 @@ mod tests {
         let huge = format!("data:image/png;base64,{}", "A".repeat(2_800_004));
         assert_eq!(with_asset(huge)?, "");
         Ok(())
+    }
+
+    #[test]
+    fn crosshair_path_layer_defaults_and_camel_case_round_trip() -> Result<(), serde_json::Error> {
+        // Capa vieja (0.5.x) sin locked/closed/filled/points: carga
+        // con los defaults acordados y no inventa puntos.
+        let config: Config = serde_json::from_str(
+            r##"{"gaming":{"crosshair":{"design":{"id":"mio","layers":[
+                {"id":"a","kind":"rect","color":"#E61414"}]}}}}"##,
+        )?;
+        let layer = &config.sanitized().gaming.crosshair.design.layers[0];
+        assert!(!layer.locked && !layer.closed && layer.filled);
+        assert!(layer.points.is_empty());
+
+        // Capa path completa: sobrevive al viaje JSON en camelCase,
+        // y un punto solo con x/y toma tiradores 0 por defecto.
+        let config: Config = serde_json::from_str(
+            r##"{"gaming":{"crosshair":{"design":{"id":"mio","layers":[
+                {"id":"p","kind":"path","locked":true,"closed":true,
+                 "filled":false,"color":"#00BFFF","outlineColor":"#E61414",
+                 "thickness":3,"points":[
+                   {"x":-10,"y":5,"inX":1,"inY":2,"outX":3,"outY":4},
+                   {"x":10,"y":-5}]}]}}}}"##,
+        )?;
+        let config = config.sanitized();
+        let layer = &config.gaming.crosshair.design.layers[0];
+        assert_eq!(layer.kind, "path");
+        assert!(layer.locked && layer.closed && !layer.filled);
+        assert_eq!(
+            layer.points[0],
+            CrosshairPoint {
+                x: -10.0,
+                y: 5.0,
+                in_x: 1.0,
+                in_y: 2.0,
+                out_x: 3.0,
+                out_y: 4.0,
+            }
+        );
+        assert_eq!(
+            layer.points[1],
+            CrosshairPoint {
+                x: 10.0,
+                y: -5.0,
+                ..CrosshairPoint::default()
+            }
+        );
+        let json = serde_json::to_string(&config)?;
+        for needle in [
+            r#""locked":true"#,
+            r#""closed":true"#,
+            r#""filled":false"#,
+            r#""inX":1.0"#,
+            r#""outY":4.0"#,
+        ] {
+            assert!(json.contains(needle), "falta {needle} en {json}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn crosshair_path_points_are_clamped_truncated_and_scoped() {
+        // Path: máximo 128 puntos y cada coordenada a ±512 (NaN -> 0).
+        let mut layer = CrosshairLayer {
+            kind: "path".into(),
+            points: (0..200)
+                .map(|i| CrosshairPoint {
+                    x: 9999.0 + i as f32,
+                    y: -9999.0,
+                    in_x: f32::NAN,
+                    in_y: f32::INFINITY,
+                    out_x: -600.0,
+                    out_y: 600.0,
+                })
+                .collect(),
+            ..CrosshairLayer::default()
+        };
+        sanitize_crosshair_layer(&mut layer, 0);
+        assert_eq!(layer.kind, "path");
+        assert_eq!(layer.points.len(), 128);
+        assert!(layer.points.iter().all(|p| {
+            p.x == 512.0
+                && p.y == -512.0
+                && p.in_x == 0.0
+                && p.in_y == 0.0
+                && p.out_x == -512.0
+                && p.out_y == 512.0
+        }));
+
+        // Path con un solo punto: se conserva (no se convierte a line).
+        let mut layer = CrosshairLayer {
+            kind: "path".into(),
+            points: vec![CrosshairPoint {
+                x: 3.0,
+                y: 4.0,
+                ..CrosshairPoint::default()
+            }],
+            ..CrosshairLayer::default()
+        };
+        sanitize_crosshair_layer(&mut layer, 0);
+        assert_eq!(layer.kind, "path");
+        assert_eq!(layer.points.len(), 1);
+
+        // Fuera de path los puntos se limpian, también si el kind era
+        // inventado y cayó a line.
+        for kind in ["rect", "inventada"] {
+            let mut layer = CrosshairLayer {
+                kind: kind.into(),
+                points: vec![CrosshairPoint::default()],
+                ..CrosshairLayer::default()
+            };
+            sanitize_crosshair_layer(&mut layer, 0);
+            assert!(layer.points.is_empty(), "{kind}");
+        }
     }
 
     #[test]

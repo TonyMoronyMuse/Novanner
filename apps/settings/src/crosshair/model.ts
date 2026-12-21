@@ -18,25 +18,43 @@
 //            thickness×height, relleno color.
 // - text:    texto/emoji centrado, fontSize, relleno color.
 // - image:   imagen PNG/GIF (assetData data URL) centrada width×height.
+// - path:    ruta Bézier libre (points, coords locales de la capa);
+//            relleno color si filled, trazo outlineColor de grosor
+//            thickness, cerrada si closed. width/height no se usan.
 // Contorno: trazo outlineColor de outlineWidth px alrededor de la
 // forma (en formas de trazo, un trazo inferior de
 // thickness + 2*outlineWidth). glow: resplandor de ese radio en px
-// con el color de la capa. opacity 0..1 por capa.
+// con el color de la capa. opacity 0..1 por capa. locked bloquea la
+// capa en el editor (no afecta al render).
 
 export type LayerKind =
   | "line" | "rect" | "triangle" | "chevron" | "arc"
-  | "circle" | "dot" | "tshape" | "text" | "image";
+  | "circle" | "dot" | "tshape" | "text" | "image" | "path";
 
 export const LAYER_KINDS: readonly LayerKind[] = [
   "line", "rect", "triangle", "chevron", "arc",
-  "circle", "dot", "tshape", "text", "image",
+  "circle", "dot", "tshape", "text", "image", "path",
 ];
+
+/** Ancla de una ruta Bézier con sus manejadores de entrada/salida,
+ *  en coordenadas locales de la capa (absolutas, origen en el
+ *  centro de la capa). Sin curva en un lado = manejador = ancla. */
+export interface PathPoint {
+  x: number;
+  y: number;
+  inX: number;
+  inY: number;
+  outX: number;
+  outY: number;
+}
 
 export interface CrosshairLayer {
   id: string;
   name: string;
   kind: LayerKind;
   visible: boolean;
+  /** Bloqueada en el editor: no se selecciona ni se mueve. */
+  locked: boolean;
   x: number;
   y: number;
   rotation: number;
@@ -50,6 +68,12 @@ export interface CrosshairLayer {
   height: number;
   thickness: number;
   gap: number;
+  /** Solo path: la ruta se cierra sobre el primer punto. */
+  closed: boolean;
+  /** Solo path: rellena con color (false = solo trazo). */
+  filled: boolean;
+  /** Solo path: anclas Bézier (en otros kinds, []). */
+  points: PathPoint[];
   text: string;
   fontSize: number;
   assetName: string;
@@ -106,6 +130,8 @@ export interface CrosshairConfig extends LegacyCrosshair {
 }
 
 export const MAX_LAYERS = 64;
+/** Máximo de anclas Bézier en una capa path. */
+export const MAX_PATH_POINTS = 128;
 export const MAX_ASSET_BYTES = 2 * 1024 * 1024;
 /** Longitud máxima del data URL de un asset de 2 MB en base64. */
 export const MAX_ASSET_DATA_CHARS = Math.ceil(MAX_ASSET_BYTES / 3) * 4 + 64;
@@ -137,9 +163,11 @@ export function makeLayer(
     name: kind,
     kind,
     visible: true,
+    locked: false,
     x: 0, y: 0, rotation: 0, scale: 1, opacity: 1,
     color: "#00FF66", outlineColor: "#000000", outlineWidth: 1,
     glow: 0, width: 24, height: 24, thickness: 2, gap: 4,
+    closed: false, filled: true, points: [],
     text: "", fontSize: 24, assetName: "", assetData: "",
   };
   if (kind === "line") { base.width = 12; base.height = 2; }
@@ -150,7 +178,14 @@ export function makeLayer(
   if (kind === "tshape") { base.width = 28; base.height = 22; }
   if (kind === "text") { base.text = "✚"; base.outlineWidth = 0; }
   if (kind === "image") { base.width = 48; base.height = 48; base.outlineWidth = 0; }
-  return { ...base, ...partial, kind };
+  if (kind === "path") {
+    base.filled = false; base.outlineWidth = 0; base.thickness = 2;
+    base.width = 0; base.height = 0;
+  }
+  const layer = { ...base, ...partial, kind };
+  // points nunca se comparte con el partial ni entre capas.
+  layer.points = (layer.points ?? []).map((p) => ({ ...p }));
+  return layer;
 }
 
 export interface RadialOptions {
@@ -235,8 +270,105 @@ export function cloneDesign(design: CrosshairDesign): CrosshairDesign {
   return {
     id: design.id,
     name: design.name,
-    layers: design.layers.map((l) => ({ ...l })),
+    // points en profundidad: editar la copia no toca el original.
+    // (?? []: diseños guardados por 0.4.x pueden no traer points.)
+    layers: design.layers.map((l) => ({
+      ...l,
+      points: (l.points ?? []).map((p) => ({ ...p })),
+    })),
   };
+}
+
+// --- Geometría pura (límites y generador de polígonos) --------------------
+
+export interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/** Límites de una ruta incluyendo anclas y manejadores Bézier
+ *  (la curva real queda dentro). null si no hay puntos. */
+export function pathBounds(points: PathPoint[]): Bounds | null {
+  if (!points || points.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x, p.inX, p.outX);
+    minY = Math.min(minY, p.y, p.inY, p.outY);
+    maxX = Math.max(maxX, p.x, p.inX, p.outX);
+    maxY = Math.max(maxY, p.y, p.inY, p.outY);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+const round3 = (v: number) => {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+};
+
+/** Vértices de un polígono regular (innerRatio 1) o una estrella
+ *  (innerRatio < 1: alterna radio exterior e interior, 2*sides
+ *  vértices), primer vértice arriba, manejadores = ancla.
+ *  sides se limita a 3..12. */
+export function polygonPoints(
+  sides: number,
+  radiusX: number,
+  radiusY: number,
+  innerRatio: number,
+): PathPoint[] {
+  const n = Math.round(clamp(sides, 3, 12));
+  const rx = clamp(radiusX, 0, 512);
+  const ry = clamp(radiusY, 0, 512);
+  const inner = Number.isFinite(innerRatio) ? clamp(innerRatio, 0, 1) : 1;
+  const count = inner >= 1 ? n : n * 2;
+  const points: PathPoint[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / count;
+    const ratio = inner >= 1 || i % 2 === 0 ? 1 : inner;
+    const x = round3(rx * ratio * Math.cos(angle));
+    const y = round3(ry * ratio * Math.sin(angle));
+    points.push({ x, y, inX: x, inY: y, outX: x, outY: y });
+  }
+  return points;
+}
+
+/** Límites de la capa en coordenadas locales, sin rotar ni escalar
+ *  (no incluye contorno ni glow). line incluye el gap; path usa
+ *  anclas + manejadores; text es aproximado (0.6em por carácter). */
+export function layerBounds(l: CrosshairLayer): Bounds {
+  const w = l.width / 2;
+  const h = l.height / 2;
+  switch (l.kind) {
+    case "line":
+      return {
+        minX: l.gap, maxX: l.gap + l.width,
+        minY: -l.thickness / 2, maxY: l.thickness / 2,
+      };
+    case "path":
+      return pathBounds(l.points ?? [])
+        ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    case "text": {
+      const width = l.fontSize * 0.6 * [...(l.text ?? "")].length;
+      return {
+        minX: -width / 2, maxX: width / 2,
+        minY: -l.fontSize / 2, maxY: l.fontSize / 2,
+      };
+    }
+    case "chevron":
+    case "circle":
+    case "arc": {
+      // Formas de trazo: el trazo sobresale thickness/2.
+      // arc se aproxima por la elipse completa.
+      const t = l.thickness / 2;
+      return { minX: -w - t, maxX: w + t, minY: -h - t, maxY: h + t };
+    }
+    default:
+      return { minX: -w, maxX: w, minY: -h, maxY: h };
+  }
 }
 
 const design = (
@@ -316,11 +448,13 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ASSET_RE = /^data:image\/(png|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 const LAYER_KEYS = new Set([
-  "id", "name", "kind", "visible", "x", "y", "rotation", "scale",
-  "opacity", "color", "outlineColor", "outlineWidth", "glow",
-  "width", "height", "thickness", "gap", "text", "fontSize",
-  "assetName", "assetData",
+  "id", "name", "kind", "visible", "locked", "x", "y", "rotation",
+  "scale", "opacity", "color", "outlineColor", "outlineWidth", "glow",
+  "width", "height", "thickness", "gap", "closed", "filled", "points",
+  "text", "fontSize", "assetName", "assetData",
 ]);
+
+const POINT_KEYS = ["x", "y", "inX", "inY", "outX", "outY"] as const;
 
 const RANGES: Record<string, [number, number]> = {
   x: [-512, 512], y: [-512, 512], rotation: [-360, 360],
@@ -367,6 +501,64 @@ function validateLayer(raw: unknown, at: string, errors: string[]): CrosshairLay
   if (typeof raw.visible !== "boolean") {
     errors.push(`${at}.visible: debe ser true o false`);
   }
+  // locked/closed/filled/points pueden faltar (JSON de 0.4.x):
+  // defaults false/false/true (false en path)/[].
+  const bool = (key: string, fallback: boolean): boolean => {
+    const v = raw[key];
+    if (v === undefined) return fallback;
+    if (typeof v !== "boolean") {
+      errors.push(`${at}.${key}: debe ser true o false`);
+      return fallback;
+    }
+    return v;
+  };
+  const locked = bool("locked", false);
+  const closed = bool("closed", false);
+  const filled = bool("filled", kind !== "path");
+  const points: PathPoint[] = [];
+  if (raw.points !== undefined) {
+    if (!Array.isArray(raw.points)) {
+      errors.push(`${at}.points: debe ser una lista de puntos`);
+    } else {
+      if (raw.points.length > MAX_PATH_POINTS) {
+        errors.push(
+          `${at}.points: máximo ${MAX_PATH_POINTS} puntos `
+          + `(trae ${raw.points.length})`,
+        );
+      }
+      if (kind !== "path" && raw.points.length > 0) {
+        errors.push(`${at}.points: solo las capas path llevan puntos`);
+      }
+      raw.points.slice(0, MAX_PATH_POINTS).forEach((item, i) => {
+        const pat = `${at}.points[${i}]`;
+        if (!isRecord(item)) {
+          errors.push(`${pat}: no es un objeto`);
+          points.push({ x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 });
+          return;
+        }
+        for (const key of Object.keys(item)) {
+          if (!(POINT_KEYS as readonly string[]).includes(key)) {
+            errors.push(`${pat}: campo desconocido "${key}"`);
+          }
+        }
+        const point = { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 };
+        for (const key of POINT_KEYS) {
+          const v = item[key];
+          if (typeof v !== "number" || !Number.isFinite(v)
+            || v < -512 || v > 512) {
+            errors.push(`${pat}.${key}: debe ser un número entre -512 y 512`);
+          } else {
+            point[key] = v;
+          }
+        }
+        points.push(point);
+      });
+    }
+  }
+  if (kind === "path" && points.length < 2
+    && (raw.points === undefined || Array.isArray(raw.points))) {
+    errors.push(`${at}.points: una capa path necesita al menos 2 puntos`);
+  }
   const color = str("color", 7);
   if (!HEX.test(color)) errors.push(`${at}.color: debe ser #RRGGBB`);
   const outlineColor = str("outlineColor", 7);
@@ -384,12 +576,14 @@ function validateLayer(raw: unknown, at: string, errors: string[]): CrosshairLay
     name: str("name", 80),
     kind: kind as LayerKind,
     visible: raw.visible === true,
+    locked,
     x: num("x"), y: num("y"), rotation: num("rotation"),
     scale: num("scale"), opacity: num("opacity"),
     color, outlineColor,
     outlineWidth: num("outlineWidth"), glow: num("glow"),
     width: num("width"), height: num("height"),
     thickness: num("thickness"), gap: num("gap"),
+    closed, filled, points,
     text: str("text", 64), fontSize: num("fontSize"),
     assetName: str("assetName", 128), assetData,
   };
@@ -397,7 +591,9 @@ function validateLayer(raw: unknown, at: string, errors: string[]): CrosshairLay
 
 /** Valida un diseño (objeto ya parseado). Estricto: tipos, rangos,
  *  campos desconocidos, máx. 64 capas, ids únicos, assets PNG/GIF
- *  de hasta 2 MB. Devuelve el diseño limpio solo si no hay errores. */
+ *  de hasta 2 MB, path con 2..128 puntos. Compatible con JSON de
+ *  0.4.x: locked/closed/filled/points pueden faltar y toman su
+ *  default. Devuelve el diseño limpio solo si no hay errores. */
 export function validateDesign(raw: unknown): ValidationResult {
   const errors: string[] = [];
   if (!isRecord(raw)) return { ok: false, errors: ["el diseño no es un objeto"] };

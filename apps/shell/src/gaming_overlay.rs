@@ -16,11 +16,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use norbanner_config::{Config, Crosshair, CrosshairLayer, Gaming};
+use norbanner_config::{Config, Crosshair, CrosshairLayer, CrosshairPoint, Gaming};
 use norbanner_core::gaming::{
-    CrosshairLayerSpec, CrosshairPerGameSpec, animation_scale, builtin_crosshair_presets,
-    covers_monitor, cycle_next, fps_position, pack_premultiplied_bgra, parse_color, parse_hotkey,
-    resolve_preset_id,
+    CrosshairLayerSpec, CrosshairPerGameSpec, CrosshairPointSpec, animation_scale,
+    builtin_crosshair_presets, covers_monitor, cycle_next, flatten_path, fps_position,
+    pack_premultiplied_bgra, parse_color, parse_hotkey, path_bounds_radius,
+    polygon_signed_distance, polyline_distance, resolve_preset_id,
 };
 use norbanner_core::geom::Rect;
 
@@ -582,6 +583,21 @@ fn layer_spec(layer: &CrosshairLayer) -> CrosshairLayerSpec {
         font_size: layer.font_size,
         asset_name: layer.asset_name.clone(),
         asset_data: layer.asset_data.clone(),
+        locked: layer.locked,
+        closed: layer.closed,
+        filled: layer.filled,
+        points: layer
+            .points
+            .iter()
+            .map(|point| CrosshairPointSpec {
+                x: point.x,
+                y: point.y,
+                in_x: point.in_x,
+                in_y: point.in_y,
+                out_x: point.out_x,
+                out_y: point.out_y,
+            })
+            .collect(),
     }
 }
 
@@ -610,6 +626,21 @@ fn config_layer(spec: &CrosshairLayerSpec) -> CrosshairLayer {
         font_size: spec.font_size,
         asset_name: spec.asset_name.clone(),
         asset_data: spec.asset_data.clone(),
+        locked: spec.locked,
+        closed: spec.closed,
+        filled: spec.filled,
+        points: spec
+            .points
+            .iter()
+            .map(|point| CrosshairPoint {
+                x: point.x,
+                y: point.y,
+                in_x: point.in_x,
+                in_y: point.in_y,
+                out_x: point.out_x,
+                out_y: point.out_y,
+            })
+            .collect(),
     }
 }
 
@@ -1210,6 +1241,130 @@ fn sample_raster(raster: &Raster, lx: f32, ly: f32, disp_w: f32, disp_h: f32) ->
     out
 }
 
+/// Radio de la forma local (sin grosor/contorno/glow): la línea se
+/// extiende desde el hueco, el path hasta su ancla/tirador más lejano
+/// y el resto es la semidiagonal de su caja. Lo comparten la caja de
+/// dibujo de `draw_layer` y el lado de ventana de `crosshair_side`.
+fn layer_shape_radius(layer: &CrosshairLayerSpec, disp_w: f32, disp_h: f32) -> f32 {
+    match layer.kind.as_str() {
+        "line" => layer.gap + disp_w,
+        "path" => path_bounds_radius(&layer.points),
+        _ => (disp_w * disp_w + disp_h * disp_h).sqrt() / 2.0,
+    }
+}
+
+/// Capa `path` (0.6.0), paridad con el lienzo SVG del editor:
+/// relleno `color` si `filled` (cerrando implícito recto aunque
+/// `closed` sea false, como el fill de SVG; con `closed` el cierre
+/// es la curva Bézier de vuelta), trazo `outline_color` de grosor
+/// `thickness` centrado con uniones/extremos redondos (distancia a
+/// la polilínea aplanada), glow como el resto de capas (silueta
+/// expandida translúcida en `color`) y contorno extra expandiendo
+/// la silueta `outline_width` en `outline_color` — en path ese color
+/// ya es el trazo, así que el contorno extra lo engorda y bordea el
+/// relleno con el mismo color (aceptado y documentado). `cx`/`cy`,
+/// `scale` y `opacity` ya traen posición, rotación inversa,
+/// animación y opacidad de capa aplicadas por `draw_layer`.
+#[allow(clippy::too_many_arguments)]
+fn draw_path_layer(
+    canvas: &mut Canvas,
+    layer: &CrosshairLayerSpec,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    opacity: f32,
+    color: (f32, f32, f32),
+    outline: (f32, f32, f32),
+) {
+    // Un path a medio dibujar (<2 puntos) se conserva pero no dibuja.
+    if layer.points.len() < 2 {
+        return;
+    }
+    let flat = flatten_path(&layer.points, layer.closed);
+    let extent = (path_bounds_radius(&layer.points)
+        + layer.thickness
+        + layer.outline_width
+        + layer.glow
+        + 2.0)
+        * scale;
+    let (x0, x1) = (
+        ((cx - extent).floor() as i32).max(0),
+        ((cx + extent).ceil() as i32).min(canvas.side - 1),
+    );
+    let (y0, y1) = (
+        ((cy - extent).floor() as i32).max(0),
+        ((cy + extent).ceil() as i32).min(canvas.side - 1),
+    );
+    let rad = layer.rotation.to_radians();
+    let (sin, cos) = (rad.sin(), rad.cos());
+
+    // Campo de distancias una sola vez por píxel (relleno con signo y
+    // trazo ya restado medio grosor), reusado por todas las pasadas:
+    // aplanar y medir contra cada segmento por pasada sería repetir
+    // el trabajo caro. Fuera de la silueta expandida no hay cobertura.
+    let reach = layer.glow.max(layer.outline_width) + 1.0 / scale;
+    let mut field: Vec<(i32, i32, f32, f32)> = Vec::new();
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+            // Inversa de la rotación horaria y desescalado, como el resto.
+            let lx = (dx * cos + dy * sin) / scale;
+            let ly = (-dx * sin + dy * cos) / scale;
+            let fill_sdf = if layer.filled {
+                polygon_signed_distance(&flat, lx, ly)
+            } else {
+                f32::INFINITY
+            };
+            let stroke_sdf = if layer.thickness > 0.0 {
+                polyline_distance(&flat, layer.closed, lx, ly) - layer.thickness / 2.0
+            } else {
+                f32::INFINITY
+            };
+            if fill_sdf.min(stroke_sdf) <= reach {
+                field.push((px, py, fill_sdf, stroke_sdf));
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Pass {
+        Silhouette,
+        Fill,
+        Stroke,
+    }
+    // (expansión, color, alfa, qué distancia manda)
+    type PassSpec = (f32, (f32, f32, f32), f32, Pass);
+    // Pasadas en orden de pintado SVG: halo, contorno extra, relleno
+    // y trazo encima (centrado, mitad sobre el relleno).
+    let mut passes: Vec<PassSpec> = Vec::new();
+    if layer.glow > 0.0 {
+        passes.push((layer.glow, color, opacity * 0.16, Pass::Silhouette));
+        passes.push((layer.glow / 2.0, color, opacity * 0.22, Pass::Silhouette));
+    }
+    if layer.outline_width > 0.0 {
+        passes.push((layer.outline_width, outline, opacity, Pass::Silhouette));
+    }
+    if layer.filled {
+        passes.push((0.0, color, opacity, Pass::Fill));
+    }
+    if layer.thickness > 0.0 {
+        passes.push((0.0, outline, opacity, Pass::Stroke));
+    }
+    for (expand, pass_color, pass_alpha, pass) in passes {
+        for &(px, py, fill_sdf, stroke_sdf) in &field {
+            let sdf = match pass {
+                Pass::Silhouette => fill_sdf.min(stroke_sdf),
+                Pass::Fill => fill_sdf,
+                Pass::Stroke => stroke_sdf,
+            };
+            let coverage = (0.5 - (sdf - expand) * scale).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                canvas.blend(px, py, pass_color, coverage * pass_alpha);
+            }
+        }
+    }
+}
+
 fn draw_layer(
     canvas: &mut Canvas,
     caches: &mut CrosshairCaches,
@@ -1231,6 +1386,11 @@ fn draw_layer(
     }
     let color = rgb_f32(&layer.color, (0, 255, 102));
     let outline = rgb_f32(&layer.outline_color, (0, 0, 0));
+
+    if layer.kind == "path" {
+        draw_path_layer(canvas, layer, cx, cy, scale, opacity, color, outline);
+        return;
+    }
 
     // Raster para texto/imagen y su tamaño de presentación.
     let (raster, disp_w, disp_h) = match layer.kind.as_str() {
@@ -1260,11 +1420,7 @@ fn draw_layer(
         _ => (None, layer.width, layer.height),
     };
 
-    let shape_radius = if layer.kind == "line" {
-        layer.gap + disp_w
-    } else {
-        (disp_w * disp_w + disp_h * disp_h).sqrt() / 2.0
-    };
+    let shape_radius = layer_shape_radius(layer, disp_w, disp_h);
     let extent = (shape_radius + layer.thickness + layer.outline_width + layer.glow + 2.0)
         * scale;
     let (x0, x1) = (
@@ -1390,11 +1546,7 @@ fn crosshair_side(
             }
             _ => (layer.width, layer.height),
         };
-        let shape_radius = if layer.kind == "line" {
-            layer.gap + disp_w
-        } else {
-            (disp_w * disp_w + disp_h * disp_h).sqrt() / 2.0
-        };
+        let shape_radius = layer_shape_radius(layer, disp_w, disp_h);
         let radius = (shape_radius + layer.thickness + layer.outline_width + layer.glow + 2.0)
             * layer.scale;
         let offset = (layer.x * layer.x + layer.y * layer.y).sqrt();
