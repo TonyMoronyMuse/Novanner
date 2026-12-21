@@ -158,6 +158,9 @@ export interface Config {
   };
   /** Fork: plugin ids switched off in Settings → Plugins. */
   pluginsDesactivados?: string[];
+  /** Novanner 0.5.2: where the Settings window closed (physical px),
+   *  written by the Rust side; the page never edits it. */
+  settingsWindow?: { x: number; y: number; width: number; height: number; maximized: boolean };
   /** Norbanner's own desktop; its widgets are arranged on the desktop itself. */
   desktop: {
     enabled: boolean;

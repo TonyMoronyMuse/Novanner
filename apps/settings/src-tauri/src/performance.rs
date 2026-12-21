@@ -66,10 +66,16 @@ fn run_helper(request: Value) -> Result<Value, String> {
     let res_path = ipc.join(format!("res-{stamp}.json"));
     std::fs::write(&req_path, request.to_string()).map_err(|e| e.to_string())?;
     let params = format!("--request \"{}\" --response \"{}\"", req_path.display(), res_path.display());
+    store::diag_log(&format!(
+        "gaming: pidiendo UAC para el helper ({})",
+        request["command"].as_str().unwrap_or("?")
+    ));
     if !native::run_elevated(&helper.to_string_lossy(), &params) {
+        store::diag_log("gaming: UAC cancelado o elevación rechazada; no se aplicó nada");
         let _ = std::fs::remove_file(&req_path);
         return Err("UAC cancelado o Windows rechazó elevar el helper. No se aplicó nada.".into());
     }
+    store::diag_log("gaming: helper elevado lanzado, esperando respuesta");
     // La limpieza y el punto de restauración pueden tardar; el boost
     // responde "started" de inmediato y sigue en segundo plano.
     let deadline = Instant::now() + Duration::from_secs(600);

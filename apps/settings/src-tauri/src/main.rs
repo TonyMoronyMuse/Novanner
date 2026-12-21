@@ -18,14 +18,20 @@ use std::{
     env, io,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
-use norbanner_config::Config;
+use norbanner_config::{Config, SettingsWindow};
 use norbanner_shell::{autostart, launcher, shell_link};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, window::Color};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindowBuilder,
+    WindowEvent, window::Color,
+};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The shell is installed next to this app.
@@ -754,6 +760,70 @@ async fn update_in_background(app: AppHandle) {
     }
 }
 
+/// The last window place written to `shell.json`, so drags that end
+/// where they started do not rewrite the file (the shell reloads it).
+static LAST_SAVED_PLACE: Mutex<Option<SettingsWindow>> = Mutex::new(None);
+/// Bumped on every move/resize; a debounced save only writes if its
+/// generation is still the latest when it wakes.
+static PLACE_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Where the window is now, in physical pixels. A maximised window
+/// keeps the normal rectangle it had before (restoring un-maximises
+/// back to it); a minimised one reports nothing worth saving.
+fn current_place(window: &tauri::Window) -> Option<SettingsWindow> {
+    if window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    if window.is_maximized().unwrap_or(false) {
+        let previous = LAST_SAVED_PLACE.lock().ok().and_then(|saved| saved.clone())
+            .unwrap_or_else(|| get_config().unwrap_or_default().settings_window);
+        return Some(SettingsWindow { maximized: true, ..previous });
+    }
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    if position.x <= -30_000 || position.y <= -30_000 {
+        return None;
+    }
+    Some(SettingsWindow {
+        x: position.x,
+        y: position.y,
+        width: size.width as i32,
+        height: size.height as i32,
+        maximized: false,
+    })
+}
+
+fn save_place_now(window: &tauri::Window) {
+    let Some(place) = current_place(window) else { return };
+    if place.width <= 0 || place.height <= 0 {
+        return;
+    }
+    {
+        let Ok(mut saved) = LAST_SAVED_PLACE.lock() else { return };
+        if saved.as_ref() == Some(&place) {
+            return;
+        }
+        *saved = Some(place.clone());
+    }
+    let _ = norbanner_config::update(&norbanner_config::default_path(), |mut config| {
+        config.settings_window = place;
+        config
+    });
+}
+
+/// Moves/resizes arrive in a stream; write once the window settles, so
+/// a crash mid-drag still leaves a recent place behind.
+fn schedule_place_save(window: &tauri::Window) {
+    let generation = PLACE_SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let window = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(800));
+        if PLACE_SAVE_GEN.load(Ordering::SeqCst) == generation {
+            save_place_now(&window);
+        }
+    });
+}
+
 /// Opens the Settings window, or brings it forward if it is open.
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -766,7 +836,9 @@ fn show_window(app: &AppHandle) {
         return;
     };
     // Until the page is there, no flash of the other theme's colour.
-    let mode = get_config().unwrap_or_default().theme.mode;
+    let saved_config = get_config().unwrap_or_default();
+    let place = saved_config.settings_window.clone();
+    let mode = saved_config.theme.mode;
     let light = match mode {
         norbanner_config::Mode::Light => true,
         norbanner_config::Mode::Dark => false,
@@ -777,10 +849,44 @@ fn show_window(app: &AppHandle) {
     } else {
         Color(18, 19, 24, 255)
     };
-    if let Err(error) = WebviewWindowBuilder::from_config(app, config)
-        .and_then(|window| window.background_color(blank).build())
-    {
-        eprintln!("novanner-settings: {error}");
+    // Reopen where it closed (same monitor, same size), hidden until it
+    // is placed so it never flashes centred first. No saved place: the
+    // configured centred default, exactly as before.
+    let restore = place.width > 0 && place.height > 0;
+    let built = WebviewWindowBuilder::from_config(app, config).and_then(|window| {
+        window.background_color(blank).visible(!restore).build()
+    });
+    match built {
+        Ok(window) if restore => {
+            let monitors: Vec<(i32, i32, i32, i32)> = window
+                .available_monitors()
+                .unwrap_or_default()
+                .iter()
+                .map(|monitor| {
+                    let at = monitor.position();
+                    let size = monitor.size();
+                    (at.x, at.y, size.width as i32, size.height as i32)
+                })
+                .collect();
+            let (x, y) = norbanner_config::clamp_window_to_monitors(
+                place.x, place.y, place.width, place.height, &monitors,
+            );
+            let _ = window.set_size(PhysicalSize::new(
+                place.width.max(1) as u32,
+                place.height.max(1) as u32,
+            ));
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+            if place.maximized {
+                let _ = window.maximize();
+            }
+            if let Ok(mut saved) = LAST_SAVED_PLACE.lock() {
+                *saved = Some(place);
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        Ok(_) => {}
+        Err(error) => eprintln!("novanner-settings: {error}"),
     }
 }
 
@@ -849,10 +955,15 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::Focused(used) = event {
-                spare_memory(window, *used);
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(used) => spare_memory(window, *used),
+            // Remember where Settings lives: debounced while it moves,
+            // and once more, synchronously, as it closes.
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                schedule_place_save(window);
             }
+            WindowEvent::CloseRequested { .. } => save_place_now(window),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_config,

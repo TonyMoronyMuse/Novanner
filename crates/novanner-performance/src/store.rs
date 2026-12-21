@@ -57,3 +57,23 @@ pub fn open(dir: &Path) -> Result<Db, String> {
 pub fn open_default() -> Result<Db, String> {
     open(&performance_dir())
 }
+
+/// Una línea en `%LOCALAPPDATA%\Novanner\novanner.log` (el mismo log del
+/// shell), sin datos personales: solo ids de tweak/perfil y resultados,
+/// para poder diagnosticar un «no se aplicó» sin adivinar. Best-effort:
+/// si no se puede escribir, no pasa nada.
+pub fn diag_log(text: &str) {
+    let folder = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Novanner");
+    let path = folder.join("novanner.log");
+    let _ = std::fs::create_dir_all(&folder);
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 256 * 1024) {
+        let _ = std::fs::rename(&path, folder.join("novanner.old.log"));
+    }
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{} {text}", now_iso());
+    }
+}

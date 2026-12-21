@@ -63,7 +63,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 /* ---- Window ---------------------------------------------------------- */
 .app {
   display: grid;
-  grid-template-columns: clamp(214px, 23vw, 244px) 1fr;
+  grid-template-columns: clamp(214px, 23vw, 244px) minmax(0, 1fr);
   height: 100%;
   color: var(--m3-on-surface);
   background:
@@ -137,7 +137,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   display: flex; align-items: center; gap: 16px;
   padding: 18px 20px 12px 28px;
 }
-.header-title { display: flex; flex-direction: column; gap: 2px; flex: none; max-width: calc(100% - 237px); }
+.header-title { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .header-eyebrow {
   font-size: 10.5px; font-weight: 650; letter-spacing: 0.16em; text-transform: uppercase;
   color: var(--m3-primary); opacity: 0.85;
@@ -280,8 +280,16 @@ page::before {
 .row-text { display: flex; flex-direction: column; flex: 1 1 140px; min-width: 0; gap: 2px; }
 .row-label { font-size: 14px; font-weight: 500; color: var(--m3-on-surface); }
 .row-hint { font-size: 12px; color: var(--m3-on-surface-variant); line-height: 1.4; }
-.row-control { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; max-width: 100%; }
-.row-stacked > .row-control { justify-content: flex-start; margin-left: 0; }
+.row-control { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; max-width: 100%; min-width: 0; }
+/* Stacked rows hold whole blocks (badges, notes, grids, actions): they
+   must flow downward at full width, never side by side — side by side
+   is what squeezed Gaming profile cards and pushed the optional
+   toggles out of the card (0.5.2). */
+.row-stacked > .row-control {
+  flex-direction: column; align-items: stretch; justify-content: flex-start;
+  margin-left: 0; width: 100%; min-width: 0; gap: 8px;
+}
+.row-stacked > .row-control > * { min-width: 0; max-width: 100%; }
 .row + .row, .row-sub + .row, .row + .row-sub[data-open="true"] { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 45%, transparent); }
 .row-sub { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms cubic-bezier(0.2, 0, 0, 1); }
 .row-sub[data-open="true"] { grid-template-rows: 1fr; }
@@ -423,7 +431,7 @@ page::before {
 
 /* ---- Segmented buttons and chips ------------------------------------- */
 .segmented {
-  display: inline-flex; gap: 2px; max-width: 100%; padding: 3px;
+  display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 3px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 40%, transparent);
@@ -460,7 +468,7 @@ page::before {
   appearance: none; font: inherit; color: var(--m3-on-surface);
   background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 42%, transparent);
-  border-radius: 12px; padding: 9px 36px 9px 14px; min-width: 170px;
+  border-radius: 12px; padding: 9px 36px 9px 14px; min-width: min(170px, 100%); max-width: 100%;
   transition: border-color 180ms, background-color 180ms;
 }
 .select-control:hover { border-color: color-mix(in srgb, var(--m3-primary) 42%, transparent); }
@@ -491,7 +499,7 @@ page::before {
   font: inherit; color: var(--m3-on-surface);
   background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 42%, transparent);
-  border-radius: 12px; padding: 9px 12px; width: 220px; user-select: text;
+  border-radius: 12px; padding: 9px 12px; width: min(220px, 100%); user-select: text;
   transition: border-color 180ms, box-shadow 180ms;
 }
 .text-input.wide { width: 100%; }
@@ -688,7 +696,9 @@ page::before {
 
 /* ---- Responsive and reduced motion ----------------------------------- */
 @media (max-width: 760px) {
-  .app { grid-template-columns: 204px 1fr; }
+  .app { grid-template-columns: 204px minmax(0, 1fr); }
+  .dashboard-sections { grid-template-columns: minmax(0, 1fr); }
+  .header-search { min-width: 0; }
   .content-header { padding: 16px 16px 10px 20px; }
   .content-header h1 { font-size: 24px; }
   .page { padding: 8px 18px 28px; gap: 18px; }
@@ -774,6 +784,20 @@ page::before {
 
 /* Rendimiento / Gaming */
 .gaming-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Profile cards (Optimizar): optionals in a 2-column grid (1 when the
+   window is narrow), labels whole, toggle beside its label; the apply
+   action sits at the card's bottom right. */
+.gaming-optionals { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gaming-optionals-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 18px; min-width: 0;
+}
+.gaming-optionals-grid .row { min-height: 44px; padding: 6px 4px; min-width: 0; }
+.gaming-optionals-grid .row-label { overflow-wrap: break-word; }
+.gaming-profile-actions { justify-content: flex-end; padding-top: 4px; }
+@media (max-width: 980px) {
+  .gaming-optionals-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .gaming-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
 .gaming-badge {
   font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 999px;
@@ -1011,7 +1035,7 @@ page::before {
   border-bottom: 1px solid color-mix(in srgb, var(--m3-on-surface) 6%, transparent);
 }
 .gaming-kv-row dt {
-  flex: 0 0 150px; color: var(--m3-on-surface-variant);
+  flex: 0 1 150px; min-width: 0; color: var(--m3-on-surface-variant);
   font-size: 13px; font-weight: 650;
 }
 .gaming-kv-row dd { margin: 0; font-size: 13px; }
@@ -1027,7 +1051,7 @@ page::before {
 
 /* ---- Editor de mira por capas (crosshair/Editor.tsx) ------------------ */
 .crosshair-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.crosshair-preview-wrap { flex: 0 1 280px; min-width: 220px; }
+.crosshair-preview-wrap { flex: 0 1 280px; min-width: min(220px, 100%); }
 .crosshair-preview {
   width: 100%; aspect-ratio: 1; max-height: 320px; display: block;
   border-radius: var(--radius-m); border: 1px solid var(--line);
@@ -1047,7 +1071,7 @@ page::before {
 .crosshair-preview-controls {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;
 }
-.crosshair-side { flex: 1 1 300px; min-width: 260px; display: grid; gap: 10px; }
+.crosshair-side { flex: 1 1 300px; min-width: min(260px, 100%); display: grid; gap: 10px; }
 .crosshair-hidden-input { display: none; }
 .crosshair-io {
   width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px;

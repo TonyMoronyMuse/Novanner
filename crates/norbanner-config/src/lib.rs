@@ -1140,6 +1140,46 @@ section!(
 );
 
 section!(
+    /// Where the Settings window was when it closed (physical pixels),
+    /// so it reopens there, on the same monitor. `width`/`height` 0 =
+    /// never saved; the window then opens centred at its default size.
+    SettingsWindow {
+        x: i32 = 0,
+        y: i32 = 0,
+        width: i32 = 0,
+        height: i32 = 0,
+        maximized: bool = false,
+    }
+);
+
+/// Keeps a restored window reachable: if at least a grabbable strip of
+/// it (120×40) intersects some monitor, its position stands; otherwise
+/// (that monitor is gone, or the saved spot is off-screen) it moves to
+/// the first monitor's top-left with a small margin. Monitors are
+/// `(x, y, width, height)` in physical pixels. Pure, so it is tested
+/// without a desktop.
+pub fn clamp_window_to_monitors(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    monitors: &[(i32, i32, i32, i32)],
+) -> (i32, i32) {
+    let reachable = monitors.iter().any(|&(mx, my, mw, mh)| {
+        let visible_w = (x + width).min(mx + mw) - x.max(mx);
+        let visible_h = (y + height.min(40)).min(my + mh) - y.max(my);
+        visible_w >= 120 && visible_h >= 40
+    });
+    if reachable {
+        return (x, y);
+    }
+    match monitors.first() {
+        Some(&(mx, my, _, _)) => (mx + 40, my + 40),
+        None => (x, y),
+    }
+}
+
+section!(
     /// The whole configuration.
     Config {
         version: u32 = CURRENT_VERSION,
@@ -1156,6 +1196,7 @@ section!(
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
         gaming: Gaming = Gaming::default(),
+        settings_window: SettingsWindow = SettingsWindow::default(),
         /// Fork ft TonyMorony: plugin ids switched off in Settings →
         /// Plugins. Their widgets stay placed but do not render.
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1456,6 +1497,18 @@ impl Config {
             self.gaming.last_tab = "resumen".into();
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        // Settings window memory: sizes are physical pixels; 0 = unset.
+        // A minimised window's -32000 parking spot is never a real place.
+        let win = &mut self.settings_window;
+        if win.width > 0 {
+            win.width = win.width.clamp(480, 16_384);
+        }
+        if win.height > 0 {
+            win.height = win.height.clamp(360, 16_384);
+        }
+        if win.x <= -30_000 || win.y <= -30_000 {
+            *win = SettingsWindow::default();
+        }
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -2353,6 +2406,49 @@ mod tests {
         assert_eq!(GAMING_TABS.len(), 13);
         assert_eq!(GAMING_TABS[0], "resumen");
         assert_eq!(GAMING_TABS[12], "ajustes");
+        Ok(())
+    }
+
+    #[test]
+    fn settings_window_memory_round_trips_and_clamps_to_monitors()
+    -> Result<(), serde_json::Error> {
+        // Sin campo (shell.json anterior a la 0.5.2): sin memoria.
+        let config: Config = serde_json::from_str("{}")?;
+        assert_eq!(config.settings_window.width, 0);
+        // La posición/tamaño sobreviven al viaje JSON.
+        let config: Config = serde_json::from_str(
+            r#"{"settingsWindow":{"x":2100,"y":120,"width":1100,"height":760,"maximized":true}}"#,
+        )?;
+        let config = config.sanitized();
+        assert_eq!(config.settings_window.x, 2100);
+        assert!(config.settings_window.maximized);
+        let json = serde_json::to_string(&config)?;
+        assert!(json.contains(r#""settingsWindow""#), "{json}");
+        // La plaza de minimizado (-32000) nunca se restaura.
+        let config: Config = serde_json::from_str(
+            r#"{"settingsWindow":{"x":-32000,"y":-32000,"width":1100,"height":760}}"#,
+        )?;
+        assert_eq!(config.sanitized().settings_window.width, 0);
+        // Clamp: en el monitor 2 se queda; sin ese monitor, al primero.
+        let two = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+        assert_eq!(
+            clamp_window_to_monitors(2100, 120, 1100, 760, &two),
+            (2100, 120)
+        );
+        assert_eq!(
+            clamp_window_to_monitors(2100, 120, 1100, 760, &two[..1]),
+            (40, 40)
+        );
+        // Medio fuera pero agarrrable: se respeta; casi fuera: se trae.
+        assert_eq!(
+            clamp_window_to_monitors(1800, 100, 800, 600, &two[..1]),
+            (1800, 100)
+        );
+        assert_eq!(
+            clamp_window_to_monitors(1900, 100, 800, 600, &two[..1]),
+            (40, 40)
+        );
+        assert_eq!(clamp_window_to_monitors(5, 6, 800, 600, &[]), (5, 6));
         Ok(())
     }
 

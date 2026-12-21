@@ -220,44 +220,61 @@ export function Gaming({ es, gaming, onGaming }: {
     }
   };
 
-  const maybeRestorePoint = async (): Promise<boolean> => {
-    if (!restorePointFirst) return true;
+  // Devuelve si se sigue y la nota del punto de restauración, para que
+  // el mensaje final la incluya (antes se perdía al aplicar).
+  const maybeRestorePoint = async (): Promise<{ proceed: boolean; note: string }> => {
+    if (!restorePointFirst) return { proceed: true, note: L("Sin punto de restauración (desactivado en Ajustes de Gaming).", "No restore point (turned off in Gaming settings).") };
     const r = await performanceHelper({ command: "restore-point" }).catch((e) => ({ ok: false, message: String(e) }));
     if (r.ok === true) {
-      setMessage(String(r.message ?? L("Punto de restauración creado.", "Restore point created.")));
-      return true;
+      return { proceed: true, note: String(r.message ?? L("Punto de restauración creado.", "Restore point created.")) };
     }
-    return window.confirm(
-      `${String(r.message ?? "")}\n\n${L("¿Aplicar de todos modos sin punto de restauración?", "Apply anyway without a restore point?")}`,
+    const proceed = window.confirm(
+      `${String(r.message ?? "")}\n\n${L("¿Aplicar de todos modos sin punto de restauración? El historial de Novanner se guarda igual, antes de escribir.", "Apply anyway without a restore point? Novanner's history is still saved before writing.")}`,
     );
+    return { proceed, note: `${L("Punto de restauración NO creado", "Restore point NOT created")}: ${String(r.message ?? "")}` };
+  };
+
+  const resultText = (r: Record<string, unknown>, note: string) => {
+    const applied = (r.applied as string[] | undefined) ?? [];
+    const already = (r.already as string[] | undefined) ?? [];
+    const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
+    const reboot = r.reboot === "restart" ? L(" Reinicia Windows para que todo surta efecto.", " Restart Windows for everything to take effect.")
+      : r.reboot === "relogin" ? L(" Cierra sesión y vuelve a entrar para que todo surta efecto.", " Sign out and back in for everything to take effect.") : "";
+    return `${note} ${L("Aplicados", "Applied")}: ${applied.length}${applied.length ? ` (${applied.map(tweakName).join(", ")})` : ""}.` +
+      (already.length ? ` ${L("Ya estaban", "Already on")}: ${already.map(tweakName).join(", ")}.` : "") +
+      (failed.length ? ` ${L("Fallaron", "Failed")}: ${failed.map((f) => `${tweakName(f.id)} (${f.error})`).join(", ")}.` : "") + reboot;
   };
 
   const applyIds = async (ids: string[], withPoint = true) => {
     if (ids.length === 0) return;
     setBusy(true);
+    let note = "";
     try {
-      if (withPoint && !(await maybeRestorePoint())) return;
+      if (withPoint) {
+        const point = await maybeRestorePoint();
+        note = point.note;
+        if (!point.proceed) return;
+      }
     } finally {
       setBusy(false);
     }
-    await run({ command: "apply-tweaks", ids }, (r) => {
-      const applied = (r.applied as string[] | undefined) ?? [];
-      const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
-      const reboot = r.reboot === "restart" ? L(" Reinicia Windows para que todo surta efecto.", " Restart Windows for everything to take effect.")
-        : r.reboot === "relogin" ? L(" Cierra sesión y vuelve a entrar para que todo surta efecto.", " Sign out and back in for everything to take effect.") : "";
-      return `${L("Aplicados", "Applied")}: ${applied.length}.` +
-        (failed.length ? ` ${L("Fallaron", "Failed")}: ${failed.map((f) => `${f.id} (${f.error})`).join(", ")}.` : "") + reboot;
-    });
+    await run({ command: "apply-tweaks", ids }, (r) => resultText(r, note));
   };
 
   const preset = async (name: "seguro" | "equilibrado" | "extremo") => {
     if (!status) return;
+    // «failed» también se reintenta: antes quedaba fuera para siempre y
+    // el preset decía «ya aplicado» sin haber aplicado nada.
     const ids = status.presets[name].filter((id) => {
       const t = status.tweaks.find((x) => x.id === id);
-      return t && t.state === "off";
+      return t && (t.state === "off" || t.state === "failed");
     });
     if (ids.length === 0) {
-      setMessage(L("Ese preset ya está aplicado o no aplica en esta PC.", "That preset is already applied or does not apply on this PC."));
+      const detail = status.presets[name].map((id) => {
+        const t = status.tweaks.find((x) => x.id === id);
+        return `${t ? title(t) : id}: ${t ? stateLabel(t) : "?"}`;
+      }).join(" · ");
+      setMessage(`${L("Nada que aplicar de ese preset. Estado de cada ajuste", "Nothing to apply from that preset. Each tweak's state")}: ${detail}.`);
       return;
     }
     const names = ids.map((id) => title(status.tweaks.find((x) => x.id === id)!)).join("\n• ");
@@ -302,18 +319,16 @@ export function Gaming({ es, gaming, onGaming }: {
       : "";
     if (!window.confirm(`${L("Aplicar perfil", "Apply profile")} ${p.name}:\n${names}${warn}${gamesNote}`)) return;
     setBusy(true);
+    let note = "";
     try {
-      if (!(await maybeRestorePoint())) return;
+      const point = await maybeRestorePoint();
+      note = point.note;
+      if (!point.proceed) return;
     } finally { setBusy(false); }
     await run({
       command: "apply-profile", id: p.id, extra, games: p.games,
       dscp: status?.prefs.gameDscp ?? false,
-    }, (r) => {
-      const applied = (r.applied as string[] | undefined) ?? [];
-      const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
-      return `${p.name}: ${applied.length} ${L("aplicados", "applied")}.` +
-        (failed.length ? ` ${L("Fallaron", "Failed")}: ${failed.map((f) => `${f.id} (${f.error})`).join(", ")}.` : "");
-    });
+    }, (r) => `${p.name}: ${resultText(r, note)}`);
   };
 
   const offSwitch = async () => {
@@ -631,17 +646,19 @@ export function Gaming({ es, gaming, onGaming }: {
                 {p.effects.map((e) => <span key={e} className="gaming-badge">{e}</span>)}
               </div>
               <p className="card-note">{p.tweaks.map(tweakName).join(" · ")}</p>
-              {p.optional.length ? <div>
-                <p className="card-note">{L("Opcionales (solo si los marcas):", "Optional (only if you tick them):")}</p>
-                {p.optional.map((id) => (
-                  <Row key={id} label={`${tweakName(id)}${status.tweaks.find((t) => t.id === id)?.gated ? " 🔒" : ""}`}>
-                    <Toggle label={tweakName(id)} checked={!!profileExtra[p.id]?.[id]}
-                      onChange={(v) => setProfileExtra({
-                        ...profileExtra,
-                        [p.id]: { ...profileExtra[p.id], [id]: v },
-                      })} />
-                  </Row>
-                ))}
+              {p.optional.length ? <div className="gaming-optionals">
+                <p className="card-note gaming-optionals-title">{L("Opcionales (solo si los marcas):", "Optional (only if you tick them):")}</p>
+                <div className="gaming-optionals-grid">
+                  {p.optional.map((id) => (
+                    <Row key={id} label={`${tweakName(id)}${status.tweaks.find((t) => t.id === id)?.gated ? " 🔒" : ""}`}>
+                      <Toggle label={tweakName(id)} checked={!!profileExtra[p.id]?.[id]}
+                        onChange={(v) => setProfileExtra({
+                          ...profileExtra,
+                          [p.id]: { ...profileExtra[p.id], [id]: v },
+                        })} />
+                    </Row>
+                  ))}
+                </div>
               </div> : null}
               {p.advice.length ? <details className="gaming-detail">
                 <summary>{L("Consejos dentro del juego (con su fuente)", "In-game advice (with its source)")}</summary>
@@ -649,7 +666,7 @@ export function Gaming({ es, gaming, onGaming }: {
                   • {es ? a.es : a.en}<br /><span className="gaming-source">{a.source}</span>
                 </p>)}
               </details> : null}
-              <div className="gaming-actions">
+              <div className="gaming-actions gaming-profile-actions">
                 <button type="button" className="tonal-button" disabled={busy}
                   onClick={() => void applyProfile(p)}>
                   {L("Aplicar perfil…", "Apply profile…")}

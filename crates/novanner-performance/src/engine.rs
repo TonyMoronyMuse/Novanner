@@ -585,25 +585,44 @@ impl Engine {
     pub fn apply(&self, ids: &[String]) -> Value {
         let _turn = self.turn.lock().unwrap();
         let mut applied = Vec::new();
+        let mut already = Vec::new();
         let mut failed = Vec::new();
         let mut reboot = "none";
         let existing: Vec<String> = self.changes().into_iter().filter(|c| c.status == "confirmed").map(|c| c.id).collect();
+        crate::store::diag_log(&format!("gaming: aplicar {} tweaks: {}", ids.len(), ids.join(",")));
         // Catalog order: the power plan first, so per-plan settings land in the new plan.
         for tweak in catalog::tweaks().iter().filter(|t| ids.iter().any(|i| i == t.id)) {
             if existing.iter().any(|e| e == tweak.id) {
+                // Ya aplicado por Novanner: se dice, no se salta en silencio.
+                already.push(tweak.id);
+                crate::store::diag_log(&format!("gaming: {} ya estaba aplicado", tweak.id));
                 continue;
             }
             match self.apply_one(tweak.id, &tweak.ops, tweak.reboot) {
                 Ok(()) => {
                     applied.push(tweak.id);
+                    crate::store::diag_log(&format!("gaming: {} aplicado y verificado (historial guardado antes de escribir)", tweak.id));
                     if reboot_rank(tweak.reboot) > reboot_rank(reboot) {
                         reboot = tweak.reboot;
                     }
                 }
-                Err(error) => failed.push(json!({ "id": tweak.id, "error": error })),
+                Err(error) => {
+                    crate::store::diag_log(&format!("gaming: {} FALLÓ: {error}", tweak.id));
+                    failed.push(json!({ "id": tweak.id, "error": error }));
+                }
             }
         }
-        json!({ "applied": applied, "failed": failed, "reboot": reboot })
+        // Ids que no existen en el catálogo: fallo visible, nunca silencio.
+        for id in ids {
+            if !catalog::tweaks().iter().any(|t| t.id == id) {
+                failed.push(json!({ "id": id, "error": "unknown-tweak" }));
+            }
+        }
+        crate::store::diag_log(&format!(
+            "gaming: resultado aplicar: {} aplicados, {} ya estaban, {} fallaron",
+            applied.len(), already.len(), failed.len()
+        ));
+        json!({ "applied": applied, "already": already, "failed": failed, "reboot": reboot })
     }
 
     /// Applies an ad-hoc change (a game, a DNS). False if it was already applied.
@@ -696,6 +715,29 @@ mod tests {
         assert_eq!(rows[0].status, "failed");
         assert_eq!(rows[0].ops[0]["prior"]["exists"], json!(false));
         assert!(!engine.is_applied("test-tweak"));
+    }
+
+    #[test]
+    fn apply_reports_applied_already_and_failed_separately() {
+        // Un tweak ya confirmado no marca todo el lote: se reporta en
+        // «already», el desconocido en «failed» con su error, y el resto
+        // se intenta igual (en Linux el registro falla al escribir).
+        let engine = test_engine();
+        engine.save_row("game-mode", &[], "none", "confirmed", None).unwrap();
+        let result = engine.apply(&[
+            "game-mode".into(),
+            "menu-delay".into(),
+            "inventado".into(),
+        ]);
+        assert_eq!(result["already"], json!(["game-mode"]));
+        assert_eq!(result["applied"], json!([]));
+        let failed = result["failed"].as_array().unwrap();
+        assert!(failed.iter().any(|f| f["id"] == "menu-delay"), "{failed:?}");
+        assert!(failed.iter().any(|f| f["id"] == "inventado"
+            && f["error"] == "unknown-tweak"), "{failed:?}");
+        // El intento fallido dejó historial (antes de escribir), visible.
+        assert!(engine.changes().iter().any(|c| c.id == "menu-delay"
+            && c.status == "failed" && !c.ops.is_empty()));
     }
 
     #[test]

@@ -135,9 +135,13 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
         "apply-profile" => {
             let id = req["id"].as_str().ok_or("invalid-request")?;
             let profile = profiles::find(id).ok_or("unknown-profile")?;
+            // Sin opcionales marcados es el caso normal: `extra: []`
+            // debe valer. (string_list rechaza vacíos; usarlo aquí hacía
+            // que aplicar cualquier perfil sin opcionales fallara con
+            // «invalid-request» antes del UAC — bug de la 0.5.1.)
             let extra = match req["extra"].as_array() {
-                Some(_) => string_list(&req["extra"], 16)?,
-                None => Vec::new(),
+                Some(a) if !a.is_empty() => string_list(&req["extra"], 16)?,
+                _ => Vec::new(),
             };
             if !extra.iter().all(|e| profile.optional.contains(&e.as_str())) {
                 return Err("unknown-optional".into());
@@ -256,6 +260,16 @@ pub fn create_restore_point() -> Value {
 
 /// Ejecuta un comando validado (en el helper elevado).
 pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
+    store::diag_log(&format!("gaming: helper elevado arrancó: {}", match cmd {
+        HelperCommand::ApplyTweaks { ids } => format!("apply-tweaks {}", ids.join(",")),
+        HelperCommand::ApplyProfile { id, extra, games, .. } =>
+            format!("apply-profile {id} extra={} juegos={}", extra.join(","), games.len()),
+        HelperCommand::RestoreProfile { id } => format!("restore-profile {id}"),
+        HelperCommand::RestorePoint => "restore-point".into(),
+        HelperCommand::RestoreAll => "restore-all".into(),
+        HelperCommand::RestoreTweak { id } => format!("restore-tweak {id}"),
+        _ => "otro comando".into(),
+    }));
     let db = store::open(dir)?;
     let engine = engine::Engine::new(db.clone());
     match cmd {
@@ -270,7 +284,15 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
         }
         HelperCommand::RestoreDns => engine.restore("dns").map(|done| json!({ "restored": done })),
         HelperCommand::Clean { ids } => Ok(cleaner::Cleaner::new(db).clean(ids, false)),
-        HelperCommand::RestorePoint => Ok(create_restore_point()),
+        HelperCommand::RestorePoint => {
+            let result = create_restore_point();
+            store::diag_log(&format!(
+                "gaming: punto de restauración: ok={} {}",
+                result["ok"].as_bool().unwrap_or(false),
+                result["message"].as_str().unwrap_or("")
+            ));
+            Ok(result)
+        }
         HelperCommand::PurgeStandby => {
             let status = native::purge_standby();
             Ok(json!({ "ok": status == 0, "status": status }))
@@ -567,6 +589,43 @@ mod tests {
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 4, "name": "System" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003, "name": "C:\\\\cs2.exe" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003 })).is_err());
+    }
+
+    #[test]
+    fn profile_without_optionals_is_a_valid_request() {
+        // Regresión 0.5.1: la UI manda extra: [] sin opcionales marcados
+        // y string_list lo rechazaba («invalid-request») antes del UAC,
+        // así que ningún perfil se aplicaba en el caso normal.
+        assert!(parse_helper_request(&json!({
+            "command": "apply-profile", "id": "seguro", "extra": [], "games": []
+        })).is_ok());
+        assert!(parse_helper_request(&json!({
+            "command": "apply-profile", "id": "portatil", "extra": [], "games": [], "dscp": false
+        })).is_ok());
+    }
+
+    #[test]
+    fn every_profile_and_preset_id_exists_in_the_helper_catalog() {
+        // Mapeo UI ↔ helper completo: ningún id de perfil, opcional o
+        // preset puede quedar fuera de la lista cerrada del catálogo.
+        let known: Vec<&str> = catalog::tweaks().iter().map(|t| t.id).collect();
+        for profile in profiles::PROFILES {
+            for id in profile.tweaks.iter().chain(profile.optional.iter()) {
+                assert!(known.contains(id), "{}: {id} no está en el catálogo", profile.id);
+            }
+            // Y la petición tal como la manda la UI valida entera.
+            assert!(parse_helper_request(&json!({
+                "command": "apply-profile", "id": profile.id,
+                "extra": profile.optional, "games": []
+            })).is_ok(), "{}", profile.id);
+        }
+        for preset in ["seguro", "equilibrado", "extremo"] {
+            let ids = catalog::preset_ids(preset);
+            assert!(!ids.is_empty(), "{preset} vacío");
+            assert!(parse_helper_request(&json!({
+                "command": "apply-tweaks", "ids": ids
+            })).is_ok(), "{preset}");
+        }
     }
 
     #[test]

@@ -6,6 +6,23 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.5.2] — Novanner by TonyMorony
+
+### Español
+
+- **Optimizar legible**: las tarjetas de perfil ya no se rompen — los
+  opcionales van en cuadrícula con su interruptor, nada se corta y
+  «Aplicar perfil» queda abajo a la derecha. Los menús y páginas de
+  Configuración se adaptan al ancho de la ventana.
+- **Configuración recuerda su posición y tamaño** y reabre en el
+  mismo monitor; si ese monitor ya no está, se acomoda en uno visible.
+- **Los perfiles se aplican de verdad**: sin opcionales marcados, la
+  petición se rechazaba antes del UAC y no se aplicaba nada. Ahora el
+  resultado dice qué se aplicó, qué ya estaba y qué falló (con su
+  error), el punto de restauración se reporta en el mensaje final y
+  todo queda en `novanner.log`. El historial se sigue guardando antes
+  de escribir cada cambio.
+
 ## [0.5.1] — Novanner by TonyMorony
 
 ### Español
