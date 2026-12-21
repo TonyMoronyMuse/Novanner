@@ -200,7 +200,7 @@ recargar, zoom, abrir en navegador, fijar/ocultar el botón, aviso de
 descargas). El puente `Novanner` **no** se inyecta en la página.
 
 La vista se maneja con `vistaWeb(obj)`, que resuelve el estado
-`{ url, zoom, barraVisible, barraExpandida, panelAbierto }` (también persistido en la config de tu instancia):
+`{ url, zoom, barraVisible, barraExpandida, panelAbierto, botonTamano }` (también persistido en la config de tu instancia):
 
 ```js
 await Novanner.vistaWeb({ accion: "navegar", url: "https://muse.ai/" });
@@ -208,6 +208,7 @@ await Novanner.vistaWeb({ accion: "recargar" });
 await Novanner.vistaWeb({ accion: "zoom", zoom: 60 });       // zoom real de WebView2
 await Novanner.vistaWeb({ accion: "barra", visible: false }); // ocultar el botón ⚙ (persistente; se revela en la esquina)
 await Novanner.vistaWeb({ accion: "barraTemporal", expandida: true });  // abrir el panel sobre la página
+await Novanner.vistaWeb({ accion: "botonTamano", tamano: 52 });       // tamaño del botón ⚙: 32/40/52 (0.6.7, persistente)
 const estado = await Novanner.vistaWeb({ accion: "estado" });
 Novanner.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 ```
@@ -215,7 +216,9 @@ Novanner.alCambiarVistaWeb((estado) => { /* la página navegó */ });
 La página ocupa siempre toda la tarjeta y el botón ⚙ / panel flota
 ENCIMA de ella (0.5.1): abrirlo nunca mueve la página. Fijado
 (`barraVisible: true`), el botón se ve siempre; oculto, aparece al
-pasar el cursor por la esquina superior derecha. Un clic fuera del
+pasar el cursor por la esquina superior derecha. Su tamaño
+(Pequeño 32 / Mediano 40 / Grande 52 px, `botonTamano`) se elige en
+el propio panel y se guarda por instancia. Un clic fuera del
 panel, Escape o la ✕ lo cierra y el shell avisa con
 `panelAbierto: false` en el estado. La franja nativa de agarre del
 shell sigue arriba para mover el widget.

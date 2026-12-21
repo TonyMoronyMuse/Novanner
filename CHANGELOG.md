@@ -6,6 +6,40 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.6.7] — Novanner by TonyMorony
+
+### Español
+
+- **Tamaño del botón ⚙ configurable**: el panel de configuración del
+  widget web trae una fila nueva «Tamaño del botón» con Pequeño /
+  Mediano / Grande (32 / 40 / 52 px). Mediano es el tamaño de la
+  0.6.6 y el de fábrica: nada cambia hasta que elijas otro. Se
+  guarda por widget, aplica al momento, y la zona que revela el
+  botón oculto y el punto de descargas escalan con él.
+- **La fuente de Novanner en el panel**: todo el texto del panel
+  (título, etiquetas, botones, dirección, pista) usa ahora Rubik,
+  la fuente del propio Novanner. Antes el panel pedía Rubik a
+  Windows, pero la fuente solo vivía dentro de la app y Windows
+  sustituía otra; ahora Novanner la registra para sus controles
+  nativos y el panel se ve como el resto de la casa. Los controles
+  nativos del widget Aplicación reciben el mismo arreglo.
+
+### English
+
+- **Configurable ⚙ button size**: the web widget settings panel
+  gains a "Tamaño del botón" row with Pequeño / Mediano / Grande
+  (32 / 40 / 52 px). Mediano is the 0.6.6 size and the default:
+  nothing changes until you pick another. It is saved per widget,
+  applies immediately, and the hidden-button reveal zone and the
+  download badge scale with it.
+- **Novanner's own font in the panel**: all panel text (title,
+  labels, buttons, address, hint) now uses Rubik, Novanner's own
+  font. The panel already asked Windows for Rubik, but the font
+  only lived inside the app so Windows substituted another family;
+  Novanner now registers it for its native controls and the panel
+  matches the rest of the house. The app widget's native controls
+  get the same fix.
+
 ## [0.6.6] — Novanner by TonyMorony
 
 ### Español

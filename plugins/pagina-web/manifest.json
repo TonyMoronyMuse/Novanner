@@ -2,7 +2,7 @@
   "alto": 520,
   "ancho": 420,
   "autor": "Tony Morony",
-  "descripcion": "Muestra una página web viva en una tarjeta del escritorio, cargada de verdad por el shell (sin iframe: muse.ai y demás sitios que bloquean marcos sí abren), con botón de configuración ⚙ en la esquina que abre un panel con dirección, recarga, zoom, abrir en el navegador y descargas a la carpeta Descargas con aviso. Por defecto abre Google.",
+  "descripcion": "Muestra una página web viva en una tarjeta del escritorio, cargada de verdad por el shell (sin iframe: muse.ai y demás sitios que bloquean marcos sí abren), con botón de configuración ⚙ de tamaño configurable en la esquina que abre un panel con dirección, recarga, zoom, abrir en el navegador y descargas a la carpeta Descargas con aviso. Por defecto abre Google.",
   "entrada": "index.html",
   "id": "pagina-web",
   "incluido": true,

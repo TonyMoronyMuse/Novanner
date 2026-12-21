@@ -129,6 +129,26 @@ pub const BARRA_OCULTA: f32 = 14.0;
 /// floating over the page, which always takes the whole card and
 /// never moves (0.5.1 behaviour, kept).
 pub const BOTON_CONFIG: f32 = 40.0;
+/// 0.6.7: ⚙ button sizes offered in the panel (logical pixels):
+/// pequeño / mediano / grande. Mediano is the 0.6.6 size and the
+/// default, so nobody's button changes until they pick another.
+pub const BOTON_TAMANOS: [f32; 3] = [32.0, BOTON_CONFIG, 52.0];
+
+/// 0.6.7: snaps a stored `botonTamano` to the nearest offered size;
+/// missing/garbage values land on the 0.6.6 default. Pure, testable.
+fn boton_tamano_valido(valor: Option<f64>) -> f32 {
+    let Some(valor) = valor.filter(|v| v.is_finite()) else {
+        return BOTON_CONFIG;
+    };
+    BOTON_TAMANOS
+        .into_iter()
+        .min_by(|a, b| {
+            (f64::from(*a) - valor)
+                .abs()
+                .total_cmp(&(f64::from(*b) - valor).abs())
+        })
+        .unwrap_or(BOTON_CONFIG)
+}
 /// Width of the ⚙ settings panel (logical pixels, 0.6.6), clamped to
 /// the card on narrow widgets.
 pub const PANEL_ANCHO: f32 = 368.0;
@@ -485,6 +505,9 @@ struct View {
     /// now "⚙ hidden, revealed by hovering the top-right corner" —
     /// never stranded with no way back into the panel).
     barra_visible: bool,
+    /// ⚙ button side in logical pixels (0.6.7, persisted as
+    /// `botonTamano`, one of `BOTON_TAMANOS`).
+    boton_tamano: f32,
     /// Settings panel open over the page (0.6.6; was the expanded
     /// control bar). Not persisted.
     panel_abierto: bool,
@@ -539,6 +562,10 @@ struct ControlesWeb {
     zoom_mas: HWND,
     etiqueta_pin: HWND,
     pin: HWND,
+    etiqueta_tamano: HWND,
+    tamano_pequeno: HWND,
+    tamano_mediano: HWND,
+    tamano_grande: HWND,
     pista: HWND,
     firma: String,
     /// 0.6.5: last layout signature; layout is a no-op while it
@@ -560,6 +587,7 @@ enum AccionWeb {
     Zoom(f64),
     Externo,
     Pin,
+    Tamano(f32),
     Escape,
 }
 
@@ -643,6 +671,9 @@ const ID_WEB_CERRAR: usize = 129;
 const ID_WEB_TITULO: usize = 130;
 const ID_WEB_ETIQUETA: usize = 131;
 const ID_WEB_AVISO: usize = 132;
+const ID_WEB_TAMANO_PEQUENO: usize = 133;
+const ID_WEB_TAMANO_MEDIANO: usize = 134;
+const ID_WEB_TAMANO_GRANDE: usize = 135;
 const EN_CHANGE: usize = 0x0300;
 const LBN_DBLCLK: usize = 2;
 
@@ -724,6 +755,9 @@ thread_local! {
     static BOTON_HOVER: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
     /// 0.6.6: ⚙ buttons carrying the download badge (aviso active).
     static BOTON_BADGE: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// 0.6.7: panel buttons in their selected state (the current
+    /// ⚙ size), drawn with the accent fill like a pressed button.
+    static BOTON_ACTIVO: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
     /// 0.6.5: address-well geometry per panel popup (rect + radius in
     /// popup client px), drawn antialiased behind the EDIT in
     /// WM_ERASEBKGND; the EDIT sits inset inside it so its square
@@ -851,7 +885,8 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
     let focused = item.itemState.0 & ODS_FOCUS.0 != 0;
     let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
     let hover = BOTON_HOVER.with(|h| h.borrow().contains(&(item.hwndItem.0 as isize)));
-    let (fill, ink) = if pressed {
+    let activo = BOTON_ACTIVO.with(|a| a.borrow().contains(&(item.hwndItem.0 as isize)));
+    let (fill, ink) = if pressed || activo {
         (colores.primario, colores.sobre_primario)
     } else if hover {
         (colores.boton_hover(), colores.texto)
@@ -859,7 +894,7 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
         (colores.boton(), colores.texto)
     };
     let ink = if disabled { colores.texto_suave } else { ink };
-    let edge = if focused || pressed {
+    let edge = if focused || pressed || activo {
         colores.primario
     } else {
         colores.borde
@@ -948,7 +983,9 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             // finished/failed download is visible without opening
             // the panel (the aviso text lives inside it).
             if BOTON_BADGE.with(|b| b.borrow().contains(&(item.hwndItem.0 as isize))) {
-                let radio_badge = ((r.bottom - r.top) as f32 * 0.15).clamp(4.0, 7.0);
+                // 0.6.7: the badge scales with the chosen ⚙ size.
+                let lado = (r.bottom - r.top) as f32;
+                let radio_badge = (lado * 0.15).clamp(4.0, lado * 0.18);
                 gdiplus_aa::circulo(
                     hdc.0,
                     r.right as f32 - radio_badge - 2.0,
@@ -1094,6 +1131,18 @@ unsafe extern "system" fn plugin_proc(
                 (ID_WEB_PIN, _) => {
                     ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Pin)))
                 }
+                (ID_WEB_TAMANO_PEQUENO, _) => ACCIONES_WEB.with(|a| {
+                    a.borrow_mut()
+                        .push((destino, AccionWeb::Tamano(BOTON_TAMANOS[0])))
+                }),
+                (ID_WEB_TAMANO_MEDIANO, _) => ACCIONES_WEB.with(|a| {
+                    a.borrow_mut()
+                        .push((destino, AccionWeb::Tamano(BOTON_TAMANOS[1])))
+                }),
+                (ID_WEB_TAMANO_GRANDE, _) => ACCIONES_WEB.with(|a| {
+                    a.borrow_mut()
+                        .push((destino, AccionWeb::Tamano(BOTON_TAMANOS[2])))
+                }),
                 _ => {}
             }
         }
@@ -1854,7 +1903,8 @@ impl PluginHost {
                         continue;
                     }
                     let (x, y, w, _h) = view.rect;
-                    let zona = (64.0 * view.scale).round() as i32;
+                    // 0.6.7: the reveal zone grows with the ⚙ size.
+                    let zona = ((view.boton_tamano + 24.0).max(64.0) * view.scale).round() as i32;
                     let en_esquina = punto.x >= x + w - zona
                         && punto.x < x + w
                         && punto.y >= y
@@ -2597,6 +2647,7 @@ impl PluginHost {
         // the page as a top-level navigation (no iframe, so muse.ai
         // and friends load), with a persistent profile so logins stick.
         let (mut url, mut zoom, mut barra_visible) = (String::new(), 100.0, true);
+        let mut boton_tamano = BOTON_CONFIG;
         let page = if manifest.es_web() {
             url = config["url"]
                 .as_str()
@@ -2609,6 +2660,7 @@ impl PluginHost {
             zoom = config["zoom"].as_f64().unwrap_or(manifest.zoom);
             zoom = zoom.clamp(25.0, 300.0);
             barra_visible = config["barraVisible"].as_bool().unwrap_or(true);
+            boton_tamano = boton_tamano_valido(config["botonTamano"].as_f64());
             let sender = self.outbox.clone();
             let plugin = manifest.id.clone();
             let instancia_pagina = instancia.clone();
@@ -2704,6 +2756,7 @@ impl PluginHost {
             url,
             zoom,
             barra_visible,
+            boton_tamano,
             panel_abierto: false,
             boton_revelado: false,
             app,
@@ -3026,10 +3079,11 @@ fn estado_vista_web(view: &View) -> serde_json::Value {
         "barraVisible": view.barra_visible,
         "barraExpandida": view.panel_abierto,
         "panelAbierto": view.panel_abierto,
+        "botonTamano": view.boton_tamano,
     })
 }
 
-/// Persists url/zoom/barraVisible into this instance's config,
+/// Persists url/zoom/barraVisible/botonTamano into this instance's config,
 /// keeping whatever else the instance saved there.
 fn guardar_vista_web(view: &View) {
     let mut config = view.manifest.cargar_config(&view.instancia);
@@ -3039,6 +3093,7 @@ fn guardar_vista_web(view: &View) {
     config["url"] = serde_json::json!(view.url);
     config["zoom"] = serde_json::json!(view.zoom);
     config["barraVisible"] = serde_json::json!(view.barra_visible);
+    config["botonTamano"] = serde_json::json!(view.boton_tamano);
     let _ = view.manifest.guardar_config(&view.instancia, &config);
 }
 
@@ -3107,6 +3162,14 @@ fn vista_web(view: &mut View, args: &serde_json::Value) -> Result<serde_json::Va
         // hidden, it reveals itself on a corner hover (0.6.6).
         "barra" => {
             view.barra_visible = args["visible"].as_bool().unwrap_or(true);
+            guardar_vista_web(view);
+            place(view);
+            refrescar_controles_web(view);
+        }
+        // ⚙ button size (persisted as `botonTamano`, 0.6.7);
+        // snapped to the offered sizes like the panel's picker.
+        "botonTamano" => {
+            view.boton_tamano = boton_tamano_valido(args["tamano"].as_f64());
             guardar_vista_web(view);
             place(view);
             refrescar_controles_web(view);
@@ -3392,7 +3455,8 @@ fn tamano_panel(ancho_tarjeta: i32, scale: f32, con_aviso: bool) -> (i32, i32) {
     let px = |v: f32| (v * scale).round() as i32;
     let maximo = (ancho_tarjeta - px(16.0)).max(px(160.0));
     let ancho = px(PANEL_ANCHO).min(maximo);
-    let alto = px(if con_aviso { 332.0 } else { 300.0 });
+    // 0.6.7: +48 for the ⚙ size row (36 + 12 gap).
+    let alto = px(if con_aviso { 380.0 } else { 348.0 });
     (ancho, alto)
 }
 
@@ -3401,7 +3465,7 @@ fn tamano_panel(ancho_tarjeta: i32, scale: f32, con_aviso: bool) -> (i32, i32) {
 fn rect_boton(view: &View) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = view.rect;
     let px = |v: f32| (v * view.scale).round() as i32;
-    let lado = px(BOTON_CONFIG).clamp(1, w.max(1).min(h.max(1)));
+    let lado = px(view.boton_tamano).clamp(1, w.max(1).min(h.max(1)));
     (x + w - px(10.0) - lado, y + px(10.0), lado, lado)
 }
 
@@ -3422,6 +3486,41 @@ fn rect_panel(view: &View) -> (i32, i32, i32, i32) {
 /// Enter/Escape. 0.6.3: they live in a popup window owned by the
 /// overlay (see `ControlesWeb`), so the page's WebView2 child can
 /// never cover them.
+/// 0.6.7: registers the shell's embedded Rubik with GDI (private to
+/// this process) so `CreateFontW("Rubik")` in the native panel/app
+/// controls finds the real Novanner font. Before, Rubik only lived
+/// in the shell's DirectWrite in-memory collection and in the
+/// settings page's @font-face, so GDI silently fell back to another
+/// family and the panel did not look like Novanner (Tony, 0.6.6).
+/// A user-chosen installed family still wins via the theme's
+/// `fuente`; this only makes the default/theme Rubik real.
+fn registrar_rubik_gdi() {
+    use std::sync::Once;
+    static UNA_VEZ: Once = Once::new();
+    UNA_VEZ.call_once(|| {
+        // Same embedded bytes the shell renders with
+        // (apps/shell/src/render/fonts.rs).
+        static RUBIK: &[u8] = include_bytes!("../../../assets/fonts/Rubik.ttf");
+        let mut instaladas: u32 = 0;
+        // SAFETY: the font bytes are 'static; FR_PRIVATE (0x10) keeps
+        // the registration inside this process, nothing is installed
+        // system-wide and the handle is kept for the process life.
+        let handle = unsafe {
+            windows::Win32::Graphics::Gdi::AddFontMemResourceEx(
+                RUBIK.as_ptr().cast(),
+                RUBIK.len() as u32,
+                None,
+                &raw mut instaladas,
+            )
+        };
+        norbanner_shell::log::line(&format!(
+            "fuente Rubik registrada en GDI para los controles nativos: {} ({} fuentes)",
+            !handle.is_invalid(),
+            instaladas
+        ));
+    });
+}
+
 fn crear_controles_web(
     overlay: HWND,
     plugin: &str,
@@ -3433,7 +3532,8 @@ fn crear_controles_web(
         .ok()
         .and_then(|t| t["fuente"].as_str().map(str::to_string))
         .filter(|f| !f.is_empty())
-        .unwrap_or_else(|| "Segoe UI".into());
+        .unwrap_or_else(|| "Rubik".into());
+    registrar_rubik_gdi();
     // SAFETY: creating our own popup and child controls; fonts kept
     // for the card's life (small, three per web card).
     unsafe {
@@ -3590,6 +3690,16 @@ fn crear_controles_web(
                 font_etiqueta,
             ),
             pin: boton("Fijado", ID_WEB_PIN),
+            etiqueta_tamano: control(
+                w!("STATIC"),
+                "Tamaño del botón",
+                CENTRADA | ELLIPSIS,
+                ID_WEB_ETIQUETA,
+                font_etiqueta,
+            ),
+            tamano_pequeno: boton("Pequeño", ID_WEB_TAMANO_PEQUENO),
+            tamano_mediano: boton("Mediano", ID_WEB_TAMANO_MEDIANO),
+            tamano_grande: boton("Grande", ID_WEB_TAMANO_GRANDE),
             pista: control(
                 w!("STATIC"),
                 "",
@@ -3630,6 +3740,9 @@ fn crear_controles_web(
             controles.zoom_mas,
             controles.externo,
             controles.pin,
+            controles.tamano_pequeno,
+            controles.tamano_mediano,
+            controles.tamano_grande,
         ] {
             if !boton_hwnd.is_invalid() {
                 let viejo = SetWindowLongPtrW(
@@ -3673,12 +3786,13 @@ fn layout_controles_web(view: &mut View) {
     // SAFETY: read-only visibility query on our own popup.
     let popup_visible = unsafe { IsWindowVisible(b.ventana).as_bool() };
     let firma = format!(
-        "{x},{y},{w},{h}|{}|{}|{mostrado}|{}|{}|{popup_visible}|{}",
+        "{x},{y},{w},{h}|{}|{}|{mostrado}|{}|{}|{popup_visible}|{}|{}",
         s.to_bits(),
         view.panel_abierto,
         view.visible,
         view.editando,
         view.aviso,
+        view.boton_tamano.to_bits(),
     );
     if firma == b.firma_layout {
         return;
@@ -3723,6 +3837,10 @@ fn layout_controles_web(view: &mut View) {
             b.zoom_mas,
             b.etiqueta_pin,
             b.pin,
+            b.etiqueta_tamano,
+            b.tamano_pequeno,
+            b.tamano_mediano,
+            b.tamano_grande,
             b.pista,
         ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
@@ -3849,6 +3967,37 @@ fn layout_controles_web(view: &mut View) {
             alto_zoom,
         );
         mostrar(b.pin, true, pad + ancho_util - ancho_pin, cy, ancho_pin, alto_zoom);
+        cy += alto_zoom + px(12.0);
+        // 0.6.7: ⚙ size picker — label left, three pills right; the
+        // current size carries the accent fill (BOTON_ACTIVO).
+        let ancho_tamano = px(72.0);
+        let grupo_tamano = ancho_tamano * 3 + px(12.0);
+        mostrar(
+            b.etiqueta_tamano,
+            true,
+            pad,
+            cy,
+            (ancho_util - grupo_tamano - px(8.0)).max(1),
+            alto_zoom,
+        );
+        let tx = pad + ancho_util - grupo_tamano;
+        mostrar(b.tamano_pequeno, true, tx, cy, ancho_tamano, alto_zoom);
+        mostrar(
+            b.tamano_mediano,
+            true,
+            tx + ancho_tamano + px(6.0),
+            cy,
+            ancho_tamano,
+            alto_zoom,
+        );
+        mostrar(
+            b.tamano_grande,
+            true,
+            tx + ancho_tamano * 2 + px(12.0),
+            cy,
+            ancho_tamano,
+            alto_zoom,
+        );
         cy += alto_zoom + px(6.0);
         mostrar(b.pista, true, pad, cy, ancho_util, px(16.0));
     }
@@ -3917,8 +4066,13 @@ fn refrescar_controles_web(view: &mut View) {
         return;
     }
     let firma = format!(
-        "{}|{}|{}|{}|{}",
-        view.url, view.zoom, view.barra_visible, view.panel_abierto, view.aviso
+        "{}|{}|{}|{}|{}|{}",
+        view.url,
+        view.zoom,
+        view.barra_visible,
+        view.panel_abierto,
+        view.aviso,
+        view.boton_tamano.to_bits()
     );
     let Some(b) = &mut view.controles_web else { return };
     if firma == b.firma {
@@ -3966,6 +4120,28 @@ fn refrescar_controles_web(view: &mut View) {
             badge.remove(&(b.config.0 as isize))
         }
     });
+    // 0.6.7: mark the current ⚙ size pill as selected; repaint
+    // only the pills whose state actually flipped.
+    for (hwnd, tamano) in [
+        (b.tamano_pequeno, BOTON_TAMANOS[0]),
+        (b.tamano_mediano, BOTON_TAMANOS[1]),
+        (b.tamano_grande, BOTON_TAMANOS[2]),
+    ] {
+        let cambio = BOTON_ACTIVO.with(|activos| {
+            let mut activos = activos.borrow_mut();
+            if view.boton_tamano == tamano {
+                activos.insert(hwnd.0 as isize)
+            } else {
+                activos.remove(&(hwnd.0 as isize))
+            }
+        });
+        if cambio {
+            // SAFETY: repainting our own button, no erase (owner-draw).
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+    }
     if cambio_badge {
         // SAFETY: repainting our own button, no erase (owner-draw).
         unsafe {
@@ -4106,6 +4282,18 @@ impl PluginHost {
                 ));
                 place(view);
             }
+            AccionWeb::Tamano(tamano) => {
+                // Applies live: the chip resizes as soon as the
+                // panel closes (and the layout firma carries the
+                // size, so no stale repaint); persisted per widget.
+                view.boton_tamano = boton_tamano_valido(Some(f64::from(tamano)));
+                guardar_vista_web(view);
+                norbanner_shell::log::line(&format!(
+                    "plugin web {}/{}: tamano del boton de configuracion {}",
+                    view.plugin, view.instancia, view.boton_tamano
+                ));
+                place(view);
+            }
             AccionWeb::Escape => {
                 // Restore the real URL in the field and close.
                 if let Some(b) = &mut view.controles_web {
@@ -4126,7 +4314,8 @@ fn crear_nativa(overlay: HWND, scale: f32, tema_json: &str) -> Option<Nativa> {
         .ok()
         .and_then(|t| t["fuente"].as_str().map(str::to_string))
         .filter(|f| !f.is_empty())
-        .unwrap_or_else(|| "Segoe UI".into());
+        .unwrap_or_else(|| "Rubik".into());
+    registrar_rubik_gdi();
     // SAFETY: creating our own child controls; font kept for the
     // card's life (small, one per app card).
     unsafe {
@@ -4837,13 +5026,29 @@ mod tests {
     #[test]
     fn tamano_panel_estrecho_y_ancho() {
         // Wide card: full panel width, aviso adds its row.
-        assert_eq!(tamano_panel(800, 1.0, false), (368, 300));
-        assert_eq!(tamano_panel(800, 1.0, true), (368, 332));
+        assert_eq!(tamano_panel(800, 1.0, false), (368, 348));
+        assert_eq!(tamano_panel(800, 1.0, true), (368, 380));
         // Narrow card: clamped inside the card with margins.
         let (ancho, _) = tamano_panel(300, 1.0, false);
         assert_eq!(ancho, 284);
         // DPI scale multiplies both.
-        assert_eq!(tamano_panel(1600, 2.0, false), (736, 600));
+        assert_eq!(tamano_panel(1600, 2.0, false), (736, 696));
+    }
+
+    #[test]
+    fn tamano_boton_default_y_snap() {
+        // No stored value (every pre-0.6.7 instance) keeps the
+        // 0.6.6 size; garbage too.
+        assert_eq!(boton_tamano_valido(None), BOTON_CONFIG);
+        assert_eq!(boton_tamano_valido(Some(f64::NAN)), BOTON_CONFIG);
+        // Offered sizes round-trip exactly (persisted as f32->JSON).
+        for tamano in BOTON_TAMANOS {
+            assert_eq!(boton_tamano_valido(Some(f64::from(tamano))), tamano);
+        }
+        // Anything else snaps to the nearest offered size.
+        assert_eq!(boton_tamano_valido(Some(20.0)), 32.0);
+        assert_eq!(boton_tamano_valido(Some(45.0)), 40.0);
+        assert_eq!(boton_tamano_valido(Some(90.0)), 52.0);
     }
 
     #[test]
