@@ -15,11 +15,15 @@
 //! `WS_EX_NOACTIVATE` fixed the black monitor but killed typing). While
 //! it is not the foreground window it is sunk back to just in front of
 //! its desktop layer, behind applications.
-//! While the desktop is edited (ft.14) overlays stay visible but
-//! click-through, so the page/selector shows while dragging and
-//! resizing stay native; while covered they hide. Hiding them in
-//! edit mode left both cards as a native 'Plugin web' placeholder
-//! (Tony, ft.13) and made the app selector look broken.
+//! While the desktop is edited, overlays hide behind the native
+//! card's marker (0.6.9): ft.14 kept them visible click-through, but
+//! the 0.6.8 typing pause skipped the focused card's z-order sink,
+//! so that card stayed live above the raised editor layer and its
+//! bar while unfocused cards sank behind the marker (Tony's 0.6.8
+//! screenshot). Hiding the window keeps page, session and scroll;
+//! the marker names the plugin itself, never a generic 'Plugin web'
+//! (the ft.13 placeholder Tony rejected), and drag/resize stay
+//! native on the whole card. While covered they hide too.
 //!
 //! The bridge is `window.Novanner` (alias `window.NorbannerFt` for migrated plugins) (see `docs/PLUGINS.md`): theme,
 //! persistent per-instance config (each placed widget is an instance
@@ -127,6 +131,22 @@ pub const GRIP: f32 = 24.0;
 /// page. HTML/app cards keep the strip exactly as before.
 pub fn grip_para(tipo: &str) -> f32 {
     if tipo == "web" { 0.0 } else { GRIP }
+}
+
+/// 0.6.9: is a plugin overlay (web page, HTML face, app card) shown
+/// on screen? Only when its desktop shows AND the desktop is not
+/// being edited. In edit mode every overlay hides behind the native
+/// card's marker ("Editando el escritorio: sal de edición para
+/// usarlo") with no exception — focused, panel open, just used, any
+/// monitor — so the editor layer and its bottom bar are always on
+/// top. Hiding the window does not destroy or navigate anything:
+/// the WebView2 page, session and scroll survive untouched and the
+/// content comes back on leaving edit mode. (0.6.8 kept the overlay
+/// visible click-through; the focused web card, whose z-order sink
+/// the typing pause skipped, stayed above the raised editor layer
+/// while the unfocused ones sank behind it — Tony's screenshot.)
+fn overlay_mostrado(visible: bool, editando: bool) -> bool {
+    visible && !editando
 }
 
 /// 0.6.1: browser arguments for the single shared WebView2 environment.
@@ -488,7 +508,8 @@ pub struct Desired {
     /// so activating the overlay cannot raise the full-screen layer.
     pub owner: HWND,
     pub visible: bool,
-    /// ft.14: desktop edit mode — overlay visible but click-through.
+    /// Desktop edit mode: overlay hidden behind the native marker
+    /// (0.6.9; ft.14 kept it visible click-through).
     pub editando: bool,
     /// DPI scale of that desktop, to size the web control bar.
     pub scale: f32,
@@ -1793,14 +1814,24 @@ impl PluginHost {
     /// them runs on the same thread that pumps the page's keyboard
     /// messages, and a blocked pump batches keystrokes into whole
     /// words appearing at once.
+    ///
+    /// 0.6.9: the pause only applies OUTSIDE desktop edit mode. A
+    /// card being edited never counts as focused, so entering the
+    /// editor clears the pause at once (animation and sink resume)
+    /// even before the foreground transfer in `sync` lands.
     pub fn web_enfocado(&self) -> bool {
-        if !self.views.iter().any(|v| v.page.is_some() && v.visible) {
+        if !self
+            .views
+            .iter()
+            .any(|v| v.page.is_some() && overlay_mostrado(v.visible, v.editando))
+        {
             return false;
         }
         // SAFETY: read-only foreground query.
         let frente = unsafe { GetForegroundWindow() };
         self.views.iter().any(|v| {
             v.page.is_some()
+                && !v.editando
                 && (v.hwnd == frente
                     || v.controles_web
                         .as_ref()
@@ -2137,8 +2168,12 @@ impl PluginHost {
         let mut claimed = vec![false; self.views.len()];
         // 0.6.8: while a web card has focus, no z-order sinking at
         // all (see `web_enfocado`); it resumes the sync after focus
-        // leaves. Counted for the diag line.
-        let enfocado = self.web_enfocado();
+        // leaves. Counted for the diag line. 0.6.9: never while
+        // editing — the desired state already says so before the
+        // per-view `editando` flags below catch up, and the editor
+        // must not inherit the typing pause for even one sync.
+        let enfocado =
+            !desired.iter().any(|want| want.editando) && self.web_enfocado();
         let mut sink_omitidos = 0u32;
         for want in desired {
             if !sellos.iter().any(|(id, _)| *id == want.plugin) {
@@ -2187,7 +2222,9 @@ impl PluginHost {
             // WebView2 hiccup) used to sit as an empty native card with
             // only the grip title (Tony's Aplicación selector). Show it
             // again and re-place; cheap IsWindowVisible per sync.
-            if want.visible && !unsafe { IsWindowVisible(view.hwnd).as_bool() } {
+            if overlay_mostrado(want.visible, want.editando)
+                && !unsafe { IsWindowVisible(view.hwnd).as_bool() }
+            {
                 norbanner_shell::log::line(&format!(
                     "plugin {}: overlay estaba oculto debiendo verse; mostrando",
                     view.plugin
@@ -2201,10 +2238,15 @@ impl PluginHost {
             }
             if view.editando != want.editando {
                 view.editando = want.editando;
-                // ft.14: in edit mode the overlay is click-through
-                // (transparent + noactivate) so native drag/resize/
-                // selection get every click while the content stays
-                // visible; leaving edit mode restores real input.
+                // 0.6.9: in edit mode the overlay hides behind the
+                // native card's marker — every plugin kind, focused
+                // or not, panel open or not (see `overlay_mostrado`).
+                // The click-through styles stay as ft.14 left them,
+                // so even a window something else re-shows cannot
+                // steal the editor's clicks; leaving edit mode
+                // restores real input and shows the same page again,
+                // never reloaded. The ⚙ popup hides with it through
+                // `layout_controles_web` (place, below).
                 // SAFETY: our own window.
                 unsafe {
                     let ex = GetWindowLongPtrW(view.hwnd, GWL_EXSTYLE);
@@ -2213,38 +2255,68 @@ impl PluginHost {
                     if nuevo != ex {
                         SetWindowLongPtrW(view.hwnd, GWL_EXSTYLE, nuevo);
                     }
+                    let _ = ShowWindow(
+                        view.hwnd,
+                        if overlay_mostrado(want.visible, want.editando) {
+                            SW_SHOWNOACTIVATE
+                        } else {
+                            SW_HIDE
+                        },
+                    );
+                    // Entering the editor with this card (or its ⚙
+                    // popup) in the foreground: hand the foreground
+                    // to the desktop layer being edited, so the
+                    // keyboard stops going to the hidden page and
+                    // `web_enfocado` clears for real, not just by
+                    // the edit-mode gate.
+                    if want.editando {
+                        let frente = GetForegroundWindow();
+                        if frente == view.hwnd
+                            || view
+                                .controles_web
+                                .as_ref()
+                                .is_some_and(|b| b.ventana == frente)
+                        {
+                            let _ = SetForegroundWindow(view.owner);
+                        }
+                    }
                 }
                 norbanner_shell::log::line(&format!(
                     "plugin {}: {}",
                     view.plugin,
                     if want.editando {
-                        "editando escritorio; overlay visible sin clics"
+                        "editando escritorio; overlay oculto tras el marcador"
                     } else {
                         "fuera de edicion; overlay interactivo"
                     }
                 ));
-                // 0.6.6: entering edit mode closes the settings
-                // panel (dragging/resizing the card with it open
-                // would fight the native drag); the ⚙ stays visible
-                // while editing so the card reads as a web widget.
-                // Outside edit mode the panel simply follows the
-                // card through `place`.
-                if want.editando && view.panel_abierto {
-                    view.panel_abierto = false;
-                    norbanner_shell::log::line(&format!(
-                        "plugin web {}/{}: panel cerrado al entrar en edicion",
-                        view.plugin, view.instancia
-                    ));
-                }
+                place(view);
+            }
+            // 0.6.6: edit mode closes the settings panel (dragging/
+            // resizing the card with it open would fight the native
+            // drag). 0.6.9: checked every sync, not just on entering,
+            // so a bridge request cannot reopen it over the editor;
+            // the ⚙ hides too — the marker names the card, and
+            // nothing of the widget may float over the editor.
+            // Outside edit mode the panel simply follows the card
+            // through `place`.
+            if want.editando && view.panel_abierto {
+                view.panel_abierto = false;
+                norbanner_shell::log::line(&format!(
+                    "plugin web {}/{}: panel cerrado al entrar en edicion",
+                    view.plugin, view.instancia
+                ));
                 place(view);
             }
             if view.visible != want.visible {
                 view.visible = want.visible;
-                // SAFETY: our own window.
+                // SAFETY: our own window. 0.6.9: a desktop becoming
+                // visible mid-edit must not resurrect the overlay
+                // over the marker.
                 unsafe {
                     let _ = ShowWindow(
                         view.hwnd,
-                        if want.visible {
+                        if overlay_mostrado(want.visible, want.editando) {
                             SW_SHOWNOACTIVATE
                         } else {
                             SW_HIDE
@@ -2292,7 +2364,10 @@ impl PluginHost {
                 refrescar_controles_web(view);
             }
             refrescar_controles_web(view);
-            if view.visible {
+            // 0.6.9: nothing to sink while editing — the overlay is
+            // hidden behind the marker, and sinking it in front of
+            // the raised editor layer is exactly the 0.6.8 bug.
+            if overlay_mostrado(view.visible, view.editando) {
                 if enfocado {
                     sink_omitidos += 1;
                 } else {
@@ -2310,7 +2385,8 @@ impl PluginHost {
             if let Some(b) = &view.controles_web {
                 // SAFETY: read-only visibility query on our own popup.
                 let mostrada = unsafe { IsWindowVisible(b.ventana).as_bool() };
-                let esperada = view.visible && boton_mostrado(view);
+                let esperada =
+                    overlay_mostrado(view.visible, view.editando) && boton_mostrado(view);
                 if mostrada != esperada {
                     norbanner_shell::log::line(&format!(
                         "plugin web {}/{}: boton/panel {} debiendo {}; recolocando",
@@ -4244,21 +4320,24 @@ fn layout_controles_web(view: &mut View) {
         // sin la región dentada de la 0.6.4. Se reafirma en cada
         // layout por si el tema cambió el color del borde.
         esquinas_dwm(b.ventana);
+        // 0.6.9: the ⚙/panel popup hides while editing too — the
+        // marker is the whole card then, and no widget surface may
+        // sit over the editor layer or its bar.
         let _ = ShowWindow(
             b.ventana,
-            if view.visible && mostrado {
+            if overlay_mostrado(view.visible, view.editando) && mostrado {
                 SW_SHOWNOACTIVATE
             } else {
                 SW_HIDE
             },
         );
-        if view.visible && mostrado {
+        if overlay_mostrado(view.visible, view.editando) && mostrado {
             // 0.6.5: único repintado del fondo, y solo cuando la
             // firma de layout cambió (arriba); quieto, no repinta.
             let _ = InvalidateRect(Some(b.ventana), None, true);
         }
     }
-    if view.visible
+    if overlay_mostrado(view.visible, view.editando)
         && mostrado
         && let Some(b) = &mut view.controles_web
         && !b.anunciado
@@ -5256,6 +5335,18 @@ mod tests {
         assert!(boton_config_mostrado(false, false, false, true, false));
         assert!(boton_config_mostrado(false, false, false, false, true));
         assert!(boton_config_mostrado(false, true, false, false, false));
+    }
+
+    #[test]
+    fn overlay_oculto_en_edicion_sin_excepcion() {
+        // 0.6.9: shown only on a shown desktop outside edit mode.
+        // Editing hides web/HTML/app overlays behind the marker
+        // whether or not the card had focus or its panel open (the
+        // 0.6.8 screenshot: focused card over the editor bar).
+        assert!(overlay_mostrado(true, false));
+        assert!(!overlay_mostrado(true, true));
+        assert!(!overlay_mostrado(false, false));
+        assert!(!overlay_mostrado(false, true));
     }
 
     #[test]

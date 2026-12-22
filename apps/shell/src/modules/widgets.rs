@@ -1149,9 +1149,9 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
 /// the widget); since 0.6.8 a web card has no strip at all (Tony: no
 /// red dot + "Página web" band over the page), the page fills the
 /// whole card and it moves from edit mode. The WebView2 overlay
-/// covers the rest, visible but click-through while editing (ft.14);
-/// this native text only shows if the overlay cannot paint, and it
-/// names the plugin itself, never a generic 'Plugin web'.
+/// covers the rest; while editing it hides (0.6.9) and this native
+/// marker is the card — it names the plugin itself, never a generic
+/// 'Plugin web'.
 fn plugin_card(
     ui: &mut Ui,
     widget: &Widget,

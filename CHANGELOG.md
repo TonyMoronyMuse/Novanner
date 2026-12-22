@@ -6,6 +6,43 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.6.9] — Novanner by TonyMorony
+
+### Español
+
+- **El editor tapa los widgets, como debe ser**: al entrar a editar
+  el escritorio, todos los widgets web, HTML y de Aplicación se
+  esconden tras su marcador «Página web / Editando el escritorio:
+  sal de edición para usarlo», sin excepción — también el que
+  acabas de usar o tiene el foco, y también con el panel ⚙ abierto
+  (se cierra al entrar). En la 0.6.8 el widget web enfocado se
+  quedaba vivo por encima de la barra inferior del editor mientras
+  el otro sí mostraba su marcador: la pausa de hundido que hace
+  fluida la escritura no debe aplicar dentro del editor, y ya no
+  aplica. La barra del editor queda siempre encima de cualquier
+  widget. Al salir de edición el contenido vuelve tal cual, sin
+  recargar la página ni perder sesión o scroll, y arrastrar y
+  redimensionar las tarjetas sigue funcionando con el marcador
+  siguiendo el arrastre. La escritura fluida de la 0.6.8 no se
+  toca fuera del editor.
+
+### English
+
+- **The editor covers the widgets, as it should**: entering
+  desktop edit mode hides every web, HTML and app widget behind
+  its "Página web / Editando el escritorio: sal de edición para
+  usarlo" marker, with no exception — including the one you just
+  used or that has focus, and with the ⚙ panel open (it closes on
+  entering). In 0.6.8 the focused web widget stayed live above the
+  editor's bottom bar while the other one showed its marker: the
+  sink pause that makes typing fluid must not apply inside the
+  editor, and no longer does. The editor bar always stays above
+  any widget. Leaving edit mode brings the content back exactly
+  as it was, with no page reload and no lost session or scroll,
+  and dragging/resizing cards keeps working with the marker
+  following the drag. The 0.6.8 fluid typing is untouched outside
+  the editor.
+
 ## [0.6.8] — Novanner by TonyMorony
 
 ### Español

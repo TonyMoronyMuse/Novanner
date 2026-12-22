@@ -1030,9 +1030,10 @@ impl App {
 
     /// Fork ft TonyMorony: keeps the plugin WebView2 overlays over their
     /// cards (below the native grip strip; since 0.6.8 a web card has
-    /// no strip and its page fills the whole card). ft.14: while
-    /// editing they stay visible but click-through (content shows,
-    /// native drag/resize take the clicks); hidden only while covered.
+    /// no strip and its page fills the whole card). 0.6.9: while
+    /// editing every overlay hides behind its native marker (focused
+    /// or not), so the editor layer and bar stay on top and native
+    /// drag/resize take the clicks; hidden while covered too.
     pub(super) fn sync_plugins(&mut self) {
         self.asignar_instancias();
         // 0.6.8: plugin id -> tipo, for the grip-strip rule

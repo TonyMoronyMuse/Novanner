@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.6.9: widgets web/HTML/Aplicacion ocultos tras su marcador en el editor (el enfocado ya no tapa la barra).
 ; 0.6.8: sin franja «Pagina web» (la pagina ocupa toda la tarjeta) + escritura fluida en widgets web.
 ; 0.6.7: tamano configurable del boton + fuente Rubik de Novanner en el panel web.
 ; 0.6.6: boton de configuracion + panel estilizado en el widget web (fuera hamburguesa y barra).
@@ -36,15 +37,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.6.8"
+!define VERSION "0.6.9"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.6.8_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.6.9_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.6.8.0"
+VIProductVersion "0.6.9.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
