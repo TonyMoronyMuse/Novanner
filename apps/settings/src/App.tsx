@@ -4,8 +4,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
+  editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, listarMenuEscritorio, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type EntradaExterna, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, NovaDialog, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -22,7 +22,7 @@ import { Desinstalar } from "./Desinstalar";
 import { RendimientoPage } from "./RendimientoExtra";
 import { Gaming } from "./Gaming";
 import { SubTabs, TARGET_SUBTAB, type SubTab } from "./SubTabs";
-import { MENU_GROUPS, MenuContextualCard } from "./MenuContextual";
+import { MENU_GROUPS, MenuContextualCard, externasListadas } from "./MenuContextual";
 import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "desinstalar" | "about";
@@ -227,6 +227,8 @@ export function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  // 0.7.8: entradas de Windows/otras apps en el clic derecho del escritorio.
+  const [menuExternas, setMenuExternas] = useState<EntradaExterna[]>([]);
   const [pluginPackage, setPluginPackage] = useState<PluginPackage | null>(null);
   const [pluginMessage, setPluginMessage] = useState<string | null>(null);
   const [pluginQuitando, setPluginQuitando] = useState<PluginInfo | null>(null);
@@ -257,6 +259,7 @@ export function App() {
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
     listPlugins().then(setPlugins).catch(() => setPlugins([]));
+    listarMenuEscritorio().then(setMenuExternas).catch(() => setMenuExternas([]));
     claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
   }, []);
 
@@ -628,6 +631,15 @@ export function App() {
         keywords: `menu contextual clic derecho right click ${entry.id} ${entry.es} ${entry.en}`,
       })),
     ]),
+    // 0.7.8: las entradas externas (Windows/otras apps) también
+    // se buscan, incluidas las apagadas que ya no se inventarían.
+    ...externasListadas(menuExternas, new Set(config?.menuOcultas ?? [])).map((entry) => ({
+      section: "desktop" as Section,
+      label: entry.label,
+      hint: `${t.contextMenu} · ${t.contextMenuExternal}`,
+      target: "menu-contextual",
+      keywords: `menu contextual clic derecho right click windows externa ${entry.id} ${entry.label}`,
+    })),
     // 0.7.7: las subpestañas también se buscan por su nombre.
     ...([
       ["wallpaper", "galeria", t.tabGallery], ["wallpaper", "animado", t.tabAnimated],
@@ -990,7 +1002,7 @@ export function App() {
       </Card>
       </> },
       { id: "menu", label: t.contextMenu, icon: "M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01", content: <>
-      <MenuContextualCard t={t} es={es} ocultas={config.menuOcultas}
+      <MenuContextualCard t={t} es={es} ocultas={config.menuOcultas} externas={menuExternas}
         onChange={(menuOcultas) => change({ menuOcultas })} />
       </> },
     ]),

@@ -117,6 +117,7 @@ impl App {
                     rect: cell_rect(work, cell_size, c, r),
                     selected: selected(&item.id),
                     folder: item.kind == desktop_items::Kind::Folder,
+                    overlay: false,
                 })
             })
             .collect();
@@ -152,10 +153,18 @@ impl App {
             group: DeskGroup,
             members: Vec<&'a desktop_items::DesktopItem>,
             cols: u32,
+            /// Place reserved in the layout. An auto-hide box only
+            /// ever reserves its tab (0.7.8), expanded or not, so
+            /// expanding it never moves it or anything else.
             size: (f32, f32),
+            /// Height when fully shown (the overlay's height).
+            full_h: f32,
             setting: FenceSetting,
             /// Drawn as its title only this frame.
             rolled: bool,
+            /// 0.7.8: auto-hide box expanded by hover, drawn as an
+            /// overlay above the other boxes and the widgets.
+            overlay: bool,
         }
         let groups: Vec<Group> = DESK_GROUPS
             .into_iter()
@@ -203,18 +212,27 @@ impl App {
                 // The user can stop a box at any number of rows (even with
                 // room to spare): 0 fits the content.
                 let shown_rows = if setting.rows > 0 { setting.rows } else { rows };
-                let h = if rolled {
+                let full_h =
+                    (fence_head + shown_rows as f32 * cell.1 + fence_pad).min(max_h);
+                // 0.7.8: una caja auto-ocultable reserva solo su
+                // pestaña en el layout, esté expandida o no; al
+                // expandirse se dibuja como overlay desde ese mismo
+                // sitio, sin empujar a las demás ni moverse ella.
+                let overlay = setting.auto_hide && !setting.collapsed && hovered;
+                let h = if rolled || setting.auto_hide {
                     fence_head
                 } else {
-                    (fence_head + shown_rows as f32 * cell.1 + fence_pad).min(max_h)
+                    full_h
                 };
                 Some(Group {
                     group,
                     members,
                     cols,
                     size: (w, h),
+                    full_h,
                     setting,
                     rolled,
+                    overlay,
                 })
             })
             .collect();
@@ -268,8 +286,24 @@ impl App {
         }
         let mut icons = Vec::new();
         let mut fences = Vec::new();
+        // 0.7.8: la expandida overlay va la última en ambas listas:
+        // se dibuja encima y gana el hit-test (que busca al revés).
+        let mut overlay_icons = Vec::new();
+        let mut overlay_fences = Vec::new();
         for (g, rect) in groups.iter().zip(rects) {
-            let Some(rect) = rect else { continue };
+            let Some(anchor) = rect else { continue };
+            // Mismo sitio que su pestaña colapsada, creciendo hacia
+            // abajo por encima de lo demás; sin overlay, su rect de
+            // siempre.
+            let rect = if g.overlay {
+                norbanner_core::geom::fence_overlay_rect(
+                    anchor,
+                    g.full_h,
+                    work.bottom() - fence_pad,
+                )
+            } else {
+                anchor
+            };
             if !g.rolled {
                 let view = Rect::new(
                     rect.x,
@@ -297,16 +331,22 @@ impl App {
                     if icon.y < view.y || icon.bottom() > view.bottom() {
                         continue;
                     }
-                    icons.push(DeskIcon {
+                    let desk_icon = DeskIcon {
                         id: item.id.clone(),
                         name: item.name.clone(),
                         rect: icon,
                         selected: selected(&item.id),
                         folder: item.kind == desktop_items::Kind::Folder,
-                    });
+                        overlay: g.overlay,
+                    };
+                    if g.overlay {
+                        overlay_icons.push(desk_icon);
+                    } else {
+                        icons.push(desk_icon);
+                    }
                 }
             }
-            fences.push(Fence {
+            let fence = Fence {
                 rect,
                 title: g.group.label_with(&self.config.desktop.group_names),
                 glyph: g.group.glyph(),
@@ -318,8 +358,16 @@ impl App {
                 background: g.setting.background.clone(),
                 locked: g.setting.locked,
                 auto_hide: g.setting.auto_hide,
-            });
+                overlay: g.overlay,
+            };
+            if g.overlay {
+                overlay_fences.push(fence);
+            } else {
+                fences.push(fence);
+            }
         }
+        icons.extend(overlay_icons);
+        fences.extend(overlay_fences);
         (icons, fences)
     }
 
@@ -335,6 +383,7 @@ impl App {
         let Some((key, _)) = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| widgets::fence_arrow_rect(*r, scale, hit_scale).contains(at.0, at.1))
             .cloned()
         else {
@@ -354,6 +403,7 @@ impl App {
         let Some((key, rect)) = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| {
                 r.contains(at.0, at.1)
                     && (at.1 < r.y + fence_head
@@ -382,9 +432,18 @@ impl App {
         {
             return true;
         }
-        // The bottom-right corner sizes it.
-        let resize =
-            at.0 > rect.right() - 22.0 * hit_scale && at.1 > rect.bottom() - 22.0 * hit_scale;
+        // The bottom-right corner sizes it (never an auto-hide box:
+        // its expanded corner is overlay, 0.7.8, and it has no
+        // resize handle drawn).
+        let auto_hide = self
+            .config
+            .desktop
+            .fences
+            .get(&key)
+            .is_some_and(|f| f.auto_hide);
+        let resize = !auto_hide
+            && at.0 > rect.right() - 22.0 * hit_scale
+            && at.1 > rect.bottom() - 22.0 * hit_scale;
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
@@ -493,6 +552,7 @@ impl App {
             let fence = self.desks[i]
                 .fences
                 .iter()
+                .rev()
                 .find(|(_, r)| r.contains(pointer.0, pointer.1))
                 .map(|(key, _)| key.clone());
             return (Vec::new(), Vec::new(), fence, fade);
@@ -746,6 +806,7 @@ impl App {
         let (id, r) = self.desks[i]
             .icons
             .iter()
+            .rev()
             .find(|(id, r)| r.contains(at.0, at.1) && !ids.contains(id))?;
         let item = self.desk_items.iter().find(|item| item.id == *id)?;
         if self.files_of(ids).is_empty() {
@@ -860,6 +921,7 @@ impl App {
             let fence = self.desks[i]
                 .fences
                 .iter()
+                .rev()
                 .find(|(_, r)| r.contains(at.0, at.1))
                 .map(|(key, _)| key.clone());
             if let Some(key) = fence {

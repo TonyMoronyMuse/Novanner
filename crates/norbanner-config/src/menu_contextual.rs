@@ -9,8 +9,17 @@
 //! visible, el comportamiento de siempre) y viajan en la exportación
 //! de configuración porque `shell.json` va entero.
 //!
-//! Las entradas de Windows (Abrir con, Enviar a, Nuevo, Pegar…) no
-//! están aquí: son de Windows y no se pueden apagar desde Novanner.
+//! Novanner 0.7.8: también se pueden apagar las entradas que
+//! Windows y otras aplicaciones agregan al clic derecho del
+//! escritorio (Abrir en Terminal, Open Git Bash here, Nuevo,
+//! Configuración de pantalla…). No están en el catálogo porque
+//! dependen de lo instalado: se inventarían en vivo del menú que
+//! Windows construye para el fondo del escritorio y cada una
+//! recibe un id dinámico `windows.<verbo-o-etiqueta>` (ver
+//! [`id_externa`]), que se guarda en el mismo `menuOcultas` y
+//! viaja en exportar/importar. Apagarla solo la oculta del menú
+//! que dibuja Novanner: no se toca ninguna clave del registro de
+//! terceros, así que en el Explorer original sigue saliendo.
 //! Tampoco las listas dinámicas (estilos, colores, fuentes,
 //! categorías, servidores de letra concretos): se apaga su submenú
 //! entero, no cada valor.
@@ -150,14 +159,78 @@ pub fn visible(ocultas: &[String], id: &str) -> bool {
     id.is_empty() || !ocultas.iter().any(|oculta| oculta == id)
 }
 
-/// Deja solo ids conocidos, sin repetidos y en orden de catálogo:
-/// lo que se guarda en `menuOcultas` tras cargar o importar.
+/// Deja solo ids conocidos, sin repetidos y en orden de catálogo
+/// (las externas dinámicas, detrás, ordenadas): lo que se guarda
+/// en `menuOcultas` tras cargar o importar.
 #[must_use]
 pub fn sanitizar(ocultas: &[String]) -> Vec<String> {
-    entradas()
+    let mut out: Vec<String> = entradas()
         .filter(|id| ocultas.iter().any(|oculta| oculta == id))
         .map(str::to_string)
-        .collect()
+        .collect();
+    let mut externas: Vec<&str> = ocultas
+        .iter()
+        .map(String::as_str)
+        .filter(|id| es_externa(id))
+        .collect();
+    externas.sort_unstable();
+    externas.dedup();
+    out.extend(externas.iter().map(|id| (*id).to_string()));
+    out
+}
+
+/// Prefijo de los ids dinámicos de entradas de Windows y de otras
+/// aplicaciones en el clic derecho del escritorio (0.7.8).
+pub const PREFIJO_EXTERNA: &str = "windows.";
+
+/// Si `id` es un id externo bien formado (`windows.<slug>`).
+#[must_use]
+pub fn es_externa(id: &str) -> bool {
+    id.strip_prefix(PREFIJO_EXTERNA).is_some_and(|slug| {
+        !slug.is_empty()
+            && slug.len() <= 80
+            && !slug.starts_with('-')
+            && !slug.ends_with('-')
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+/// El id dinámico de una entrada externa: `windows.` + el verbo
+/// canónico que Windows da para el comando (`GCS_VERBW`, estable
+/// entre idiomas: `new`, `display`, `personalize`…) o, si la
+/// extensión no da verbo, su etiqueta visible. `None` si ni el
+/// verbo ni la etiqueta dejan un slug utilizable. La shell (al
+/// dibujar el menú) y Configuración (al inventariar) derivan el
+/// id con esta misma función, así que coinciden siempre.
+#[must_use]
+pub fn id_externa(verbo: &str, etiqueta: &str) -> Option<String> {
+    let slug = slugificar(verbo);
+    let slug = if slug.is_empty() {
+        slugificar(etiqueta)
+    } else {
+        slug
+    };
+    (!slug.is_empty()).then(|| format!("{PREFIJO_EXTERNA}{slug}"))
+}
+
+/// Minúsculas ASCII con guiones: lo demás se pliega a `-` (los
+/// acentos se pierden: «Configuración» → `configuraci-n`, feo pero
+/// estable y único en la práctica; el verbo manda cuando existe).
+fn slugificar(texto: &str) -> String {
+    let mut out = String::new();
+    for c in texto.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.len() >= 80 {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_string()
 }
 
 #[cfg(test)]
@@ -209,5 +282,54 @@ mod tests {
             "orden de catálogo, sin repetidas ni desconocidas"
         );
         assert!(sanitizar(&[]).is_empty());
+    }
+
+    #[test]
+    fn externas_id_por_verbo_o_etiqueta_y_sanitizar_las_conserva() {
+        // El verbo canónico manda (estable entre idiomas).
+        assert_eq!(id_externa("New", "Nuevo").as_deref(), Some("windows.new"));
+        assert_eq!(
+            id_externa("Display", "Configuración de pantalla").as_deref(),
+            Some("windows.display")
+        );
+        assert_eq!(
+            id_externa("Personalize", "Personalizar").as_deref(),
+            Some("windows.personalize")
+        );
+        // Sin verbo, la etiqueta visible.
+        assert_eq!(
+            id_externa("", "Open Git Bash here").as_deref(),
+            Some("windows.open-git-bash-here")
+        );
+        assert_eq!(
+            id_externa("", "Open with Visual Studio").as_deref(),
+            Some("windows.open-with-visual-studio")
+        );
+        assert_eq!(id_externa("", "WizTree").as_deref(), Some("windows.wiztree"));
+        assert_eq!(id_externa("", "  ").as_deref(), None);
+        assert_eq!(id_externa("...", "").as_deref(), None);
+        // Bien formadas sí, inventadas no.
+        assert!(es_externa("windows.open-git-bash-here"));
+        assert!(!es_externa("windows."));
+        assert!(!es_externa("windows.Con Mayúsculas"));
+        assert!(!es_externa("windows.-mal"));
+        assert!(!es_externa("escritorio.editar"));
+        // Sanitizar: catálogo primero, externas detrás sin repetir;
+        // una externa de una app ya desinstalada se conserva (si
+        // vuelve, sigue apagada; y se puede reactivar).
+        let ocultas = vec![
+            "windows.wiztree".to_string(),
+            "widget.quitar".to_string(),
+            "windows.wiztree".to_string(),
+            "windows.mal formado".to_string(),
+            "windows.new".to_string(),
+        ];
+        assert_eq!(
+            sanitizar(&ocultas),
+            ["widget.quitar", "windows.new", "windows.wiztree"]
+        );
+        // visible() ya las respeta por id exacto.
+        assert!(!visible(&ocultas, "windows.wiztree"));
+        assert!(visible(&ocultas, "windows.nvidia-app"));
     }
 }

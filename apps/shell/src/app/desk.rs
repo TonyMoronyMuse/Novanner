@@ -988,6 +988,10 @@ impl App {
                 .iter()
                 .map(|fence| (fence.key.to_string(), fence.rect))
                 .collect();
+            desk.overlay_fence = fences
+                .iter()
+                .find(|fence| fence.overlay)
+                .map(|fence| (fence.key.to_string(), fence.rect));
             if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
             }
@@ -1370,12 +1374,14 @@ impl App {
             let fence_before = desk.pointer.and_then(|(x, y)| {
                 desk.fences
                     .iter()
+                    .rev()
                     .find(|(_, r)| r.contains(x, y))
                     .map(|(key, _)| key.clone())
             });
             let fence_after = logical.and_then(|(x, y)| {
                 desk.fences
                     .iter()
+                    .rev()
                     .find(|(_, r)| r.contains(x, y))
                     .map(|(key, _)| key.clone())
             });
@@ -1391,11 +1397,16 @@ impl App {
             .then(|| {
                 self.desks.iter().find_map(|desk| {
                     let (x, y) = desk.pointer?;
-                    if desk.placed.iter().any(|(_, r)| r.contains(x, y)) {
+                    let in_overlay = desk
+                        .overlay_fence
+                        .as_ref()
+                        .is_some_and(|(_, r)| r.contains(x, y));
+                    if !in_overlay && desk.placed.iter().any(|(_, r)| r.contains(x, y)) {
                         return None;
                     }
                     desk.icons
                         .iter()
+                        .rev()
                         .find(|(_, r)| r.contains(x, y))
                         .map(|(id, _)| id.clone())
                 })
@@ -1427,12 +1438,14 @@ impl App {
             self.desks[i]
                 .fences
                 .iter()
+                .rev()
                 .find(|(_, r)| r.contains(px, py))
                 .map(|(key, _)| key.clone())
         });
         let fence_after = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| r.contains(lx, ly))
             .map(|(key, _)| key.clone());
         if fence_before != fence_after {
@@ -1601,6 +1614,29 @@ impl App {
         if self.press_fence_arrow(i, (lx, ly)) {
             return;
         }
+        // 0.7.8: la categoría auto-ocultable expandida es overlay
+        // encima de los widgets: el clic dentro es suyo (título,
+        // icono o nada), nunca del widget que tapa.
+        if !self.desk_editing
+            && self.desks[i]
+                .overlay_fence
+                .as_ref()
+                .is_some_and(|(_, r)| r.contains(lx, ly))
+        {
+            if self.press_fence(i, (lx, ly)) {
+                return;
+            }
+            let icon = self.desks[i]
+                .icons
+                .iter()
+                .rev()
+                .find(|(_, r)| r.contains(lx, ly))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = icon {
+                self.press_icon(i, id, (lx, ly));
+            }
+            return;
+        }
         // On the inspector's colours: picked from the press on.
         let colour = self.desks[i]
             .hits
@@ -1676,6 +1712,7 @@ impl App {
             let icon = self.desks[i]
                 .icons
                 .iter()
+                .rev()
                 .find(|(_, r)| r.contains(lx, ly))
                 .map(|(id, _)| id.clone());
             match icon {
@@ -1799,6 +1836,7 @@ impl App {
         let Some((key, _)) = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| r.contains(lx, ly))
             .cloned()
         else {
@@ -1815,12 +1853,22 @@ impl App {
     /// the pointer, or the desktop's own.
     fn desk_menu(&mut self, i: usize, lx: f32, ly: f32, x: i32, y: i32) {
         let at = (self.desks[i].rect.left + x, self.desks[i].rect.top + y);
-        let widget = self.desks[i]
-            .placed
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly))
-            .map(|(w, _)| *w);
+        // 0.7.8: la categoría expandida overlay gana el clic
+        // derecho a los widgets que tapa.
+        let in_overlay = self.desks[i]
+            .overlay_fence
+            .as_ref()
+            .is_some_and(|(_, r)| r.contains(lx, ly));
+        let widget = (!in_overlay)
+            .then(|| {
+                self.desks[i]
+                    .placed
+                    .iter()
+                    .rev()
+                    .find(|(_, r)| r.contains(lx, ly))
+                    .map(|(w, _)| *w)
+            })
+            .flatten();
         if let Some(widget) = widget {
             return self.widget_menu(i, widget, at);
         }
@@ -1829,6 +1877,7 @@ impl App {
         let fence_title = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| r.contains(lx, ly) && ly < r.y + 40.0)
             .map(|(key, _)| key.clone());
         if let Some(key) = fence_title {
@@ -1837,6 +1886,7 @@ impl App {
         let icon = self.desks[i]
             .icons
             .iter()
+            .rev()
             .find(|(_, r)| r.contains(lx, ly))
             .map(|(id, _)| id.clone());
         if let Some(id) = icon {
@@ -1849,6 +1899,7 @@ impl App {
         let fence = self.desks[i]
             .fences
             .iter()
+            .rev()
             .find(|(_, r)| r.contains(lx, ly))
             .map(|(key, _)| key.clone());
         if let Some(key) = fence {

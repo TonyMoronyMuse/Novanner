@@ -527,6 +527,7 @@ fn glass_widgets() -> Result<()> {
             rect: Rect::new(x, 360.0, 117.0, 134.0),
             folder: true,
             selected: false,
+            overlay: false,
         })
         .collect();
     let mut config = norbanner_config::Config::default();
@@ -1007,6 +1008,7 @@ fn desktop() -> Result<()> {
             ),
             folder: true,
             selected: false,
+            overlay: false,
         })
         .collect();
     let mut hits = Vec::new();

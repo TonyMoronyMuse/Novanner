@@ -183,6 +183,54 @@ pub fn thumbnail_panel_width(
     pad_medium * 2.0 + pad_medium + thumb_w + spacing_medium + close_side + pad_small
 }
 
+/// Novanner 0.7.8: rect de una caja de categoría auto-ocultable
+/// expandida como overlay. La caja participa en el layout solo con
+/// su pestaña colapsada (`anchor`, solo el título): las demás
+/// cajas y los widgets se colocan como si estuviera colapsada y
+/// nada se mueve al expandirse. Al pasar el ratón, la expandida se
+/// dibuja encima de todo desde el mismo sitio (mismo x, y y ancho)
+/// creciendo hacia abajo hasta `full_h`, sin pasar de
+/// `bottom_limit` (si no cabe, se recorta y su contenido hace
+/// scroll, como ya hacía una caja alta). Al colapsar vuelve a ser
+/// exactamente `anchor`.
+#[must_use]
+pub fn fence_overlay_rect(anchor: Rect, full_h: f32, bottom_limit: f32) -> Rect {
+    let h = full_h
+        .max(anchor.h)
+        .min((bottom_limit - anchor.y).max(anchor.h));
+    Rect::new(anchor.x, anchor.y, anchor.w, h)
+}
+
+#[cfg(test)]
+mod fence_overlay_tests {
+    use super::*;
+
+    #[test]
+    fn expandida_mismo_sitio_solo_crece_hacia_abajo() {
+        // Pestaña colapsada arriba; expandida: mismo x/y/ancho.
+        let anchor = Rect::new(100.0, 50.0, 300.0, 38.0);
+        let open = fence_overlay_rect(anchor, 420.0, 1000.0);
+        assert_eq!((open.x, open.y, open.w), (anchor.x, anchor.y, anchor.w));
+        assert_eq!(open.h, 420.0);
+        // Colapsar = volver al ancla exacta.
+        assert_eq!(fence_overlay_rect(anchor, anchor.h, 1000.0), anchor);
+    }
+
+    #[test]
+    fn expandida_no_se_sale_por_abajo_ni_encoge() {
+        // Ancla cerca del borde inferior: se recorta al límite,
+        // sin mover la pestaña de sitio.
+        let anchor = Rect::new(100.0, 900.0, 300.0, 38.0);
+        let open = fence_overlay_rect(anchor, 420.0, 1000.0);
+        assert_eq!((open.x, open.y), (100.0, 900.0));
+        assert_eq!(open.bottom(), 1000.0);
+        // Un full_h menor que el título nunca encoge la pestaña.
+        assert_eq!(fence_overlay_rect(anchor, 10.0, 1000.0).h, anchor.h);
+        // Ni un límite por encima del ancla.
+        assert_eq!(fence_overlay_rect(anchor, 420.0, 800.0).h, anchor.h);
+    }
+}
+
 #[cfg(test)]
 mod window_row_tests {
     use super::*;

@@ -262,6 +262,12 @@ export const clearWallpaper = async () => {
 };
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
+/** 0.7.8: an entry Windows or another app adds to the desktop
+ * right-click menu, inventoried live; `id` is its dynamic
+ * `windows.…` id in `menuOcultas`. */
+export interface EntradaExterna { id: string; label: string }
+export const listarMenuEscritorio = () =>
+  invoke<EntradaExterna[]>("listar_menu_escritorio");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
 export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
 export const getAutostart = () => invoke<boolean>("get_autostart");

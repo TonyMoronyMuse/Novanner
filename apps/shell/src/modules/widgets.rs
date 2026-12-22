@@ -101,6 +101,11 @@ pub struct Fence {
     pub locked: bool,
     /// Rolls up unless hovered.
     pub auto_hide: bool,
+    /// 0.7.8: an auto-hide box expanded by hover. Its rect grows
+    /// from its collapsed tab's place as an overlay: drawn after
+    /// the widgets (above them and the other boxes), while the
+    /// layout only ever reserved the tab, so nothing else moves.
+    pub overlay: bool,
 }
 
 /// What the desktop draws under its widgets: the items, their category
@@ -141,6 +146,9 @@ pub struct DeskIcon {
     pub selected: bool,
     /// A folder: drawn in the theme's colours when the user wants.
     pub folder: bool,
+    /// 0.7.8: inside the expanded auto-hide overlay box: drawn
+    /// with it, above the widgets.
+    pub overlay: bool,
 }
 
 /// Grid widgets snap to while moved or resized, in logical pixels.
@@ -305,7 +313,9 @@ pub fn draw(
         wallpaper(ui, bounds);
     }
     let dragging = extras.dragged.is_some();
-    for fence in extras.fences {
+    // 0.7.8: la caja auto-ocultable expandida es overlay: se
+    // dibuja al final, encima de las demás cajas y los widgets.
+    for fence in extras.fences.iter().filter(|f| !f.overlay) {
         draw_fence(ui, fence, bounds, extras.palettes);
         if dragging {
             // Every box takes items; the one under the pointer glows.
@@ -340,7 +350,7 @@ pub fn draw(
     let icon_scale_factor = icon_scale(ui.config.desktop.icon_size_px());
     // Items staying put first, then the dragged ones above them.
     for (i, icon) in desk_icons.iter().enumerate() {
-        if !moving.contains(&i) {
+        if !moving.contains(&i) && !icon.overlay {
             desk_icon(ui, icon, icon.rect, amount(&icon.id));
         }
     }
@@ -435,6 +445,33 @@ pub fn draw(
             if view.editing {
                 handles(ui, date, view.focus == Some(i));
             }
+        }
+    }
+    // 0.7.8: overlay de la categoría auto-ocultable expandida,
+    // encima de widgets y demás cajas, desde su pestaña de siempre.
+    for fence in extras.fences.iter().filter(|f| f.overlay) {
+        draw_fence(ui, fence, bounds, extras.palettes);
+        if dragging {
+            let target = extras.drop_fence == Some(fence.key);
+            let f = extras.drop_fade;
+            let (glow, fill) = if target { (0.65, 0.16) } else { (0.22, 0.04) };
+            let scale = category_scale(ui.config.desktop.icon_size_px());
+            ui.p.glow(
+                fence.rect,
+                18.0 * scale,
+                ui.pal.primary.with_alpha(glow * f),
+                (if target { 16.0 } else { 8.0 }) * scale,
+            );
+            ui.p.rect(
+                fence.rect,
+                18.0 * scale,
+                ui.pal.primary.with_alpha(fill * f),
+            );
+        }
+    }
+    for (i, icon) in desk_icons.iter().enumerate() {
+        if icon.overlay && !moving.contains(&i) {
+            desk_icon(ui, icon, icon.rect, amount(&icon.id));
         }
     }
     if view.editing {
@@ -659,10 +696,16 @@ pub fn draw_region(
         if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
             wallpaper(ui, bounds);
         }
-        for fence in fences.iter().filter(|f| rects_overlap(&f.rect, &region)) {
+        for fence in fences
+            .iter()
+            .filter(|f| !f.overlay && rects_overlap(&f.rect, &region))
+        {
             draw_fence(ui, fence, bounds, palettes);
         }
-        for icon in icons.iter().filter(|i| rects_overlap(&i.rect, &region)) {
+        for icon in icons
+            .iter()
+            .filter(|i| !i.overlay && rects_overlap(&i.rect, &region))
+        {
             // The hovered icon keeps its hover amount, as the whole
             // layer would draw it.
             let amount = match hover {
@@ -703,6 +746,24 @@ pub fn draw_region(
                 palettes,
                 plugins,
             );
+        }
+        // 0.7.8: el overlay expandido, encima también al redibujar
+        // solo una región.
+        for fence in fences
+            .iter()
+            .filter(|f| f.overlay && rects_overlap(&f.rect, &region))
+        {
+            draw_fence(ui, fence, bounds, palettes);
+        }
+        for icon in icons
+            .iter()
+            .filter(|i| i.overlay && rects_overlap(&i.rect, &region))
+        {
+            let amount = match hover {
+                Some((id, amount)) if id == icon.id => amount,
+                _ => 0.0,
+            };
+            desk_icon(ui, icon, icon.rect, amount);
         }
         ui.p.unclip();
     }

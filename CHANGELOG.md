@@ -6,6 +6,64 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.8] — Novanner by TonyMorony
+
+### Español
+
+- **Menú contextual: las desactivadas bajan al final**: en
+  **Escritorio › Menú contextual**, las entradas apagadas se van
+  hasta abajo de su grupo (Escritorio, Widgets, Barra…), para
+  que arriba queden solo las activas en su orden de siempre. Al
+  reactivar una, vuelve sola a su sitio original. Es solo el
+  orden de la lista de Configuración: lo guardado y el menú de
+  clic derecho no cambian, y el buscador sigue encontrando cada
+  entrada.
+- **También las entradas de Windows y otras aplicaciones**: al
+  final de **Escritorio › Menú contextual** van ahora las que
+  Windows y otras apps agregan al clic derecho del escritorio
+  (Abrir en Terminal, Open with Visual Studio, Open Git GUI/Bash
+  here, WizTree, NVIDIA App, Nuevo, Configuración de pantalla,
+  Personalizar…), inventariadas en vivo según lo que tengas
+  instalado, con su interruptor igual que las propias: apagadas
+  bajan al final de su grupo, se encuentran en el buscador y
+  viajan en exportar/importar. Apagar una solo la oculta del menú
+  que dibuja Novanner, sin borrar ni tocar claves del registro
+  de esas aplicaciones: en el Explorer original sigue saliendo,
+  y al reactivarla vuelve tal cual.
+- **Categorías auto-ocultables sin saltos**: al pasar el ratón
+  sobre una categoría con auto-ocultar, se expande en su mismo
+  sitio, por encima de las demás categorías y de los widgets,
+  sin mover ninguna pestaña ni empujar el resto; al apartar el
+  ratón se colapsa y vuelve a su pestaña de siempre.
+
+### English
+
+- **Context menu: switched-off entries sink to the bottom**:
+  under **Desktop › Context menu**, entries you turned off move
+  to the end of their group (Desktop, Widgets, Bar…), so the
+  ones still on stay on top in their usual order. Turning one
+  back on returns it to its original place. This only changes
+  the order of the Settings list: what is saved and the actual
+  right-click menu are unchanged, and search still finds every
+  entry.
+- **Windows' and other apps' entries too**: at the end of
+  **Desktop › Context menu** are now the entries Windows and
+  other apps add to the desktop right-click menu (Open in
+  Terminal, Open with Visual Studio, Open Git GUI/Bash here,
+  WizTree, NVIDIA App, New, Display settings, Personalize…),
+  inventoried live from what you have installed, each with its
+  own switch like Novanner's: switched-off ones sink to the end
+  of their group, search finds them, and they travel in settings
+  export/import. Turning one off only hides it from the menu
+  Novanner draws, without deleting or touching those apps'
+  registry entries: it still shows in the original Explorer, and
+  turning it back on restores it as it was.
+- **Auto-hide categories without jumping**: hovering a category
+  with auto-hide expands it in its very place, above the other
+  categories and the widgets, without moving any tab or pushing
+  anything else; moving the pointer away collapses it back to
+  its usual tab.
+
 ## [0.7.7] — Novanner by TonyMorony
 
 ### Español

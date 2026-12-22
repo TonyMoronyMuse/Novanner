@@ -1,4 +1,5 @@
 import { Card, Row, Toggle } from "./controls";
+import type { EntradaExterna } from "./config";
 import type { Texts } from "./i18n";
 
 /** 0.7.7: menú contextual configurable (Configuración › Escritorio
@@ -10,10 +11,17 @@ import type { Texts } from "./i18n";
  * crates/norbanner-config/src/menu_contextual.rs (mismos ids,
  * mismo orden; un test los compara). Las etiquetas van en
  * español/inglés inline, como Gaming/Rendimiento; el resto de
- * idiomas cae al inglés. Las entradas de Windows (Abrir con,
- * Enviar a, Nuevo, Pegar…) no se pueden apagar desde aquí, ni los
- * valores dinámicos (estilos, colores, fuentes, categorías…):
- * se apaga su submenú entero. */
+ * idiomas cae al inglés. Los valores dinámicos (estilos, colores,
+ * fuentes, categorías…) no van uno a uno: se apaga su submenú
+ * entero.
+ *
+ * 0.7.8: al final, un grupo más con las entradas que Windows y
+ * otras aplicaciones agregan al clic derecho del escritorio,
+ * inventariadas en vivo (`listar_menu_escritorio`, ids dinámicos
+ * `windows.…` en el mismo `menuOcultas`). Apagar una solo la
+ * oculta del menú que dibuja Novanner; no se toca el registro de
+ * terceros. Las desactivadas bajan al final de su grupo (también
+ * en este) y al reactivar vuelven a su sitio. */
 
 export interface MenuEntry {
   id: string;
@@ -146,20 +154,59 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
 ];
 
-export function MenuContextualCard({ t, es, ocultas, onChange }: {
+/** 0.7.8: orden de presentación dentro de cada grupo/contexto:
+ * las activas arriba en su orden original y las desactivadas al
+ * final de su grupo, también en orden original (partición
+ * estable). Solo cambia cómo se lista la tarjeta: ni la
+ * persistencia `menuOcultas` ni el menú real se tocan, y al
+ * reactivar una entrada vuelve sola a su sitio original. */
+export function ordenarEntradasMenu(entries: MenuEntry[], ocultas: ReadonlySet<string>): MenuEntry[] {
+  return [
+    ...entries.filter((entry) => !ocultas.has(entry.id)),
+    ...entries.filter((entry) => ocultas.has(entry.id)),
+  ];
+}
+
+/** 0.7.8: las externas que se listan: el inventario en vivo más
+ * las apagadas que ya no aparecen en él (app desinstalada o
+ * inventario fallido), con su slug como etiqueta, para poder
+ * reactivarlas. En orden de inventario; las huérfanas detrás. */
+export function externasListadas(
+  externas: EntradaExterna[],
+  ocultas: ReadonlySet<string>,
+): EntradaExterna[] {
+  const conocidas = new Set(externas.map((entry) => entry.id));
+  const huerfanas = [...ocultas]
+    .filter((id) => id.startsWith("windows.") && !conocidas.has(id))
+    .sort()
+    .map((id) => ({ id, label: id.slice("windows.".length).replaceAll("-", " ") }));
+  return [...externas, ...huerfanas];
+}
+
+export function MenuContextualCard({ t, es, ocultas, externas, onChange }: {
   t: Texts;
   es: boolean;
   /** Entradas apagadas (`menuOcultas`); ausente = todo visible. */
   ocultas?: string[];
+  /** 0.7.8: entradas de Windows/otras apps inventariadas en vivo. */
+  externas?: EntradaExterna[];
   onChange: (ocultas: string[]) => void;
 }) {
   const hidden = new Set(ocultas ?? []);
+  const externasGrupo = externasListadas(externas ?? [], hidden);
   const toggle = (id: string, visible: boolean) => {
     const next = new Set(hidden);
     if (visible) next.delete(id); else next.add(id);
-    // En orden de catálogo, como lo sanea la shell al guardar.
-    onChange(MENU_GROUPS.flatMap((group) => group.entries.map((entry) => entry.id))
-      .filter((known) => next.has(known)));
+    // En orden de catálogo y luego externas, como lo sanea la
+    // shell al guardar; ningún id apagado se pierde al tocar otro.
+    const conocidas = [
+      ...MENU_GROUPS.flatMap((group) => group.entries.map((entry) => entry.id)),
+      ...externasGrupo.map((entry) => entry.id),
+    ];
+    onChange([
+      ...conocidas.filter((known) => next.has(known)),
+      ...[...next].filter((id) => !conocidas.includes(id)),
+    ]);
   };
   return (
     <Card id="menu-contextual" title={t.contextMenu} hint={t.contextMenuHint}>
@@ -174,7 +221,7 @@ export function MenuContextualCard({ t, es, ocultas, onChange }: {
       {MENU_GROUPS.map((group) => (
         <div key={group.id} className="menu-group">
           <h3 className="menu-group-title">{es ? group.es : group.en}</h3>
-          {group.entries.map((entry) => {
+          {ordenarEntradasMenu(group.entries, hidden).map((entry) => {
             const label = es ? entry.es : entry.en;
             return (
               <Row key={entry.id} label={label}>
@@ -185,6 +232,20 @@ export function MenuContextualCard({ t, es, ocultas, onChange }: {
           })}
         </div>
       ))}
+      {externasGrupo.length > 0 ? (
+        <div className="menu-group">
+          <h3 className="menu-group-title">{t.contextMenuExternal}</h3>
+          {ordenarEntradasMenu(
+            externasGrupo.map((entry) => e(entry.id, entry.label, entry.label)),
+            hidden,
+          ).map((entry) => (
+            <Row key={entry.id} label={entry.es}>
+              <Toggle label={entry.es} checked={!hidden.has(entry.id)}
+                onChange={(visible) => toggle(entry.id, visible)} />
+            </Row>
+          ))}
+        </div>
+      ) : null}
     </Card>
   );
 }

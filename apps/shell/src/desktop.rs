@@ -93,6 +93,10 @@ pub struct DesktopLayer {
     pub icons: Vec<(String, Rect)>,
     /// Where each category box was drawn: its category and rectangle.
     pub fences: Vec<(String, Rect)>,
+    /// 0.7.8: the auto-hide category box expanded as an overlay
+    /// this frame (above the widgets), if any: it wins presses and
+    /// right-clicks over whatever it covers.
+    pub overlay_fence: Option<(String, Rect)>,
     /// Where a panel of clear glass is over this layer: only the wallpaper
     /// shows there.
     pub under_glass: Vec<Rect>,
@@ -164,6 +168,7 @@ impl DesktopLayer {
             placed: Vec::new(),
             icons: Vec::new(),
             fences: Vec::new(),
+            overlay_fence: None,
             under_glass: Vec::new(),
             pointer: None,
             pressed: None,

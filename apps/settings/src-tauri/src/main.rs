@@ -10,6 +10,7 @@
 
 mod desinstalar;
 mod fonts;
+mod menu_externo;
 mod performance;
 mod plugins;
 mod plugins_ft;
@@ -1145,6 +1146,7 @@ fn main() {
             wallpapers::wallpaper_engine_running,
             wallpapers::clear_wallpaper,
             fonts::list_fonts,
+            menu_externo::listar_menu_escritorio,
             fonts::search_google_fonts,
             fonts::install_google_font,
             plugins::list_plugins,

@@ -8,7 +8,17 @@
 //! el usuario apagó en Configuración › Escritorio › Menú contextual
 //! (`Ctx::ocultas`) no se dibujan: un submenú que queda vacío tampoco,
 //! y los separadores se limpian (ni al principio, ni al final, ni
-//! dobles). Las entradas de Windows no se tocan.
+//! dobles).
+//!
+//! Novanner 0.7.8: en el clic derecho del fondo del escritorio
+//! también se ocultan las entradas de Windows y de otras
+//! aplicaciones que el usuario apagó (ids dinámicos `windows.…`,
+//! derivados del verbo canónico o de la etiqueta con
+//! `menu_contextual::id_externa`, la misma función que usa
+//! Configuración para inventariarlas). Solo se filtran de este
+//! menú que dibuja Novanner: no se toca el registro de terceros,
+//! así que en el Explorer original siguen saliendo. En los menús
+//! de archivos/carpetas las entradas de Windows no se filtran.
 
 use std::sync::Arc;
 
@@ -280,6 +290,26 @@ pub fn show_shell(
             let _ = shell.QueryContextMenu(menu, 0, 1, OURS - 1, flags);
             ACTIVE.with(|active| *active.borrow_mut() = shell.cast::<IContextMenu2>().ok());
             let mut theirs = read(menu);
+            // 0.7.8: en el fondo del escritorio, fuera las entradas
+            // de Windows/otras apps apagadas en Configuración
+            // (ids `windows.…`); separadores limpios después.
+            if matches!(target, ShellTarget::Background) {
+                theirs.retain(|node| {
+                    node.separator
+                        || norbanner_config::menu_contextual::id_externa(
+                            &if node.id > 0 {
+                                verb_of(shell, node.id - 1)
+                            } else {
+                                String::new()
+                            },
+                            &node.label,
+                        )
+                        .is_none_or(|id| {
+                            norbanner_config::menu_contextual::visible(ctx.ocultas, &id)
+                        })
+                });
+                limpiar_separadores(&mut theirs);
+            }
             // When our own "Empty Recycle Bin" entry (950) is present,
             // Explorer's duplicate "empty" verb goes: one entry only,
             // and ours does not invoke through the desktop layer.
@@ -337,6 +367,22 @@ pub fn show_shell(
             let _ = DestroyMenu(menu);
         }
         result
+    }
+}
+
+/// Sin separadores al principio, al final ni dobles (0.7.8, tras
+/// filtrar entradas externas del menú del escritorio).
+fn limpiar_separadores(nodes: &mut Vec<Node>) {
+    nodes.retain({
+        let mut anterior_sep = true; // el primero no puede ser separador
+        move |node| {
+            let keep = !(node.separator && anterior_sep);
+            anterior_sep = node.separator;
+            keep
+        }
+    });
+    while nodes.last().is_some_and(|last| last.separator) {
+        nodes.pop();
     }
 }
 
@@ -604,6 +650,27 @@ mod tests {
             claves(&filtrar(&entries, &ocultas)),
             ["escritorio.organizar"]
         );
+    }
+
+    #[test]
+    fn limpiar_separadores_tras_filtrar_externas() {
+        let mut nodes = vec![
+            Node::separator(),
+            Node::item(1, "Ver"),
+            Node::separator(),
+            Node::separator(),
+            Node::item(2, "Nuevo"),
+            Node::separator(),
+        ];
+        limpiar_separadores(&mut nodes);
+        let labels: Vec<&str> = nodes
+            .iter()
+            .map(|n| if n.separator { "|" } else { n.label.as_str() })
+            .collect();
+        assert_eq!(labels, ["Ver", "|", "Nuevo"]);
+        let mut solo_seps = vec![Node::separator(), Node::separator()];
+        limpiar_separadores(&mut solo_seps);
+        assert!(solo_seps.is_empty());
     }
 
     #[test]
