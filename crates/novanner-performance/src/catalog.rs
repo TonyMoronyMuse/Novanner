@@ -614,6 +614,33 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Logitech Download Assistant without startup", "Removes the \"Logitech Download Assistant\" Run entry (saved exactly; Restore recreates it): it is Logitech's download checker launched at sign-in. Your peripherals and Logi Options+ do not depend on this entry."],
             ops: vec![json!({"kind":"runEntry","names":["Logitech Download Assistant"]})],
         },
+        // --- 0.8.7: desaparecer la ventana «Buscar» (SearchHost.exe).
+        // Tony ya puso WSearch en Manual a mano y Buscar seguía: son
+        // cosas distintas (WSearch = indexador; SearchHost = la UI,
+        // 7 procesos y ~129 MB en su PC). Método seguro y reversible
+        // SIN claves Policies (su Windows las rechaza con os error 5,
+        // como Widgets/Dsh) y sin renombrar/borrar archivos del
+        // sistema: valores de usuario HKCU (cuadro de búsqueda de la
+        // barra oculto en la clave Search real + destacados de
+        // búsqueda apagados) y, al aplicar, terminar SOLO el proceso
+        // SearchHost.exe para que el efecto se vea sin reiniciar.
+        // Honestidad: no hay interruptor de usuario que impida a
+        // Windows relanzar SearchHost si se invoca la búsqueda de
+        // Windows (Win+S / teclear en Inicio); si vuelve, Restaurar +
+        // aplicar de nuevo lo cierra, y al cerrar sesión no se
+        // precarga con el cuadro oculto en la mayoría de builds.
+        // No duplica search-indexer (WSearch) ni busqueda-barra-off
+        // (Explorer\\Advanced) ni busqueda-web-inicio-off (Bing).
+        Tweak {
+            id: "buscar-ventana-off", group: "ram", risk: "advanced", recommended: false, reboot: "none",
+            es: ["Ventana «Buscar» de Windows apagada (SearchHost) 🔒", "Desaparece la ventanita Buscar de Windows y su proceso SearchHost.exe (en tu PC, 7 procesos y unos 129 MB): al aplicar se termina solo ese proceso, sin reiniciar y sin tocar Explorer. Qué NO se rompe: el Explorador de archivos (incluida su búsqueda dentro de carpetas), el Inicio/launcher de Novanner y tus apps. Qué pierdes mientras esté apagado: la búsqueda de Windows con tecla Win/Win+S y el cuadro de búsqueda de la barra de Windows; si la invocas, Windows puede relanzar SearchHost y volverá hasta que restaures y apliques de nuevo o cierres sesión. Esto no es el indexador WSearch (ese es el ajuste de arriba, sin duplicar) y no renombra ni borra ningún archivo de Windows. Restaurar devuelve los valores anteriores exactos y Buscar vuelve como estaba."],
+            en: ["Windows Search window off (SearchHost) 🔒", "The Windows Search window and its SearchHost.exe process go away (on your PC, 7 processes and about 129 MB): applying terminates only that process, without restarting and without touching Explorer. What does NOT break: File Explorer (including searching inside folders), Novanner's Start/launcher and your apps. What you lose while it is off: Windows Search via the Win key/Win+S and the Windows taskbar search box; if you invoke it, Windows may relaunch SearchHost and it will be back until you restore and apply again or sign out. This is not the WSearch indexer (that is the tweak above, not duplicated) and it renames or deletes no Windows file. Restore returns the exact previous values and Search comes back as it was."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search","name":"SearchboxTaskbarMode","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings","name":"IsDynamicSearchBoxEnabled","type":"dword","value":0}),
+                json!({"kind":"searchHost"}),
+            ],
+        },
     ]
 }
 
@@ -818,7 +845,7 @@ mod catalog_tests {
         // ningún protegido nombrado ni alcanzable por patrón.
         let all = tweaks();
         let ram: Vec<&Tweak> = all.iter().filter(|t| t.group == "ram").collect();
-        assert_eq!(ram.len(), 20);
+        assert_eq!(ram.len(), 21);
         for t in &ram {
             assert!(!t.recommended, "{} recomendado por defecto", t.id);
             assert!(t.es[0].len() > 10 && t.es[1].len() > 120, "{} sin explicación", t.id);
@@ -827,7 +854,7 @@ mod catalog_tests {
             }
             for op in &t.ops {
                 let kind = op["kind"].as_str().unwrap_or("");
-                assert!(["servicePattern", "runEntry", "task", "taskPattern"].contains(&kind),
+                assert!(["servicePattern", "runEntry", "task", "taskPattern", "reg", "searchHost"].contains(&kind),
                     "{} op inesperada {kind}", t.id);
                 if kind == "servicePattern" {
                     assert_eq!(op["start"], 3, "{} no va a Manual", t.id);
@@ -860,6 +887,48 @@ mod catalog_tests {
         let nv = &ram.iter().find(|t| t.id == "nvidia-app-manual").unwrap().ops[0];
         assert!(service_matches(nv, "NvContainerLocalSystem"));
         assert!(!service_matches(nv, "NVDisplay.ContainerLocalSystem"));
+    }
+
+    #[test]
+    fn buscar_087_sin_policies_con_candado_y_sin_duplicar() {
+        // 0.8.7: ventana Buscar (SearchHost) en RAM, con candado,
+        // fuera de presets, sin Policies, sin duplicar WSearch ni
+        // los valores de busqueda-barra-off / busqueda-web-inicio-off.
+        let all = tweaks();
+        let buscar = all.iter().find(|t| t.id == "buscar-ventana-off").unwrap();
+        assert_eq!(buscar.group, "ram");
+        assert!(!buscar.recommended);
+        assert!(is_gated(buscar.id));
+        for preset in ["seguro", "equilibrado", "extremo"] {
+            assert!(!preset_ids(preset).contains(&buscar.id), "{preset}");
+        }
+        assert_eq!(buscar.ops.len(), 3);
+        assert_eq!(buscar.ops[2]["kind"], "searchHost");
+        for op in &buscar.ops {
+            let key = op["key"].as_str().unwrap_or("");
+            assert!(!key.to_ascii_lowercase().contains(r"\policies\"), "{key}");
+            assert!(key.is_empty() || key.starts_with("HKCU"), "{key}");
+            // No duplica ningún otro valor del catálogo.
+            if op["kind"] == "reg" {
+                for other in &all {
+                    if other.id == buscar.id { continue; }
+                    for o in &other.ops {
+                        assert!(
+                            !(o["key"].as_str().unwrap_or("").eq_ignore_ascii_case(key)
+                              && o["name"].as_str().unwrap_or("").eq_ignore_ascii_case(op["name"].as_str().unwrap_or(""))),
+                            "duplica {} de {}", op["name"], other.id);
+                    }
+                }
+            }
+        }
+        assert_eq!(buscar.ops[0]["name"], "SearchboxTaskbarMode");
+        assert_eq!(buscar.ops[0]["key"], r"HKCU\Software\Microsoft\Windows\CurrentVersion\Search");
+        assert_eq!(buscar.ops[1]["name"], "IsDynamicSearchBoxEnabled");
+        // Explicación honesta en la UI: qué desaparece, qué no se
+        // rompe, qué se pierde y que restaurar lo devuelve.
+        for frag in ["SearchHost", "129 MB", "Explorador", "Novanner", "Restaurar"] {
+            assert!(buscar.es[1].contains(frag), "falta {frag}");
+        }
     }
 
     #[test]
@@ -929,6 +998,8 @@ pub const GATED: &[&str] = &[
     "lenovo-vantage-manual", "adobe-inicio-off", "onedrive-inicio-off",
     "google-drive-inicio-off", "actualizadores-manual", "docker-manual",
     "office-clicktorun-manual",
+    // 0.8.7: la ventana Buscar lleva candado.
+    "buscar-ventana-off",
 ];
 
 pub fn is_gated(id: &str) -> bool {
@@ -978,6 +1049,7 @@ pub fn note_es(id: &str) -> Option<&'static str> {
         | "solidworks-visualize-manual" | "adobe-servicios-manual" | "actualizadores-manual"
         | "steam-servicio-manual" | "epic-servicio-manual" | "docker-manual"
         | "office-clicktorun-manual" | "apple-servicios-manual" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
+        "buscar-ventana-off" => "Al aplicar se termina solo SearchHost.exe (nunca Explorer) y el cuadro de búsqueda queda oculto; si invocas la búsqueda de Windows (Win+S / teclear en Inicio), Windows puede relanzarlo. No es el indexador WSearch y no se renombra ni borra ningún archivo.",
         "copilot-barra-off" => "La directiva TurnOffWindowsCopilot puede hacer que Windows muestre Copilot como no disponible para tu usuario hasta restaurar. No se desinstala nada.",
         "busqueda-web-inicio-off" => "Si buscas archivos por contenido en el Explorador, eso sigue igual: esto solo apaga la parte web/Bing y los destacados de la búsqueda.",
         _ => return None,

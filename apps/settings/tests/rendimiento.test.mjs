@@ -74,7 +74,7 @@ test("0.7.5 subpestañas de Rendimiento: orden y etiquetas", () => {
 test("0.8.6 RAM: lista curada, Buscar reusado sin duplicar, protegidos fuera", () => {
   const ids = RAM_ITEMS.map((i) => i.id);
   assert.equal(new Set(ids).size, ids.length, "ids duplicados en RAM");
-  assert.equal(ids.length, 21);
+  assert.equal(ids.length, 22);
   // Buscar (WSearch en manual) se reusa por id, no se duplica en el catálogo.
   assert.equal(ids.filter((id) => id === "search-indexer").length, 1);
   assert.ok(RAM_ITEMS.find((i) => i.id === "search-indexer").reused);
@@ -89,6 +89,11 @@ test("0.8.6 RAM: lista curada, Buscar reusado sin duplicar, protegidos fuera", (
     assert.ok(item.en.includes("Approx. RAM"), item.id);
     assert.ok(item.es.length > 60 && item.en.length > 60, item.id);
   }
+  // 0.8.7: ventana Buscar (SearchHost) una sola vez, distinta del indexador.
+  assert.equal(ids.filter((id) => id === "buscar-ventana-off").length, 1);
+  const buscar = RAM_ITEMS.find((i) => i.id === "buscar-ventana-off");
+  assert.ok(buscar.es.includes("SearchHost") && buscar.es.includes("129 MB"));
+  assert.ok(buscar.es.includes("Explorador") && buscar.es.includes("Restaurar"));
   for (const id of ["sql-server-manual", "nvidia-app-manual", "powertoys-inicio-off",
                     "lenovo-vantage-manual", "google-play-games-manual",
                     "solidworks-visualize-manual", "adobe-inicio-off"]) {

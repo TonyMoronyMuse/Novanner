@@ -540,9 +540,93 @@ pub fn app_windows() -> Vec<(u32, String)> {
     }
 }
 
+
+/// 0.8.7: la ventana «Buscar» de Windows es SearchHost.exe (UI),
+/// distinta del indexador WSearch. Solo ese nombre exacto, nunca
+/// Explorer ni ningún otro proceso.
+pub fn is_search_host_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("SearchHost.exe")
+}
+
+/// PIDs de SearchHost.exe vivos ahora (sin el propio proceso).
+pub fn search_host_pids() -> Vec<u32> {
+    let me = std::process::id();
+    processes()
+        .into_iter()
+        .filter(|(pid, name)| *pid > 4 && *pid != me && is_search_host_name(name))
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
+/// ¿Existe SearchHost en esta PC? Proceso vivo o el ejecutable del
+/// sistema en SystemApps (CBS en Windows 11, Windows.Search antes).
+/// Si no existe, el ajuste sale «no existe en esta PC» y no se aplica.
+pub fn search_host_present() -> bool {
+    if !search_host_pids().is_empty() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        [
+            "SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe",
+            "SystemApps\\Microsoft.Windows.Search_cw5n1h2txyewy\\SearchHost.exe",
+        ]
+        .iter()
+        .any(|rel| std::path::Path::new(&root).join(rel).is_file())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Termina SOLO SearchHost.exe (verificando nombre y, si la ruta se
+/// puede leer, que vive en SystemApps: un impostor con ese nombre en
+/// otra carpeta no se toca). Dos pasadas con una pausa corta por si
+/// Windows lo relanza al instante. Devuelve (terminados, sigue vivo).
+/// Restaurar no lo relanza a la fuerza: Windows lo abre al invocar
+/// la búsqueda o al iniciar sesión.
+pub fn terminate_search_host() -> (usize, bool) {
+    let mut killed = 0usize;
+    for pass in 0..2 {
+        if pass > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        let pids = search_host_pids();
+        if pids.is_empty() {
+            break;
+        }
+        for pid in pids {
+            if let Some(path) = process_path(pid) {
+                let lower = path.to_ascii_lowercase();
+                if !lower.contains("\\systemapps\\") || !lower.ends_with("\\searchhost.exe") {
+                    continue;
+                }
+            }
+            if terminate(pid) {
+                killed += 1;
+            }
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    (killed, !search_host_pids().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_host_solo_ese_nombre_exacto() {
+        assert!(is_search_host_name("SearchHost.exe"));
+        assert!(is_search_host_name("searchhost.EXE"));
+        assert!(!is_search_host_name("explorer.exe"));
+        assert!(!is_search_host_name("SearchIndexer.exe"));
+        assert!(!is_search_host_name("SearchHost.exe.bak"));
+        #[cfg(not(windows))]
+        assert!(!search_host_present());
+    }
 
     #[test]
     fn boost_restores_prior_priority() {

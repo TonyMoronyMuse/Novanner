@@ -215,6 +215,14 @@ impl Engine {
 
     /// Concrete operations for this PC (missing services and offline interfaces are skipped).
     pub fn expand(&self, ops: &[Value]) -> Vec<Value> {
+        // 0.8.7: si SearchHost no existe en esta PC, el ajuste
+        // entero no aplica («no existe en esta PC»): no se expanden
+        // ni los valores de registro, para no dejar historial falso.
+        if ops.iter().any(|op| s(op, "kind") == "searchHost")
+            && !native::search_host_present()
+        {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         for op in ops {
             match s(op, "kind") {
@@ -371,6 +379,10 @@ impl Engine {
                 };
                 Ok(json!({ "servers": servers }))
             }
+            "searchHost" => {
+                let pids = native::search_host_pids();
+                Ok(json!({ "running": !pids.is_empty(), "count": pids.len() }))
+            }
             "task" => {
                 let enabled = crate::sys::task::enabled(s(op, "path"))
                     .ok_or_else(|| format!("task-not-found {}", s(op, "path")))?;
@@ -404,6 +416,8 @@ impl Engine {
             }
             // Aplicado = tarea deshabilitada.
             "task" => Ok(crate::sys::task::enabled(s(op, "path")) == Some(false)),
+            // Aplicado = SearchHost no está residente.
+            "searchHost" => Ok(native::search_host_pids().is_empty()),
             _ => Ok(false),
         }
     }
@@ -482,6 +496,15 @@ impl Engine {
                 crate::sys::task::set_enabled(s(op, "path"), false)?;
                 Ok(json!({}))
             }
+            "searchHost" => {
+                // Solo SearchHost.exe, nunca Explorer. El resultado
+                // queda en el historial: si Windows lo relanza al
+                // invocar la búsqueda, se dice, no se finge.
+                let (killed, still) = native::terminate_search_host();
+                crate::store::diag_log(&format!(
+                    "gaming: SearchHost terminado al aplicar: {killed} procesos, sigue vivo: {still}"));
+                Ok(json!({ "killed": killed, "stillRunning": still }))
+            }
             _ => Err("unknown-op".into()),
         }
     }
@@ -533,6 +556,10 @@ impl Engine {
                 let servers: Vec<String> = serde_json::from_value(prior["servers"].clone()).unwrap_or_default();
                 Self::set_dns(op["index"].as_u64().unwrap_or(0), &servers)?;
             }
+            // Restaurar no relanza SearchHost a la fuerza: los
+            // valores vuelven a su estado anterior exacto y Windows
+            // lo abre al invocar la búsqueda o al iniciar sesión.
+            "searchHost" => {}
             // Restaurar la tarea a su estado anterior exacto.
             "task" => {
                 crate::sys::task::set_enabled(
@@ -590,6 +617,9 @@ impl Engine {
             }
             "task" => Ok(crate::sys::task::enabled(s(op, "path"))
                 == prior["enabled"].as_bool()),
+            // Sin forzar el relanzamiento: restaurado = valores
+            // anteriores (verificados en sus entradas).
+            "searchHost" => Ok(true),
             _ => Ok(true),
         }
     }
@@ -625,7 +655,12 @@ impl Engine {
                 let result = self.write(&op, &prior)?;
                 entries[i]["result"] = result.clone();
                 self.save_row(id, &entries, reboot, "pending", None)?;
-                if result["skipped"].as_bool() != Some(true) {
+                // SearchHost: terminarlo es el efecto visible, pero
+                // Windows puede relanzarlo al invocar la búsqueda;
+                // eso queda registrado en result.stillRunning y no
+                // deshace los valores ya verificados releyendo.
+                if result["skipped"].as_bool() != Some(true)
+                    && s(&op, "kind") != "searchHost" {
                     let check = if s(&op, "kind") == "powerSetting" {
                         let mut o = op.clone();
                         o["scheme"] = result["scheme"].clone();
@@ -932,7 +967,7 @@ mod tests {
             }
         }
         assert!(!catalog::preset_ids("extremo").contains(&"memory-integrity-off"));
-        assert_eq!(catalog::tweaks().len(), 72);
+        assert_eq!(catalog::tweaks().len(), 73);
     }
 
     #[test]
@@ -956,10 +991,10 @@ mod tests {
             assert!(engine.expand(&tweak.ops).is_empty(), "{}", tweak.id);
             assert_eq!(engine.tweak_state(tweak, None), "unsupported", "{}", tweak.id);
         }
-        let result = engine.apply(&["sql-server-manual".into(), "powertoys-inicio-off".into()]);
+        let result = engine.apply(&["sql-server-manual".into(), "powertoys-inicio-off".into(), "buscar-ventana-off".into()]);
         assert_eq!(result["applied"], json!([]));
         let failed = result["failed"].as_array().unwrap();
-        assert_eq!(failed.len(), 2);
+        assert_eq!(failed.len(), 3);
         assert!(failed.iter().all(|f| f["error"] == "not-applicable"), "{failed:?}");
         assert!(engine.changes().is_empty());
     }

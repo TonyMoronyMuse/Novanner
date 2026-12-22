@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.8.7: Rendimiento > RAM, ventana Buscar de Windows (SearchHost) apagada reversible con candado: valores HKCU sin Policies + terminar solo SearchHost.exe al aplicar, sin renombrar/borrar archivos ni tocar Explorer/WSearch.
 ; 0.8.6: Rendimiento > RAM (inicio oculto curado y reversible: servicios de apps conocidas a Manual, Run/RunOnce y tareas, con deteccion real y restauracion exacta; nada se aplica solo).
 ; 0.8.5: autostart robusto (tarea de inicio de sesion + respaldo Run verificados y reparados al abrir Novanner, al abrir Configuracion y al instalar encima, respetando el apagado en Configuracion; estado visible en General; log en novanner.log).
 ; 0.8.4: la categoria auto-ocultable expandida gana clic/doble clic/hover/rueda/menu en toda su superficie sobre lo que tapa (pestanas colapsadas, widgets, iconos sueltos, otras cajas); el icono sobre la pestana tapada ya abre.
@@ -52,22 +53,22 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.8.6"
+!define VERSION "0.8.7"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.8.6_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.8.7_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.8.6.0"
+VIProductVersion "0.8.7.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 TonyMorony"
 VIAddVersionKey "InternalName" "Novanner-by-TonyMorony-setup"
-VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.6_x64-setup.exe"
+VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.7_x64-setup.exe"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"

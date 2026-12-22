@@ -6,6 +6,66 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.7] — Novanner by TonyMorony
+
+### Español
+
+- **Rendimiento › RAM: ventana «Buscar» de Windows apagada
+  (SearchHost) 🔒**. Nuevo ajuste con candado y doble confirmación
+  para desaparecer la ventanita Buscar y su proceso SearchHost.exe
+  (7 procesos y unos 129 MB en la PC de Tony), distinto del
+  indexador WSearch, que ya existía en manual y no se duplica.
+  Método seguro y reversible sin claves Policies (su Windows las
+  rechaza) y sin renombrar ni borrar archivos del sistema: valores
+  de usuario HKCU (cuadro de búsqueda de la barra oculto y
+  destacados de búsqueda apagados, guardados exactos en el
+  historial SQLite antes de escribir y verificados releyendo) y, al
+  aplicar, terminar solo SearchHost.exe para que desaparezca sin
+  reiniciar, nunca Explorer. No se rompen el Explorador de archivos
+  (incluida su búsqueda en carpetas) ni el Inicio/launcher de
+  Novanner; mientras esté apagado se pierde la búsqueda de Windows
+  con tecla Win/Win+S y el cuadro de la barra de Windows, y si se
+  invoca Windows puede relanzar SearchHost. Detección honesta: si ya
+  estaba así sale «ya estaba así» sin historial falso y si SearchHost
+  no existe en la PC no se puede aplicar. Nada se aplica solo ni
+  entra en presets; Restaurar devuelve los valores anteriores
+  exactos y Buscar vuelve como estaba. Instalar encima de 0.8.6 no
+  borra configuración, widgets ni sesiones; el autostart robusto de
+  0.8.5 queda intacto.
+- Originales revisados sin novedades: Norbanner 0.2.23 (a369f39) y
+  Bear Performance 0.5.3 (86b2f1d), sin cambios ni integración nueva.
+  SmartScreen seguirá en rojo («Editor desconocido») por la firma
+  autofirmada, y Defender podría repetir la cuarentena: no se
+  promete lo contrario.
+
+### English
+
+- **Performance › RAM: Windows Search window off (SearchHost) 🔒**.
+  New gated tweak with double confirmation to make the Search window
+  and its SearchHost.exe process go away (7 processes and about
+  129 MB on Tony's PC), different from the WSearch indexer, which
+  already existed on demand and is not duplicated. Safe, reversible
+  method with no Policies keys (his Windows rejects them) and no
+  renaming or deleting system files: per-user HKCU values (taskbar
+  search box hidden and search highlights off, saved exactly in the
+  SQLite history before writing and verified by re-reading) and, on
+  apply, terminating only SearchHost.exe so it disappears without
+  restarting, never Explorer. File Explorer (including folder
+  search) and Novanner's Start/launcher do not break; while off you
+  lose Windows Search via Win/Win+S and the Windows taskbar search
+  box, and invoking it may relaunch SearchHost. Honest detection:
+  already-off shows as already so with no fake history, and if
+  SearchHost does not exist on the PC it cannot be applied. Nothing
+  applies itself or enters presets; Restore returns the exact
+  previous values and Search comes back as it was. Installing over
+  0.8.6 keeps settings, widgets and sessions; the robust 0.8.5
+  autostart stays intact.
+- Originals checked with no news: Norbanner 0.2.23 (a369f39) and
+  Bear Performance 0.5.3 (86b2f1d), unchanged and nothing new
+  integrated. SmartScreen will still show red ("Unknown publisher")
+  for the self-signed certificate, and Defender could quarantine
+  again: the opposite is not promised.
+
 ## [0.8.6] — Novanner by TonyMorony
 
 ### Español
