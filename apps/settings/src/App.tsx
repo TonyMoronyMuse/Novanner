@@ -7,7 +7,7 @@ import {
   editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt,
   BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
-import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
+import { Card, ListEditor, NovaDialog, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
@@ -1332,17 +1332,11 @@ export function App() {
         </Row>
       </Card>
       {pluginQuitando && (
-        <div className="nova-dialog-backdrop" role="dialog" aria-modal="true"
-          aria-label={t.pluginsFtRemoveConfirmTitle.replace("{name}", pluginQuitando.nombre)}>
-          <div className="nova-dialog">
-            <div className="nova-dialog-brand">Novanner</div>
-            <h2>{t.pluginsFtRemoveConfirmTitle.replace("{name}", pluginQuitando.nombre)}</h2>
-            <div className="nova-dialog-body">{t.pluginsFtRemoveConfirmBody}</div>
-            <div className="nova-dialog-actions">
-              <button type="button" className="nova-dialog-cancel"
-                onClick={() => setPluginQuitando(null)}>{t.pluginsFtCancel}</button>
-              <button type="button" className="nova-dialog-confirm" data-danger="true"
-                onClick={() => {
+        <NovaDialog danger
+          title={t.pluginsFtRemoveConfirmTitle.replace("{name}", pluginQuitando.nombre)}
+          cancelLabel={t.pluginsFtCancel} confirmLabel={t.pluginsFtRemove}
+          onCancel={() => setPluginQuitando(null)}
+          onConfirm={() => {
                   const plugin = pluginQuitando;
                   setPluginQuitando(null);
                   void uninstallPluginFt(plugin.id).then(async () => {
@@ -1358,10 +1352,9 @@ export function App() {
                     setPlugins(await listPlugins().catch(() => plugins));
                   }).catch((e) => setPluginMessage(
                     `${t.pluginsFtRemoveError}: ${String(e)}`));
-                }}>{t.pluginsFtRemove}</button>
-            </div>
-          </div>
-        </div>
+                }}>
+          {t.pluginsFtRemoveConfirmBody}
+        </NovaDialog>
       )}
     </>,
     plugins: <Plugins t={t} />,

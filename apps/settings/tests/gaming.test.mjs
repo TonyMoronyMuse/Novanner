@@ -184,7 +184,7 @@ test("own Novanner dialog, restore-point reason, fluid content (0.5.3)", () => {
   const code = gamingSource();
   // No WebView confirm/alert anywhere in Gaming: no «tauri.localhost dice».
   assert.ok(!/window\.confirm|window\.alert/.test(code.replace(/\/\/[^\n]*/g, "")));
-  assert.match(code, /nova-dialog-backdrop/);
+  assert.match(code, /<NovaDialog/); // 0.7.2: diálogo compartido con portal
   assert.match(code, /Novanner by TonyMorony/);
   // Restore point: real reason from the helper, apply-anyway offered.
   assert.match(code, /protection-off/);

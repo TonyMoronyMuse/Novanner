@@ -20,7 +20,7 @@ const stubs = {
     performanceHelper: async () => ({}),
     performanceStatus: async () => null,
   },
-  "./controls": { Card: () => null, Row: () => null, Toggle: () => null },
+  "./controls": { Card: () => null, NovaDialog: () => null, Row: () => null, Toggle: () => null },
 };
 const require = (id) => (id in stubs ? stubs[id] : base(id));
 new Function("require", "module", "exports", code)(require, module, module.exports);

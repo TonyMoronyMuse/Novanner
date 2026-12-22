@@ -9,7 +9,7 @@ import {
   type PerfMemory, type PerfNetwork, type PerfPing, type PerfProcessRow, type PerfProfile,
   type PerfStartupEntry, type PerfStatus, type PerfSystem, type PerfTweak,
 } from "./config";
-import { Card, ColourInput, Row, Select, Slider, Toggle } from "./controls";
+import { Card, ColourInput, NovaDialog, Row, Select, Slider, Toggle } from "./controls";
 
 // Editor de mira por capas, cargado solo al abrir la subpestaña Mira.
 const CrosshairEditor = lazy(() => import("./crosshair/Editor"));
@@ -1490,33 +1490,14 @@ export function Gaming({ es, gaming, onGaming }: {
       </Card>
     </>)}
     {dialog ? (
-      <div className="nova-dialog-backdrop" role="presentation"
-        onClick={() => { dialog.resolve(false); setDialog(null); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { dialog.resolve(false); setDialog(null); } }}>
-        <div className="nova-dialog" role="alertdialog" aria-modal="true"
-          aria-label={dialog.title} onClick={(e) => e.stopPropagation()}>
-          <div className="nova-dialog-brand">Novanner by TonyMorony</div>
-          <h2>{dialog.title}</h2>
-          <div className="nova-dialog-body">{dialog.body}</div>
-          <div className="nova-dialog-actions">
-            <button type="button" className="nova-dialog-cancel" autoFocus={dialog.danger}
-              onClick={() => { dialog.resolve(false); setDialog(null); }}>
-              {L("Cancelar", "Cancel")}
-            </button>
-            {dialog.extraLabel ? (
-              <button type="button" className="nova-dialog-cancel"
-                onClick={() => { dialog.resolve("extra"); setDialog(null); }}>
-                {dialog.extraLabel}
-              </button>
-            ) : null}
-            <button type="button" className="nova-dialog-confirm" data-danger={dialog.danger === true}
-              autoFocus={!dialog.danger}
-              onClick={() => { dialog.resolve(true); setDialog(null); }}>
-              {dialog.confirmLabel}
-            </button>
-          </div>
-        </div>
-      </div>
+      <NovaDialog brand="Novanner by TonyMorony" title={dialog.title} danger={dialog.danger}
+        cancelLabel={L("Cancelar", "Cancel")} confirmLabel={dialog.confirmLabel}
+        extraLabel={dialog.extraLabel}
+        onCancel={() => { dialog.resolve(false); setDialog(null); }}
+        onExtra={() => { dialog.resolve("extra"); setDialog(null); }}
+        onConfirm={() => { dialog.resolve(true); setDialog(null); }}>
+        {dialog.body}
+      </NovaDialog>
     ) : null}
   </div>;
 }

@@ -309,8 +309,10 @@ export interface Programa {
 export const listarProgramas = () => invoke<Programa[]>("listar_programas");
 export const desinstalarPrograma = (id: string, silencioso: boolean) =>
   invoke<string>("desinstalar_programa", { id, silencioso });
-export const programaIcono = (displayIcon: string) =>
-  invoke<string | null>("programa_icono", { displayIcon });
+/** Icono con respaldos (DisplayIcon → desinstalador → InstallLocation
+ * → caché MSI → genérico de Windows); se pide por id, perezoso. */
+export const programaIcono = (id: string) =>
+  invoke<string | null>("programa_icono", { id });
 
 /** Rendimiento / Gaming (motor basado en Bear Performance, MIT). */
 export interface PerfTweak {

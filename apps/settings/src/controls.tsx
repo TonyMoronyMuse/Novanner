@@ -1,4 +1,5 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface CardProps {
   /** Heading above the group, as macOS System Settings labels its groups. */
@@ -279,5 +280,67 @@ export function ColourInput({ value, label, onChange }: ColourInputProps) {
         onChange={(event) => onChange(event.target.value)} />
       <span>{value}</span>
     </label>
+  );
+}
+
+interface NovaDialogProps {
+  brand?: string;
+  title: string;
+  /** Cuerpo del diálogo (texto o nodos, p. ej. el toggle de silencioso). */
+  children: ReactNode;
+  cancelLabel: string;
+  confirmLabel: string;
+  danger?: boolean;
+  disabled?: boolean;
+  extraLabel?: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  onExtra?: () => void;
+}
+
+/**
+ * Diálogo propio de Novanner (0.5.3; centrado de verdad en 0.7.2).
+ *
+ * Se monta con portal en `document.body`, FUERA de `.page`: la página
+ * hace scroll y lleva la animación `page-enter` (transform), y un
+ * ancestro con transform/scroll convierte el `position: fixed` del
+ * backdrop en relativo a la página entera — el cuadro salía pegado
+ * arriba y recortado al abrirlo con la lista desplazada (Tony,
+ * 0.7.1, en Rendimiento y en Desinstalar). En el body, el backdrop
+ * fijo es la ventana: el diálogo queda en la mitad, completo, a
+ * cualquier scroll y tamaño. Escape y clic fuera cancelan; el foco
+ * va a Cancelar si es peligroso y a Confirmar si no.
+ */
+export function NovaDialog({ brand = "Novanner", title, children, cancelLabel,
+  confirmLabel, danger, disabled, extraLabel, onCancel, onConfirm, onExtra }: NovaDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    (danger ? cancelRef : confirmRef).current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [danger, onCancel]);
+  return createPortal(
+    <div className="nova-dialog-backdrop" role="presentation" onClick={onCancel}>
+      <div className="nova-dialog" role="alertdialog" aria-modal="true" aria-label={title}
+        onClick={(e) => e.stopPropagation()}>
+        <div className="nova-dialog-brand">{brand}</div>
+        <h2>{title}</h2>
+        <div className="nova-dialog-body">{children}</div>
+        <div className="nova-dialog-actions">
+          <button type="button" className="nova-dialog-cancel" ref={cancelRef}
+            disabled={disabled} onClick={onCancel}>{cancelLabel}</button>
+          {extraLabel && onExtra ? (
+            <button type="button" className="nova-dialog-cancel" disabled={disabled}
+              onClick={onExtra}>{extraLabel}</button>
+          ) : null}
+          <button type="button" className="nova-dialog-confirm" ref={confirmRef}
+            data-danger={danger === true} disabled={disabled}
+            onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

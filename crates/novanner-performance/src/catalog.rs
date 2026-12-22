@@ -214,12 +214,24 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Memory integrity (HVCI) off", "Microsoft suggests turning it off for gaming: often several more FPS on mid-range CPUs. It lowers a Windows security protection; turn it back on from Restore whenever you need it."],
             ops: vec![json!({"kind":"reg","key":"HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity","name":"Enabled","type":"dword","value":0})],
         },
-        // Source: Policy CSP NewsAndInterests/AllowNewsAndInterests (learn.microsoft.com/windows/client-management/mdm/policy-csp-newsandinterests)
+        // 0.7.2: antes escribía la directiva de equipo
+        // HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests y
+        // en la PC de Tony Windows la rechazó con «Acceso denegado»
+        // (os error 5) incluso desde el helper elevado: esa clave de
+        // políticas no admite escritura del administrador en su
+        // Windows. Ruta por usuario, la misma que usa Configuración de
+        // Windows (Personalización > Barra de tareas > Widgets):
+        // TaskbarDa=0 quita el botón y el panel deja de lanzarse, más
+        // la directiva de usuario AllowNewsAndInterests=0. Reversible
+        // igual, con historial antes de escribir.
         Tweak {
             id: "widgets-off", group: "services", risk: "safe", recommended: true, reboot: "relogin",
-            es: ["Widgets de Windows apagados", "Quita el panel de noticias y el tiempo, que mantiene un navegador web abierto en segundo plano gastando RAM y CPU."],
-            en: ["Windows Widgets off", "Removes the news and weather board, which keeps a web view running in the background using RAM and CPU."],
-            ops: vec![json!({"kind":"reg","key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Dsh","name":"AllowNewsAndInterests","type":"dword","value":0})],
+            es: ["Widgets de Windows apagados", "Quita el panel de noticias y el tiempo de tu usuario, que mantiene un navegador web abierto en segundo plano gastando RAM y CPU."],
+            en: ["Windows Widgets off", "Removes the news and weather board for your user, which keeps a web view running in the background using RAM and CPU."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"TaskbarDa","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\SOFTWARE\\Policies\\Microsoft\\Dsh","name":"AllowNewsAndInterests","type":"dword","value":0}),
+            ],
         },
         // Source: Microsoft Edge policies StartupBoostEnabled and BackgroundModeEnabled (learn.microsoft.com/deployedge/microsoft-edge-policies)
         Tweak {
@@ -460,6 +472,35 @@ mod catalog_tests {
     }
 
     #[test]
+    fn hklm_y_servicios_siempre_elevados_y_widgets_por_usuario() {
+        // 0.7.2: ningún ajuste escribe HKLM\SOFTWARE\Policies\Microsoft\Dsh
+        // (Windows lo rechazó con os error 5 en la PC de Tony, incluso
+        // elevado); Widgets va por usuario (TaskbarDa + directiva HKCU).
+        let all = tweaks();
+        for t in &all {
+            for op in &t.ops {
+                let key = op["key"].as_str().unwrap_or("");
+                assert!(
+                    !key.eq_ignore_ascii_case(r"HKLM\SOFTWARE\Policies\Microsoft\Dsh"),
+                    "{} escribe la clave Dsh de equipo rechazada", t.id);
+                if key.starts_with("HKLM") || op["kind"] == "service" {
+                    assert!(needs_elevation(t),
+                        "{} escribe HKLM/servicios y debe ir por el helper elevado", t.id);
+                }
+            }
+        }
+        let widgets = all.iter().find(|t| t.id == "widgets-off").unwrap();
+        assert!(!needs_elevation(widgets), "widgets-off ya es por usuario (HKCU)");
+        assert!(widgets.ops.iter().any(|op| op["name"] == "TaskbarDa"
+            && op["key"].as_str().unwrap_or("").starts_with("HKCU")));
+        // Y los HKLM conocidos siguen marcados como elevados.
+        for id in ["edge-background-off", "telemetry", "memory-integrity-off"] {
+            let t = all.iter().find(|t| t.id == id).unwrap();
+            assert!(needs_elevation(t), "{id} debe necesitar elevación");
+        }
+    }
+
+    #[test]
     fn ids_are_unique_and_risky_ones_are_not_recommended() {
         let all = tweaks();
         let mut ids: Vec<&str> = all.iter().map(|t| t.id).collect();
@@ -486,6 +527,22 @@ pub const GATED: &[&str] = &[
 
 pub fn is_gated(id: &str) -> bool {
     GATED.contains(&id)
+}
+
+/// ¿Aplicar/restaurar este ajuste exige el helper elevado? Todo lo que
+/// escribe HKLM, servicios, plan de energía, red o valores de pantalla
+/// va elevado; lo de HKCU podría ir sin elevar, pero en Novanner TODO
+/// apply/restore pasa por el helper de lista cerrada
+/// (`performance_helper` en Configuración, UAC bajo demanda) — esta
+/// función existe para que el test de catálogo lo garantice y para no
+/// volver a meter una clave HKLM de políticas que Windows rechaza ni
+/// siquiera al administrador (Widgets, 0.7.1 → 0.7.2).
+pub fn needs_elevation(t: &Tweak) -> bool {
+    t.ops.iter().any(|op| {
+        let kind = op["kind"].as_str().unwrap_or("");
+        kind != "reg"
+            || op["key"].as_str().unwrap_or("").starts_with("HKLM")
+    })
 }
 
 /// Riesgo mostrado: bajo / medio / alto.

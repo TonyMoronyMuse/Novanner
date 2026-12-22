@@ -820,6 +820,15 @@ page::before {
   border-top: 2px dotted color-mix(in srgb, var(--m3-primary) 45%, transparent);
 }
 .desinstalar-fila:hover { background: color-mix(in srgb, var(--m3-on-surface) 5%, transparent); }
+/* 0.7.2: marcador mientras llega el icono (o si ni el genérico de
+   Windows se pudo extraer): inicial del programa, nunca hueco. */
+.desinstalar-icono-generico {
+  width: 32px; height: 32px; flex: none; display: grid; place-items: center;
+  border-radius: 9px; font-weight: 700; font-size: 15px;
+  color: var(--m3-on-surface-variant);
+  background: color-mix(in srgb, var(--m3-on-surface) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 45%, transparent);
+}
 /* 0.7.1 Rendimiento: filas de «lo que Novanner reemplaza» / Nova. */
 .rendimiento-item + .rendimiento-item {
   border-top: 2px dotted color-mix(in srgb, var(--m3-primary) 35%, transparent);
@@ -1018,14 +1027,20 @@ page::before {
 .gaming-panel > * { flex: none; width: 100%; min-width: 0; }
 
 /* Diálogo propio de Novanner (0.5.3): reemplaza el confirm() del
-   WebView, que se anunciaba como «tauri.localhost dice». */
+   WebView, que se anunciaba como «tauri.localhost dice». 0.7.2: se
+   monta con portal en document.body (controls.tsx NovaDialog), fuera
+   de .page — con scroll y animación transform en la página, el fixed
+   se refería a la página entera y el cuadro salía arriba recortado
+   (Tony en Rendimiento y Desinstalar). Aquí: mitad de la ventana,
+   completo a cualquier tamaño; el cuerpo hace scroll si no cabe. */
 .nova-dialog-backdrop {
   position: fixed; inset: 0; z-index: 200; display: grid; place-items: center;
   padding: 20px; background: rgba(8, 10, 16, 0.55);
   backdrop-filter: blur(3px); animation: pop-in 140ms ease-out both;
 }
 .nova-dialog {
-  width: min(560px, 100%); max-height: min(82vh, 720px); overflow-y: auto;
+  width: min(560px, calc(100vw - 40px));
+  max-height: min(calc(100dvh - 40px), 720px); overflow-y: auto;
   border-radius: 22px; padding: 22px 24px 18px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 88%, transparent), var(--pane, var(--m3-surface-container)));
   border: 1px solid var(--pane-edge, var(--m3-outline-variant));

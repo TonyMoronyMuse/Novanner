@@ -60,6 +60,7 @@ struct Entrada {
     fecha: String,
     icono: String,
     sistema: bool,
+    install_location: String,
     uninstall: String,
     quiet: String,
 }
@@ -181,6 +182,7 @@ fn leer_entrada(vista: &str, raiz: HKEY, vista_flag: u32, clave_nombre: &str) ->
         tamano_kb: u64::from(dword(clave, "EstimatedSize")),
         fecha: texto(clave, "InstallDate"),
         icono: texto(clave, "DisplayIcon"),
+        install_location: texto(clave, "InstallLocation"),
         uninstall: texto(clave, "UninstallString"),
         quiet: texto(clave, "QuietUninstallString"),
         nombre,
@@ -338,22 +340,34 @@ pub async fn desinstalar_programa(id: String, silencioso: bool) -> Result<String
     .map_err(|e| e.to_string())?
 }
 
-/// Icono de un programa como data URL PNG (32 px), o `None`. La
+/// Icono de un programa como data URL PNG (32 px), o `None` solo si
+/// ni el genérico de Windows se pudo extraer (la pestaña pinta
+/// entonces su marcador con la inicial: nunca hueco vacío). Se pide
+/// por `id` y la entrada se relee del registro, como al desinstalar.
+/// Respaldos en orden (0.7.2, Tony: varios programas sin icono):
+/// DisplayIcon → exe del desinstalador → primer .exe/.ico de
+/// InstallLocation → caché MSI `C:\\Windows\\Installer\\{GUID}` →
+/// icono genérico de aplicación de Windows (shell32). Perezoso: la
 /// pestaña los pide de uno en uno para lo visible y los cachea.
 #[tauri::command]
-pub async fn programa_icono(display_icon: String) -> Result<Option<String>, String> {
+pub async fn programa_icono(id: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (ruta, indice) = match display_icon.rsplit_once(',') {
-            Some((ruta, indice)) => (
-                ruta.trim().trim_matches('"').to_string(),
-                indice.trim().parse::<i32>().unwrap_or(0),
-            ),
-            None => (display_icon.trim().trim_matches('"').to_string(), 0),
+        let Some((vista, clave_nombre)) = id.split_once('|') else {
+            return Ok(None);
         };
-        let ruta = expandir(&ruta);
-        if ruta.is_empty() || !PathBuf::from(&ruta).is_file() {
+        if clave_nombre.is_empty() || clave_nombre.contains(['\\', '/']) {
             return Ok(None);
         }
+        let Some((raiz, flag)) = vistas()
+            .into_iter()
+            .find(|(nombre, _, _)| *nombre == vista)
+            .map(|(_, raiz, flag)| (raiz, flag))
+        else {
+            return Ok(None);
+        };
+        let Some(entrada) = leer_entrada(vista, raiz, flag, clave_nombre) else {
+            return Ok(None);
+        };
         // SAFETY: COM para este hilo trabajador (extracción de iconos).
         let _ = unsafe {
             windows::Win32::System::Com::CoInitializeEx(
@@ -361,30 +375,86 @@ pub async fn programa_icono(display_icon: String) -> Result<Option<String>, Stri
                 windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
             )
         };
-        let Ok(icono) = norbanner_shell::icons::load_icon_at(&ruta, indice, 32) else {
-            return Ok(None);
-        };
-        let mut rgba = icono.bgra.clone();
-        for px in rgba.chunks_exact_mut(4) {
-            px.swap(0, 2);
-        }
-        let mut png_bytes = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut png_bytes, icono.width, icono.height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let Ok(mut writer) = encoder.write_header() else {
-                return Ok(None);
-            };
-            if writer.write_image_data(&rgba).is_err() {
-                return Ok(None);
+        let mut candidatos = norbanner_core::desinstalar::candidatos_icono(
+            &entrada.icono,
+            &entrada.uninstall,
+            &entrada.quiet,
+        );
+        // InstallLocation: primer .exe/.ico de la carpeta (tope de
+        // escaneo; es un respaldo, no un inventario).
+        let carpeta = expandir(entrada.install_location.trim().trim_matches('"'));
+        if !carpeta.is_empty() {
+            if let Ok(lectura) = std::fs::read_dir(&carpeta) {
+                for archivo in lectura.flatten().take(64) {
+                    let ruta = archivo.path();
+                    let ext = ruta
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if ext == "exe" || ext == "ico" {
+                        candidatos.push((ruta.to_string_lossy().into_owned(), 0));
+                        break;
+                    }
+                }
             }
         }
-        use base64::Engine;
-        Ok(Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png_bytes)
-        )))
+        // Caché MSI: la clave de desinstalación de un MSI es su GUID y
+        // Windows guarda ahí su ProductIcon (ARPPRODUCTICON).
+        if clave_nombre.starts_with('{') && clave_nombre.ends_with('}') {
+            let sistema = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let cache = PathBuf::from(sistema)
+                .join("Installer")
+                .join(clave_nombre);
+            if let Ok(lectura) = std::fs::read_dir(&cache) {
+                for archivo in lectura.flatten().take(64) {
+                    let ruta = archivo.path();
+                    if ruta.is_file() {
+                        candidatos.push((ruta.to_string_lossy().into_owned(), 0));
+                    }
+                }
+            }
+        }
+        // Genérico de aplicación de Windows: último respaldo.
+        let sistema = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        candidatos.push((
+            PathBuf::from(sistema)
+                .join(r"System32\shell32.dll")
+                .to_string_lossy()
+                .into_owned(),
+            2,
+        ));
+        for (ruta, indice) in candidatos {
+            let ruta = expandir(&ruta);
+            if ruta.is_empty() || !PathBuf::from(&ruta).is_file() {
+                continue;
+            }
+            let Ok(icono) = norbanner_shell::icons::load_icon_at(&ruta, indice, 32) else {
+                continue;
+            };
+            let mut rgba = icono.bgra.clone();
+            for px in rgba.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            let mut png_bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png_bytes, icono.width, icono.height);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let Ok(mut writer) = encoder.write_header() else {
+                    continue;
+                };
+                if writer.write_image_data(&rgba).is_err() {
+                    continue;
+                }
+            }
+            use base64::Engine;
+            return Ok(Some(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(png_bytes)
+            )));
+        }
+        Ok(None)
     })
     .await
     .map_err(|e| e.to_string())?

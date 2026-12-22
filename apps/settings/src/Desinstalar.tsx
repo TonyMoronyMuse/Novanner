@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   desinstalarPrograma, listarProgramas, programaIcono, type Programa,
 } from "./config";
-import { Card, Row, Toggle } from "./controls";
+import { Card, NovaDialog, Row, Toggle } from "./controls";
 import type { Texts } from "./i18n";
 
 /** 0.7.0: pestaña «Desinstalar» — programas de Windows del registro
@@ -80,17 +80,20 @@ export function Desinstalar({ t }: { t: Texts }) {
   }, [programas, busca, orden, mostrarSistema]);
 
   // Iconos perezosos con tope: de uno en uno, solo los visibles,
-  // cacheados por DisplayIcon. Nunca frena la lista.
+  // cacheados por id. Se piden para TODOS (0.7.2: sin DisplayIcon el
+  // backend cae al desinstalador/InstallLocation/caché MSI/genérico;
+  // antes esos quedaban con hueco vacío). Nunca frena la lista:
+  // mientras llega, la fila muestra la inicial del programa.
   useEffect(() => {
     let vivo = true;
     void (async () => {
       for (const p of visibles.slice(0, 200)) {
         if (!vivo) return;
-        if (!p.icono || iconosPedidos.current.has(p.icono)) continue;
-        iconosPedidos.current.add(p.icono);
-        const icono = await programaIcono(p.icono).catch(() => null);
+        if (iconosPedidos.current.has(p.id)) continue;
+        iconosPedidos.current.add(p.id);
+        const icono = await programaIcono(p.id).catch(() => null);
         if (!vivo) return;
-        setIconos((prev) => ({ ...prev, [p.icono]: icono }));
+        setIconos((prev) => ({ ...prev, [p.id]: icono }));
       }
     })();
     return () => { vivo = false; };
@@ -143,9 +146,11 @@ export function Desinstalar({ t }: { t: Texts }) {
               .filter(Boolean).join(" · ");
             return (
               <div key={p.id} className="desinstalar-fila">
-                {iconos[p.icono]
-                  ? <img src={iconos[p.icono] ?? undefined} alt="" width={32} height={32} />
-                  : <span style={{ width: 32, height: 32, flex: "none" }} aria-hidden="true" />}
+                {iconos[p.id]
+                  ? <img src={iconos[p.id] ?? undefined} alt="" width={32} height={32} />
+                  : <span className="desinstalar-icono-generico" aria-hidden="true">
+                      {(p.nombre.trim()[0] ?? "?").toUpperCase()}
+                    </span>}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <strong>{p.nombre}</strong>
                   {p.esNovanner && <span> · {t.uninstallThisApp}</span>}
@@ -165,31 +170,20 @@ export function Desinstalar({ t }: { t: Texts }) {
       </Row>
     </Card>
     {confirmando && (
-      <div className="nova-dialog-backdrop" role="dialog" aria-modal="true"
-        aria-label={t.uninstallConfirmTitle.replace("{name}", confirmando.nombre)}>
-        <div className="nova-dialog">
-          <div className="nova-dialog-brand">Novanner</div>
-          <h2>{t.uninstallConfirmTitle.replace("{name}", confirmando.nombre)}</h2>
-          <div className="nova-dialog-body">
-            {t.uninstallConfirmBody.replace("{name}", confirmando.nombre)}
-            {confirmando.esNovanner && `\n\n${t.uninstallNovannerWarning}`}
+      <NovaDialog danger disabled={lanzando}
+        title={t.uninstallConfirmTitle.replace("{name}", confirmando.nombre)}
+        cancelLabel={t.pluginsFtCancel} confirmLabel={t.uninstallButton}
+        onCancel={() => setConfirmando(null)}
+        onConfirm={() => void desinstalar()}>
+        {t.uninstallConfirmBody.replace("{name}", confirmando.nombre)}
+        {confirmando.esNovanner && `\n\n${t.uninstallNovannerWarning}`}
+        {confirmando.silencioso && (
+          <div style={{ marginTop: 14 }}>
+            <Toggle label={t.uninstallSilent} checked={silencioso}
+              onChange={setSilencioso} />
           </div>
-          {confirmando.silencioso && (
-            <div style={{ marginTop: 14 }}>
-              <Toggle label={t.uninstallSilent} checked={silencioso}
-                onChange={setSilencioso} />
-            </div>
-          )}
-          <div className="nova-dialog-actions">
-            <button type="button" className="nova-dialog-cancel" disabled={lanzando}
-              onClick={() => setConfirmando(null)}>{t.pluginsFtCancel}</button>
-            <button type="button" className="nova-dialog-confirm" data-danger="true"
-              disabled={lanzando} onClick={() => void desinstalar()}>
-              {t.uninstallButton}
-            </button>
-          </div>
-        </div>
-      </div>
+        )}
+      </NovaDialog>
     )}
   </>;
 }

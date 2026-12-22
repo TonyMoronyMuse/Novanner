@@ -6,6 +6,48 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.2] — Novanner by TonyMorony
+
+### Español
+
+- **Confirmación en la mitad de la ventana**: el cuadro de
+  confirmación salía pegado arriba y recortado al abrirlo con la
+  lista desplazada (Rendimiento y Desinstalar). Ahora el diálogo
+  compartido se monta fuera de la página, centrado y completo a
+  cualquier scroll y tamaño, en Rendimiento, Desinstalar, Gaming y
+  Plugins; Escape y clic fuera cancelan.
+- **Desinstalar sin huecos de icono**: los programas sin icono en
+  el registro (componentes Microsoft/SQL y similares) ahora caen al
+  exe del desinstalador, a su carpeta de instalación, a la caché
+  MSI o al icono genérico de Windows; mientras llega se ve la
+  inicial del programa, nunca un hueco vacío.
+- **Widgets de Windows ya se puede apagar**: la directiva de equipo
+  que se escribía antes la rechazaba Windows con «Acceso denegado»
+  incluso como administrador. Ahora se apaga por usuario, como en
+  Configuración de Windows (botón Widgets fuera + directiva de
+  usuario), reversible con el mismo historial. El intento fallido
+  anterior se puede reintentar con el mismo interruptor.
+
+### English
+
+- **Confirmation dialog centered**: the confirmation box appeared
+  stuck at the top and clipped when opened with the list scrolled
+  (Performance and Uninstall). The shared dialog now mounts outside
+  the page, centered and complete at any scroll position and window
+  size, in Performance, Uninstall, Gaming and Plugins; Escape and
+  clicking outside cancel.
+- **No empty icon slots in Uninstall**: programs with no icon in
+  the registry (Microsoft/SQL components and the like) now fall
+  back to the uninstaller exe, their install folder, the MSI cache
+  or the generic Windows app icon; while it loads, the program's
+  initial shows instead of an empty gap.
+- **Windows Widgets can now be turned off**: the machine policy
+  written before was refused by Windows with "Access denied" even
+  as administrator. It is now turned off per user, as in Windows
+  Settings (Widgets button off + user policy), reversible through
+  the same history. The earlier failed attempt can be retried with
+  the same switch.
+
 ## [0.7.1] — Novanner by TonyMorony
 
 ### Español

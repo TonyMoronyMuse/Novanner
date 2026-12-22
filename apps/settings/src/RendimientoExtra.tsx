@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   performanceHelper, performanceStatus, type PerfStatus, type PerfTweak,
 } from "./config";
-import { Card, Row, Toggle } from "./controls";
+import { Card, NovaDialog, Row, Toggle } from "./controls";
 import type { Texts } from "./i18n";
 
 /** 0.7.1: sección Rendimiento — «Lo que Novanner ya reemplaza» y
@@ -364,25 +364,12 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
       <Row label={L("Sin tocar", "Left alone")} hint={t.performanceExcludedHint}><span /></Row>
     </Card>
     {dialog ? (
-      <div className="nova-dialog-backdrop" role="presentation"
-        onClick={() => { dialog.resolve(false); setDialog(null); }}>
-        <div className="nova-dialog" role="alertdialog" aria-modal="true" aria-label={dialog.title}
-          onClick={(e) => e.stopPropagation()}>
-          <div className="nova-dialog-brand">Novanner</div>
-          <h2>{dialog.title}</h2>
-          <div className="nova-dialog-body">{dialog.body}</div>
-          <div className="nova-dialog-actions">
-            <button type="button" className="nova-dialog-cancel"
-              onClick={() => { dialog.resolve(false); setDialog(null); }}>
-              {L("Cancelar", "Cancel")}
-            </button>
-            <button type="button" className="nova-dialog-confirm" data-danger={dialog.danger === true}
-              onClick={() => { dialog.resolve(true); setDialog(null); }}>
-              {dialog.confirmLabel}
-            </button>
-          </div>
-        </div>
-      </div>
+      <NovaDialog title={dialog.title} danger={dialog.danger}
+        cancelLabel={L("Cancelar", "Cancel")} confirmLabel={dialog.confirmLabel}
+        onCancel={() => { dialog.resolve(false); setDialog(null); }}
+        onConfirm={() => { dialog.resolve(true); setDialog(null); }}>
+        {dialog.body}
+      </NovaDialog>
     ) : null}
   </>;
 }

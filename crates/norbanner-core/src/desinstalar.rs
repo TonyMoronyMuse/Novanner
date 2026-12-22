@@ -144,6 +144,66 @@ pub fn dividir_args(resto: &str) -> Vec<String> {
     args
 }
 
+/// Parsea un `DisplayIcon` del registro: `ruta,índice`,
+/// `"ruta con espacios",-2` (índice negativo = id de recurso),
+/// `%ProgramFiles%\App\app.exe,0`, o ruta a secas sin índice.
+/// `None` si no hay ruta. La expansión de `%VAR%` la hace quien lee
+/// el registro (necesita el entorno); aquí solo se parte bien: una
+/// coma dentro de la ruta entrecomillada no es el separador, y un
+/// sufijo tras la última coma solo es índice si es un entero.
+#[must_use]
+pub fn parsear_display_icon(display_icon: &str) -> Option<(String, i32)> {
+    let texto = display_icon.trim();
+    if texto.is_empty() {
+        return None;
+    }
+    if let Some(sin_comilla) = texto.strip_prefix('"') {
+        let fin = sin_comilla.find('"')?;
+        let ruta = sin_comilla[..fin].trim().to_string();
+        if ruta.is_empty() {
+            return None;
+        }
+        let resto = sin_comilla[fin + 1..].trim();
+        let indice = resto
+            .strip_prefix(',')
+            .and_then(|n| n.trim().parse::<i32>().ok())
+            .unwrap_or(0);
+        return Some((ruta, indice));
+    }
+    if let Some((ruta, indice)) = texto.rsplit_once(',') {
+        if let Ok(indice) = indice.trim().parse::<i32>() {
+            let ruta = ruta.trim().trim_matches('"').trim().to_string();
+            if !ruta.is_empty() {
+                return Some((ruta, indice));
+            }
+        }
+    }
+    Some((texto.trim_matches('"').trim().to_string(), 0))
+}
+
+/// Candidatos de icono para una entrada, en orden de preferencia
+/// (0.7.2: varios programas salían sin icono, hueco vacío — MCA
+/// Selector, componentes Microsoft/SQL…— porque su DisplayIcon
+/// falta, apunta a un archivo que ya no existe o es una caché MSI).
+/// Cada candidato es `(ruta, índice)` sin expandir `%VAR%`:
+/// primero `DisplayIcon`, después el exe del desinstalador.
+pub fn candidatos_icono(display_icon: &str, uninstall: &str, quiet: &str) -> Vec<(String, i32)> {
+    let mut out: Vec<(String, i32)> = Vec::new();
+    if let Some(c) = parsear_display_icon(display_icon) {
+        out.push(c);
+    }
+    // 2. El exe del desinstalador oficial (nunca msiexec: su icono
+    //    genérico no dice nada del programa).
+    for comando in [uninstall, quiet] {
+        if let Some(c) = parsear(comando) {
+            if !c.msi && !out.iter().any(|(r, _)| r.eq_ignore_ascii_case(&c.exe)) {
+                out.push((c.exe, 0));
+            }
+        }
+    }
+    out
+}
+
 /// ¿Es un componente del sistema / actualización que la lista oculta
 /// por defecto? (interruptor para mostrarlos en la pestaña).
 #[must_use]
@@ -239,6 +299,38 @@ mod tests {
         assert_eq!(parsear(r#""C:\App\un.exe"#), None);
         // msiexec sin GUID válido tampoco.
         assert_eq!(parsear("MsiExec.exe /I{no-es-guid}"), None);
+    }
+
+    #[test]
+    fn display_icon_se_parsea_con_indice_comillas_y_variables() {
+        assert_eq!(
+            parsear_display_icon(r"C:\App\app.exe,2"),
+            Some((r"C:\App\app.exe".into(), 2)));
+        assert_eq!(
+            parsear_display_icon(r#""C:\Program Files\App, Inc\app.exe",-2"#),
+            Some((r"C:\Program Files\App, Inc\app.exe".into(), -2)));
+        assert_eq!(
+            parsear_display_icon(r"%ProgramFiles%\App\app.ico"),
+            Some((r"%ProgramFiles%\App\app.ico".into(), 0)));
+        assert_eq!(
+            parsear_display_icon(r"C:\App\app.exe, no-es-indice"),
+            Some((r"C:\App\app.exe, no-es-indice".into(), 0)));
+        assert_eq!(parsear_display_icon(""), None);
+        assert_eq!(parsear_display_icon("   "), None);
+    }
+
+    #[test]
+    fn candidatos_icono_caen_al_desinstalador_nunca_a_msiexec() {
+        // Sin DisplayIcon: el exe del UninstallString.
+        let c = candidatos_icono("", r#""C:\App\unins000.exe" /SILENT"#, "");
+        assert_eq!(c, vec![(r"C:\App\unins000.exe".into(), 0)]);
+        // MSI sin DisplayIcon: ningún candidato (la caché MSI y el
+        // genérico los pone quien lee el disco).
+        let guid = "{12345678-1234-1234-1234-123456789ABC}";
+        assert!(candidatos_icono("", &format!("MsiExec.exe /I{guid}"), "").is_empty());
+        // Con DisplayIcon va primero y no se duplica el mismo exe.
+        let c = candidatos_icono(r"C:\App\app.exe,1", r"C:\App\app.exe /S", "");
+        assert_eq!(c, vec![(r"C:\App\app.exe".into(), 1)]);
     }
 
     #[test]
