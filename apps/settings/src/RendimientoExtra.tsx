@@ -30,8 +30,8 @@ export interface RendimientoItem {
 export const REEMPLAZA: RendimientoItem[] = [
   {
     id: "widgets-off", reused: true,
-    es: "Reemplazo: los widgets y el clima de Novanner. Pierdes: el panel de noticias de Windows y su navegador en segundo plano (eso es justo lo que se apaga).",
-    en: "Replacement: Novanner's own widgets and weather. You lose: the Windows news board and its background web view (exactly what gets turned off).",
+    es: "Reemplazo: los widgets y el clima de Novanner. Pierdes: el botón y el panel de noticias de Windows (eso es justo lo que se apaga); su proceso puede seguir hasta que cierres sesión.",
+    en: "Replacement: Novanner's own widgets and weather. You lose: the Windows Widgets button and news board (exactly what gets turned off); its process may keep running until you sign out.",
   },
   {
     id: "busqueda-web-inicio-off",

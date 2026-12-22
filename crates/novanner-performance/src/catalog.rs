@@ -214,23 +214,27 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Memory integrity (HVCI) off", "Microsoft suggests turning it off for gaming: often several more FPS on mid-range CPUs. It lowers a Windows security protection; turn it back on from Restore whenever you need it."],
             ops: vec![json!({"kind":"reg","key":"HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity","name":"Enabled","type":"dword","value":0})],
         },
-        // 0.7.2: antes escribía la directiva de equipo
-        // HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests y
-        // en la PC de Tony Windows la rechazó con «Acceso denegado»
-        // (os error 5) incluso desde el helper elevado: esa clave de
-        // políticas no admite escritura del administrador en su
-        // Windows. Ruta por usuario, la misma que usa Configuración de
-        // Windows (Personalización > Barra de tareas > Widgets):
-        // TaskbarDa=0 quita el botón y el panel deja de lanzarse, más
-        // la directiva de usuario AllowNewsAndInterests=0. Reversible
-        // igual, con historial antes de escribir.
+        // 0.7.3: SOLO TaskbarDa, la ruta de Configuración de Windows
+        // (Personalización > Barra de tareas > Widgets). Historia:
+        // 0.7.1 escribía la directiva de equipo
+        // HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests
+        // y Windows la rechazó con «Acceso denegado» (os error 5)
+        // incluso elevado; 0.7.2 añadió TaskbarDa pero mantuvo una
+        // directiva de usuario HKCU\SOFTWARE\Policies\Microsoft\Dsh
+        // y al reintentar volvió el mismo «reg-write: Acceso
+        // denegado». La rama Policies\Microsoft\Dsh está protegida en
+        // su Windows en ambas colmenas: fuera por completo. TaskbarDa
+        // =0 quita el botón y el panel deja de lanzarse; el proceso
+        // de widgets puede seguir vivo hasta cerrar sesión (la UI lo
+        // dice). Reversible igual, historial antes de escribir, y
+        // las filas viejas que referencian Dsh se descartan sin
+        // escribir esa clave nunca (engine.rs).
         Tweak {
             id: "widgets-off", group: "services", risk: "safe", recommended: true, reboot: "relogin",
-            es: ["Widgets de Windows apagados", "Quita el panel de noticias y el tiempo de tu usuario, que mantiene un navegador web abierto en segundo plano gastando RAM y CPU."],
-            en: ["Windows Widgets off", "Removes the news and weather board for your user, which keeps a web view running in the background using RAM and CPU."],
+            es: ["Widgets de Windows apagados", "Quita el botón y el panel de noticias y el tiempo de tu usuario, que mantiene un navegador web abierto en segundo plano gastando RAM y CPU. El proceso de widgets puede seguir hasta que cierres sesión."],
+            en: ["Windows Widgets off", "Removes the Widgets button and the news and weather board for your user, which keeps a web view running in the background using RAM and CPU. The widgets process may keep running until you sign out."],
             ops: vec![
                 json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"TaskbarDa","type":"dword","value":0}),
-                json!({"kind":"reg","key":"HKCU\\SOFTWARE\\Policies\\Microsoft\\Dsh","name":"AllowNewsAndInterests","type":"dword","value":0}),
             ],
         },
         // Source: Microsoft Edge policies StartupBoostEnabled and BackgroundModeEnabled (learn.microsoft.com/deployedge/microsoft-edge-policies)
@@ -473,16 +477,16 @@ mod catalog_tests {
 
     #[test]
     fn hklm_y_servicios_siempre_elevados_y_widgets_por_usuario() {
-        // 0.7.2: ningún ajuste escribe HKLM\SOFTWARE\Policies\Microsoft\Dsh
-        // (Windows lo rechazó con os error 5 en la PC de Tony, incluso
-        // elevado); Widgets va por usuario (TaskbarDa + directiva HKCU).
+        // 0.7.3: ningún ajuste escribe ninguna clave Dsh de políticas,
+        // ni HKLM ni HKCU (ambas rechazadas con os error 5 en la PC de
+        // Tony); Widgets es SOLO TaskbarDa, sin Policies.
         let all = tweaks();
         for t in &all {
             for op in &t.ops {
                 let key = op["key"].as_str().unwrap_or("");
                 assert!(
-                    !key.eq_ignore_ascii_case(r"HKLM\SOFTWARE\Policies\Microsoft\Dsh"),
-                    "{} escribe la clave Dsh de equipo rechazada", t.id);
+                    !key.to_ascii_lowercase().contains(r"\policies\microsoft\dsh"),
+                    "{} escribe una clave Dsh de políticas rechazada: {key}", t.id);
                 if key.starts_with("HKLM") || op["kind"] == "service" {
                     assert!(needs_elevation(t),
                         "{} escribe HKLM/servicios y debe ir por el helper elevado", t.id);
@@ -491,8 +495,13 @@ mod catalog_tests {
         }
         let widgets = all.iter().find(|t| t.id == "widgets-off").unwrap();
         assert!(!needs_elevation(widgets), "widgets-off ya es por usuario (HKCU)");
-        assert!(widgets.ops.iter().any(|op| op["name"] == "TaskbarDa"
-            && op["key"].as_str().unwrap_or("").starts_with("HKCU")));
+        // Exactamente una operación: TaskbarDa, sin Policies/Dsh.
+        assert_eq!(widgets.ops.len(), 1, "widgets-off debe ser solo TaskbarDa: {:?}", widgets.ops);
+        assert_eq!(widgets.ops[0]["name"], "TaskbarDa");
+        assert_eq!(
+            widgets.ops[0]["key"],
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        assert_eq!(widgets.ops[0]["value"], 0);
         // Y los HKLM conocidos siguen marcados como elevados.
         for id in ["edge-background-off", "telemetry", "memory-integrity-off"] {
             let t = all.iter().find(|t| t.id == id).unwrap();

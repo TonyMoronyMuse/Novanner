@@ -70,6 +70,23 @@ fn s<'a>(op: &'a Value, field: &str) -> &'a str {
     op[field].as_str().unwrap_or("")
 }
 
+/// 0.7.3: la clave de políticas de Widgets
+/// (`...\Policies\Microsoft\Dsh`, HKLM en 0.7.1 y HKCU en 0.7.2) la
+/// rechazó Windows con «Acceso denegado» (os error 5) en la PC de
+/// Tony en ambas colmenas. Una fila de historial vieja que la
+/// referencia se DESCARTA sin escribirla ni borrarla nunca: ni al
+/// reintentar (deshacer la fila failed anterior), ni al restaurar,
+/// ni al deshacer un aplicar a medias. El resto de la fila
+/// (TaskbarDa) sí se restaura a su valor anterior exacto.
+pub fn is_rejected_dsh_op(op: &Value) -> bool {
+    s(op, "kind") == "reg"
+        && s(op, "key").to_ascii_lowercase().contains(r"\policies\microsoft\dsh")
+}
+
+fn is_rejected_dsh_entry(entry: &Value) -> bool {
+    is_rejected_dsh_op(&entry["op"])
+}
+
 /// The battery-side value a power setting is written with: on a laptop
 /// ("acOnly") the value that was already there is kept, so only the
 /// plugged-in side changes.
@@ -377,6 +394,11 @@ impl Engine {
 
     /// Writes back what was there before (a value that did not exist is removed again).
     fn undo(&self, entry: &Value) -> Res<()> {
+        // Fila vieja de Widgets: la entrada Dsh se descarta, jamás se escribe.
+        if is_rejected_dsh_entry(entry) {
+            crate::store::diag_log("gaming: entrada Dsh de políticas descartada sin escribir (fila vieja de Widgets)");
+            return Ok(());
+        }
         let (op, prior, result) = (&entry["op"], &entry["prior"], &entry["result"]);
         if result["skipped"].as_bool() == Some(true) {
             return Ok(());
@@ -424,6 +446,11 @@ impl Engine {
 
     /// ¿El valor actual ya es el anterior guardado? (verificación al restaurar)
     fn verify_restored(&self, entry: &Value) -> Res<bool> {
+        // Descartada = restaurada a efectos de la fila: no se relee ni
+        // se exige nada de la clave rechazada.
+        if is_rejected_dsh_entry(entry) {
+            return Ok(true);
+        }
         let (op, prior, result) = (&entry["op"], &entry["prior"], &entry["result"]);
         if result["skipped"].as_bool() == Some(true) {
             return Ok(true);
@@ -471,7 +498,10 @@ impl Engine {
         if let Some(old) = self.changes().into_iter().find(|c| c.id == id && c.status != "confirmed") {
             let _ = self.restore_row(&old);
         }
-        let concrete = self.expand(ops);
+        // Defensa en profundidad: ninguna op Dsh de políticas llega a
+        // escribirse aunque un catálogo viejo la trajera.
+        let concrete: Vec<Value> = self.expand(ops).into_iter()
+            .filter(|op| !is_rejected_dsh_op(op)).collect();
         if concrete.is_empty() {
             return Err("not-applicable".into());
         }
@@ -589,7 +619,9 @@ impl Engine {
         let mut failed = Vec::new();
         let mut reboot = "none";
         let existing: Vec<String> = self.changes().into_iter().filter(|c| c.status == "confirmed").map(|c| c.id).collect();
-        crate::store::diag_log(&format!("gaming: aplicar {} tweaks: {}", ids.len(), ids.join(",")));
+        crate::store::diag_log(&format!(
+            "gaming: aplicar {} tweaks: {} (motor {})",
+            ids.len(), ids.join(","), env!("CARGO_PKG_VERSION")));
         // Catalog order: the power plan first, so per-plan settings land in the new plan.
         for tweak in catalog::tweaks().iter().filter(|t| ids.iter().any(|i| i == t.id)) {
             if existing.iter().any(|e| e == tweak.id) {
@@ -748,6 +780,33 @@ mod tests {
         let _ = engine.apply_custom("test-tweak-2", &ops, "none");
         assert_eq!(engine.restore("test-tweak-2"), Ok(true));
         assert!(engine.changes().is_empty());
+    }
+
+    #[test]
+    fn filas_viejas_de_widgets_con_dsh_se_descartan_sin_escribir() {
+        // 0.7.3: fila failed de 0.7.1 (HKLM Dsh) y de 0.7.2 (TaskbarDa
+        // + HKCU Dsh) con prior exists=true: restaurar/reintentar NO
+        // debe escribir la clave rechazada. En Linux reg::set falla
+        // siempre («windows-only»), así que si el descarte no
+        // funcionara, restore devolvería Err; con descarte, la fila
+        // se borra y TaskbarDa se restaura (remove = Ok en el stub).
+        let engine = test_engine();
+        let entries = vec![
+            json!({"op": {"kind":"reg","key":r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced","name":"TaskbarDa","type":"dword","value":0},
+                   "prior": {"exists": false}, "result": {}}),
+            json!({"op": {"kind":"reg","key":r"HKCU\SOFTWARE\Policies\Microsoft\Dsh","name":"AllowNewsAndInterests","type":"dword","value":0},
+                   "prior": {"exists": true, "type": "dword", "value": 1}, "result": {}}),
+            json!({"op": {"kind":"reg","key":r"HKLM\SOFTWARE\Policies\Microsoft\Dsh","name":"AllowNewsAndInterests","type":"dword","value":0},
+                   "prior": {"exists": true, "type": "dword", "value": 1}, "result": {}}),
+        ];
+        engine.save_row("widgets-off", &entries, "relogin", "failed", Some("reg-write: Acceso denegado. (os error 5)")).unwrap();
+        assert_eq!(engine.restore("widgets-off"), Ok(true));
+        assert!(engine.changes().is_empty(), "la fila vieja debe quedar descartada/restaurada");
+        // Y el filtro de ops reconoce ambas colmenas, sin tocar otras Policies.
+        assert!(is_rejected_dsh_op(&json!({"kind":"reg","key":r"HKLM\SOFTWARE\Policies\Microsoft\Dsh"})));
+        assert!(is_rejected_dsh_op(&json!({"kind":"reg","key":r"HKCU\software\policies\microsoft\dsh"})));
+        assert!(!is_rejected_dsh_op(&json!({"kind":"reg","key":r"HKLM\SOFTWARE\Policies\Microsoft\Edge"})));
+        assert!(!is_rejected_dsh_op(&json!({"kind":"reg","key":r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"})));
     }
 
     #[test]

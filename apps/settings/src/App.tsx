@@ -271,6 +271,22 @@ export function App() {
     if (palette) getCurrentWindow().setTheme(lightScheme ? "light" : "dark").catch(() => {});
   }, [palette, lightScheme]);
 
+  // 0.7.3: la paleta también en :root (documentElement), no solo en
+  // .app. NovaDialog se monta con portal en document.body (centrado
+  // 0.7.2), fuera de .app: con las variables solo en .app el portal
+  // caía a los valores por defecto azules/grises de :root y el cuadro
+  // salía ajeno al tema rojo/marrón de Tony. En :root, el diálogo
+  // hereda el tema activo igual que el resto de la ventana.
+  useEffect(() => {
+    if (!palette) return;
+    const root = document.documentElement;
+    for (const [name, colour] of Object.entries(paletteStyle(palette))) {
+      root.style.setProperty(name, String(colour));
+    }
+    root.dataset.scheme = lightScheme ? "light" : "dark";
+    root.style.colorScheme = lightScheme ? "light" : "dark";
+  }, [palette, lightScheme]);
+
   // A preview of the logo the bar shows, when it is the user's own image.
   const logoPath = config?.bar.logo ?? "";
   useEffect(() => {

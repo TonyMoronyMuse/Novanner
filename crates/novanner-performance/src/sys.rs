@@ -306,7 +306,7 @@ pub mod reg {
                     Err(scm_error) => {
                         let (root, path) = split_key(key)?;
                         let raw = encode(kind, value)?;
-                        return write_value(&root, path, name, &raw)
+                        return write_value(key, &root, path, name, &raw)
                             .map_err(|registry_error| format!("{scm_error}; {registry_error}"));
                     }
                 }
@@ -314,28 +314,32 @@ pub mod reg {
         }
         let (root, path) = split_key(key)?;
         let raw = encode(kind, value)?;
-        write_value(&root, path, name, &raw)
+        write_value(key, &root, path, name, &raw)
     }
 
     /// Opens the key asking only for the right to set a value (a
     /// full-access open is refused on keys whose permissions Windows
     /// trimmed, even to administrators), creating it when missing.
-    fn write_value(root: &RegKey, path: &str, name: &str, raw: &RegValue) -> Res<()> {
+    fn write_value(key: &str, root: &RegKey, path: &str, name: &str, raw: &RegValue) -> Res<()> {
         let k = match root.open_subkey_with_flags(path, KEY_SET_VALUE) {
             Ok(k) => k,
             Err(_) => root
                 .create_subkey_with_flags(path, KEY_SET_VALUE)
                 .map(|(k, _)| k)
-                .map_err(|e| format!("reg-open: {e}"))?,
+                // 0.7.3: la clave exacta en el error/log, para saber
+                // qué denegó Windows sin adivinar (Widgets 0.7.2 no la
+                // decía). Sin datos personales: solo la ruta de la clave.
+                .map_err(|e| format!("reg-open {key} \\{name}: {e}"))?,
         };
-        k.set_raw_value(name, raw).map_err(|e| format!("reg-write: {e}"))
+        k.set_raw_value(name, raw)
+            .map_err(|e| format!("reg-write {key} \\{name}: {e}"))
     }
 
     pub fn remove(key: &str, name: &str) -> Res<()> {
         split_key(key)?;
         let Some(k) = open(key, KEY_READ | KEY_SET_VALUE) else { return Ok(()) };
         if k.delete_value(name).is_err() && exists(key, name) {
-            return Err("reg-delete-failed".into());
+            return Err(format!("reg-delete-failed {key} \\{name}"));
         }
         Ok(())
     }

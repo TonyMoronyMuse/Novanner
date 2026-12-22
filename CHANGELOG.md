@@ -6,6 +6,53 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.3] — Novanner by TonyMorony
+
+### Español
+
+- **Confirmación con tu tema**: el cuadro de confirmación ya sale
+  centrado, pero con colores azul/gris ajenos a tu tema. La causa:
+  las variables del tema vivían solo dentro de la ventana y el
+  diálogo se monta fuera de la página (para centrarse), donde caía
+  a los colores por defecto. Ahora la paleta del tema activo vive
+  también en la raíz del documento y el diálogo usa la misma
+  superficie, borde, texto, acento, botones y radios que el resto
+  de Novanner, en Rendimiento, Desinstalar, Gaming y Plugins; el
+  botón de peligro va en el rojo del tema.
+- **Widgets de Windows, de raíz**: al reintentar volvió «Acceso
+  denegado». La directiva de políticas de Widgets
+  (`Policies\Microsoft\Dsh`) está protegida en tu Windows tanto en
+  equipo como en usuario, así que fuera por completo: ahora solo
+  se escribe `TaskbarDa = 0`, lo mismo que Configuración de
+  Windows → Personalización → Barra de tareas → Widgets. El
+  intento fallido anterior se descarta sin volver a tocar esa
+  clave, Restaurar devuelve tu valor anterior exacto, y si algo
+  deniega, el error y el registro dicen la clave exacta. El botón
+  y el panel se van; el proceso de widgets puede seguir hasta que
+  cierres sesión.
+
+### English
+
+- **Confirmation dialog in your theme**: the confirmation box was
+  already centered, but in blue/gray colors foreign to your theme.
+  Cause: the theme variables lived only inside the window and the
+  dialog mounts outside the page (to center itself), where it fell
+  back to default colors. The active theme palette now also lives
+  at the document root and the dialog uses the same surface,
+  border, text, accent, buttons and radii as the rest of Novanner,
+  in Performance, Uninstall, Gaming and Plugins; the danger button
+  uses the theme's red.
+- **Windows Widgets, fixed at the root**: retrying hit "Access
+  denied" again. The Widgets policy key
+  (`Policies\Microsoft\Dsh`) is protected on your Windows both
+  machine-wide and per user, so it is gone entirely: now only
+  `TaskbarDa = 0` is written, the same as Windows Settings →
+  Personalization → Taskbar → Widgets. The earlier failed attempt
+  is discarded without touching that key again, Restore brings
+  back your exact previous value, and if anything is denied, the
+  error and the log name the exact key. The button and board go
+  away; the widgets process may keep running until you sign out.
+
 ## [0.7.2] — Novanner by TonyMorony
 
 ### Español
