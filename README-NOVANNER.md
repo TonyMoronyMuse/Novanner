@@ -5,7 +5,7 @@ pantalla, barra vertical, paneles, escritorio propio con widgets y plugins
 web/nativos — con la identidad de TonyMorony: la **V** azul eléctrico de
 Nova Vega y el punto rojo de Tony.
 
-**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) 0.2.17
+**Basado en [Norbanner](https://github.com/NobodyNot543/Norbanner) 0.2.23
 de NobodyNot543** (licencia MIT, atribución conservada en `LICENSE` y en los
 créditos de Configuración → Acerca de). Novanner es un proyecto aparte:
 no es el Norbanner original ni lo reemplaza.

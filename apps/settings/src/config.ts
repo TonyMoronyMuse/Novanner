@@ -230,6 +230,11 @@ export function merge<T>(config: T, patch: Patch<T>): T {
 export type Palette = Record<string, string>;
 
 export const loadConfig = () => invoke<Config>("get_config");
+/** 0.8.2: la ventana nace oculta; este aviso (tras pintar
+ * el primer frame con el tema) la muestra. Con `surface`
+ * en cada cambio de tema, el fondo nativo sigue al tema. */
+export const ventanaLista = (surface?: string) =>
+  invoke<void>("ventana_lista", { surface: surface ?? null }).catch(() => {});
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
 /** 0.7.6: exporta toda la configuración a un JSON (diálogo guardar);

@@ -420,6 +420,250 @@ pub fn fence_grid(
     }
 }
 
+/// 0.8.2: rect de un icono dentro de la caja de su categoría
+/// (el icono `k` va en la columna `k % cols`, fila
+/// `k / cols`), con el desplazamiento de scroll ya aplicado.
+/// Una sola fórmula para dibujar y para probar la geometría
+/// final: si el test dice que entran 17, el dibujo usa los
+/// mismos rects.
+#[must_use]
+pub fn fence_icon_rect(
+    rect: Rect,
+    k: usize,
+    cols: u32,
+    cell: (f32, f32),
+    head: f32,
+    pad: f32,
+    offset: (f32, f32),
+) -> Rect {
+    let cols = cols.max(1);
+    let (c, r) = ((k as u32 % cols) as f32, (k as u32 / cols) as f32);
+    Rect::new(
+        rect.x + pad + c * cell.0 - offset.0,
+        rect.y + head + r * cell.1 - offset.1,
+        cell.0,
+        cell.1,
+    )
+}
+
+/// 0.8.2: si un icono se dibuja entero dentro de su caja.
+/// La tolerancia de medio píxel es la causa raíz de un fallo
+/// real: con tamaños de icono no enteros (escala/DPI), el
+/// borde derecho de la última columna y el de la caja se
+/// calculan por caminos distintos (`pad + cols*cell` contra
+/// `cols*cell + pad*2 - pad`) y el redondeo en coma
+/// flotante dejaba el icono unas milésimas fuera: la caja
+/// era de 3 columnas pero la tercera columna no se dibujaba
+/// (17 iconos, 3 columnas elegidas, se veían 12). Medio
+/// píxel no deja ver ningún icono a medias de verdad: el
+/// siguiente icono empieza una celda entera más allá.
+#[must_use]
+pub fn fence_icon_visible(rect: Rect, icon: Rect, head: f32, pad: f32) -> bool {
+    const TOL: f32 = 0.5;
+    icon.x >= rect.x + pad - TOL
+        && icon.right() <= rect.right() - pad + TOL
+        && icon.y >= rect.y + head - TOL
+        && icon.bottom() <= rect.bottom() - pad + TOL
+}
+
+/// 0.8.2: la geometría FINAL de una categoría expandida: el
+/// rect que de verdad se dibuja (no solo la rejilla lógica),
+/// cuántos iconos entran enteros en él y si hace falta
+/// scroll en cada eje.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FenceFinal {
+    pub rect: Rect,
+    pub cols: u32,
+    pub total_rows: u32,
+    pub visible: usize,
+    pub scroll_x: bool,
+    pub scroll_y: bool,
+}
+
+/// 0.8.2: caja expandida como overlay desde su pestaña
+/// `anchor` hacia `dir`, dentro de `limits` (la zona útil
+/// entera, sin restarle el relleno otra vez: restarlo dos
+/// veces —al pedir la rejilla y dentro de ella— recortaba
+/// una columna que físicamente sí cabía en pantalla).
+///
+/// Garantía: con columnas elegidas (`columns > 0`), si el
+/// ancho de esas columnas y el alto de sus filas caben en
+/// `limits`, el rect final mide al menos eso y se ven TODOS
+/// los iconos, en ambas orientaciones y direcciones, con la
+/// pestaña anclada exacta (solo se desplaza el mínimo si la
+/// caja entera no cabe desde el ancla). Scroll solo si la
+/// caja de las columnas elegidas es más ancha/alta que la
+/// zona útil.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn fence_final_rect(
+    n: usize,
+    horizontal: bool,
+    columns: u32,
+    rows: u32,
+    cell: (f32, f32),
+    head: f32,
+    pad: f32,
+    min_w: f32,
+    anchor: Rect,
+    dir: FenceExpand,
+    limits: Rect,
+) -> FenceFinal {
+    let grid = fence_grid(
+        n,
+        horizontal,
+        columns,
+        rows,
+        cell,
+        head,
+        pad,
+        min_w,
+        limits.w,
+        limits.h,
+    );
+    let rect = fence_overlay_rect_dir(anchor, grid.w, grid.full_h, dir, limits);
+    let visible = (0..n)
+        .filter(|&k| {
+            fence_icon_visible(
+                rect,
+                fence_icon_rect(rect, k, grid.cols, cell, head, pad, (0.0, 0.0)),
+                head,
+                pad,
+            )
+        })
+        .count();
+    let total_rows = n.max(1).div_ceil(grid.cols.max(1) as usize) as u32;
+    FenceFinal {
+        rect,
+        cols: grid.cols,
+        total_rows,
+        visible,
+        scroll_x: grid.shown_cols < grid.cols,
+        scroll_y: grid.shown_rows < total_rows,
+    }
+}
+
+/// 0.8.2: una tarjeta del panel/dashboard con su tamaño
+/// natural. `w`/`h` es el tamaño de siempre; `min_w`/`min_h`
+/// el mínimo legible por debajo del cual nunca se aplasta;
+/// `flexible` (clima/perfil) puede crecer a lo ancho para
+/// rellenar su fila; `side_column` (música) va en la columna
+/// derecha a todo el alto, como siempre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashCard {
+    pub w: f32,
+    pub h: f32,
+    pub min_w: f32,
+    pub min_h: f32,
+    pub flexible: bool,
+    pub side_column: bool,
+}
+
+/// 0.8.2: reacomodo del panel por tarjetas. La 0.8.1 ponía
+/// las tarjetas visibles en huecos POSICIONALES (fila
+/// superior, fila inferior, columna derecha): al apagar el
+/// reloj, el calendario caía en el hueco estrecho del reloj
+/// y sus números se solapaban ilegibles. Ahora cada tarjeta
+/// conserva su tamaño natural y las filas se reacomodan:
+///
+/// - Las principales fluyen en orden por filas de ancho
+///   máximo `main_w` (el ancho de siempre sin la columna
+///   derecha). Una fila tiene el alto de su primera tarjeta;
+///   entra quien no sea más alto que la fila y quepa a lo
+///   ancho con su tamaño natural; si no, fila nueva. Así,
+///   con todo visible en el orden de siempre, el panel es
+///   exacto el de antes (clima+perfil arriba,
+///   reloj+calendario+medidores abajo, música a la derecha).
+/// - Ninguna tarjeta baja de su mínimo: una más ancha que
+///   `main_w` va sola en su fila y el panel crece.
+/// - La flexible de cada fila crece para rellenar el hueco
+///   que deje una tarjeta apagada; si no hay flexible, el
+///   hueco queda vacío y el panel encoge a lo que ocupan
+///   las filas (nunca se estira una tarjeta fija).
+/// - La columna derecha va pegada a las filas, a todo el
+///   alto del panel (si las filas crecen más que ella, se
+///   estira; nunca encoge bajo su alto natural).
+///
+/// Devuelve el rect de cada tarjeta (en el orden de entrada,
+/// origen 0,0) y el tamaño total del contenido.
+#[must_use]
+pub fn dashboard_layout(cards: &[DashCard], main_w: f32, gap: f32) -> (Vec<Rect>, (f32, f32)) {
+    let mut rects = vec![Rect::default(); cards.len()];
+    // Filas de las tarjetas principales: índices por fila.
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row_w = 0.0_f32;
+    let mut row_h = 0.0_f32;
+    for (i, card) in cards.iter().enumerate() {
+        if card.side_column {
+            continue;
+        }
+        let w = card.w.max(card.min_w);
+        let h = card.h.max(card.min_h);
+        let fits = !rows.is_empty()
+            && h <= row_h + 0.5
+            && row_w + gap + w <= main_w + 0.5;
+        if fits {
+            row_w += gap + w;
+            if let Some(row) = rows.last_mut() {
+                row.push(i);
+            }
+        } else {
+            rows.push(vec![i]);
+            row_w = w;
+            row_h = h;
+        }
+    }
+    // Ancho real del bloque principal: la fila más ancha. Las
+    // flexibles rellenan hasta ahí, no hasta `main_w`, para
+    // que el panel encoja al apagar tarjetas.
+    let natural_w = |row: &[usize]| -> f32 {
+        row.iter()
+            .map(|&i| cards[i].w.max(cards[i].min_w))
+            .sum::<f32>()
+            + gap * row.len().saturating_sub(1) as f32
+    };
+    let block_w = rows.iter().map(|row| natural_w(row)).fold(0.0, f32::max);
+    let mut y = 0.0_f32;
+    for row in &rows {
+        let h = cards[row[0]].h.max(cards[row[0]].min_h);
+        let leftover = (block_w - natural_w(row)).max(0.0);
+        let grow_at = row.iter().rposition(|&i| cards[i].flexible);
+        let mut x = 0.0_f32;
+        for (pos, &i) in row.iter().enumerate() {
+            let card = cards[i];
+            let mut w = card.w.max(card.min_w);
+            if grow_at == Some(pos) {
+                w += leftover;
+            }
+            rects[i] = Rect::new(x, y, w, card.h.max(card.min_h));
+            x += w + gap;
+        }
+        y += h + gap;
+    }
+    let main_h = if rows.is_empty() { 0.0 } else { y - gap };
+    // Columna derecha (la música): pegada al bloque, a todo
+    // el alto; sin bloque principal, sola en el origen.
+    let mut total_w = block_w;
+    let mut total_h = main_h;
+    let mut side_y = 0.0_f32;
+    for (i, card) in cards.iter().enumerate() {
+        if !card.side_column {
+            continue;
+        }
+        let w = card.w.max(card.min_w);
+        let h = card.h.max(card.min_h);
+        let x = if block_w > 0.0 { block_w + gap } else { 0.0 };
+        // Una sola tarjeta lateral se estira al alto del
+        // bloque si este creció; nunca encoge.
+        let drawn_h = if side_y == 0.0 { h.max(main_h) } else { h };
+        rects[i] = Rect::new(x, side_y, w, drawn_h);
+        side_y += drawn_h + gap;
+        total_w = total_w.max(x + w);
+        total_h = total_h.max(side_y - gap);
+    }
+    (rects, (total_w, total_h))
+}
+
 #[cfg(test)]
 mod fence_grid_tests {
     use super::*;
@@ -985,6 +1229,261 @@ mod window_row_tests {
                 "{mode:?} close at pad_small from edge"
             );
             assert!((close.center().1 - row.center().1).abs() < 0.01);
+        }
+    }
+}
+
+#[cfg(test)]
+mod geometria_final_082_tests {
+    use super::*;
+
+    // El caso exacto de Tony (2026-12-22, sobre la 0.8.1):
+    // categoría Juegos, 17 iconos, 3 columnas configuradas,
+    // se veían 2 columnas y 12 iconos. La geometría FINAL de
+    // la caja (no solo la rejilla lógica) debe medir 3
+    // celdas + rellenos de ancho y 6 filas de alto, con los
+    // 17 visibles, en ambas orientaciones, las cuatro
+    // direcciones y con la pestaña en cualquier sitio.
+    #[test]
+    fn juegos_17_iconos_3_columnas_caja_final_completa() {
+        let limits = Rect::new(8.0, 8.0, 1520.0, 1000.0);
+        // Escalas de icono: pequeña, mediana, grande y una
+        // personalizada no entera (la que destapaba el
+        // redondeo que se comía la última columna).
+        for size in [32.0_f32, 46.0, 64.0, 50.0, 37.0] {
+            let scale = size / 46.0;
+            let cell = (84.0 * scale, 96.0 * scale);
+            let head = 34.0 * scale.max(0.75);
+            let pad = 8.0 * scale.max(0.75);
+            let min_w = (150.0 * scale).max(120.0);
+            for horizontal in [false, true] {
+                for dir in [
+                    FenceExpand::Down,
+                    FenceExpand::Up,
+                    FenceExpand::Left,
+                    FenceExpand::Right,
+                ] {
+                    // Pestaña colapsada: vertical estrecha o
+                    // horizontal ancha, en esquinas y centro.
+                    for anchor in [
+                        Rect::new(8.0, 8.0, head, 220.0),
+                        Rect::new(1494.0, 8.0, head, 220.0),
+                        Rect::new(8.0, 622.0, 268.0, head),
+                        Rect::new(1260.0, 814.0, 268.0, head),
+                        Rect::new(700.0, 400.0, head, 220.0),
+                    ] {
+                        let fin = fence_final_rect(
+                            17, horizontal, 3, 0, cell, head, pad, min_w, anchor, dir, limits,
+                        );
+                        assert_eq!(fin.cols, 3, "size={size} horiz={horizontal} dir={dir:?}");
+                        assert_eq!(fin.total_rows, 6);
+                        assert!(
+                            fin.rect.w >= 3.0 * cell.0 + pad * 2.0 - 0.5,
+                            "ancho final {} < 3 celdas {} (size={size} horiz={horizontal} dir={dir:?} anchor={anchor:?})",
+                            fin.rect.w,
+                            3.0 * cell.0 + pad * 2.0
+                        );
+                        assert!(
+                            fin.rect.h >= head + 6.0 * cell.1 + pad - 0.5,
+                            "alto final {} < 6 filas (size={size} horiz={horizontal} dir={dir:?})",
+                            fin.rect.h
+                        );
+                        assert_eq!(
+                            fin.visible, 17,
+                            "visibles (size={size} horiz={horizontal} dir={dir:?} anchor={anchor:?} rect={:?})",
+                            fin.rect
+                        );
+                        assert!(!fin.scroll_x && !fin.scroll_y, "sin scroll si cabe en pantalla");
+                        // Clamp en pantalla: nunca fuera de la
+                        // zona útil (salvo la propia pestaña).
+                        assert!(fin.rect.x >= limits.x.min(anchor.x) - 0.5);
+                        assert!(fin.rect.y >= limits.y.min(anchor.y) - 0.5);
+                        assert!(fin.rect.right() <= limits.right().max(anchor.right()) + 0.5);
+                        assert!(fin.rect.bottom() <= limits.bottom().max(anchor.bottom()) + 0.5);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pestana_anclada_exacta_cuando_la_caja_cabe_desde_ahi() {
+        let limits = Rect::new(0.0, 0.0, 1536.0, 864.0);
+        let cell = (84.0, 96.0);
+        // Abajo/derecha: esquina superior izquierda exacta.
+        for dir in [FenceExpand::Down, FenceExpand::Right] {
+            let anchor = Rect::new(100.0, 100.0, 34.0, 220.0);
+            let fin = fence_final_rect(17, false, 3, 0, cell, 34.0, 8.0, 150.0, anchor, dir, limits);
+            assert_eq!((fin.rect.x, fin.rect.y), (anchor.x, anchor.y), "{dir:?}");
+        }
+        // Arriba: borde inferior exacto. Izquierda: borde
+        // derecho exacto.
+        let anchor = Rect::new(100.0, 600.0, 268.0, 34.0);
+        let fin = fence_final_rect(17, true, 3, 0, cell, 34.0, 8.0, 150.0, anchor, FenceExpand::Up, limits);
+        assert_eq!(fin.rect.bottom(), anchor.bottom());
+        assert_eq!(fin.rect.x, anchor.x);
+        let anchor = Rect::new(1200.0, 100.0, 34.0, 220.0);
+        let fin = fence_final_rect(17, false, 3, 0, cell, 34.0, 8.0, 150.0, anchor, FenceExpand::Left, limits);
+        assert_eq!(fin.rect.right(), anchor.right());
+        assert_eq!(fin.rect.y, anchor.y);
+    }
+
+    #[test]
+    fn scroll_solo_si_las_columnas_elegidas_no_caben_en_pantalla() {
+        let cell = (84.0, 96.0);
+        // Pantalla estrecha: 3 columnas (268) no caben en 200.
+        let limits = Rect::new(0.0, 0.0, 200.0, 864.0);
+        let anchor = Rect::new(0.0, 0.0, 34.0, 220.0);
+        let fin = fence_final_rect(17, false, 3, 0, cell, 34.0, 8.0, 150.0, anchor, FenceExpand::Down, limits);
+        assert_eq!(fin.cols, 3, "las columnas elegidas no cambian");
+        assert!(fin.scroll_x, "scroll horizontal visible");
+        assert!(fin.rect.w <= limits.w + 0.5);
+        // Pantalla baja: 6 filas (618) no caben en 400.
+        let limits = Rect::new(0.0, 0.0, 1536.0, 400.0);
+        let fin = fence_final_rect(17, true, 3, 0, cell, 34.0, 8.0, 150.0, anchor, FenceExpand::Down, limits);
+        assert_eq!(fin.cols, 3);
+        assert!(fin.scroll_y, "scroll vertical visible");
+        assert!(fin.rect.h <= limits.h + 0.5);
+        // Justo justo: la caja de 3 columnas mide 268 y la
+        // zona útil 268: cabe entera, sin scroll (antes el
+        // relleno restado dos veces la recortaba a 2).
+        let limits = Rect::new(0.0, 0.0, 268.0, 618.0);
+        let fin = fence_final_rect(17, false, 3, 0, cell, 34.0, 8.0, 150.0, anchor, FenceExpand::Down, limits);
+        assert_eq!(fin.visible, 17);
+        assert!(!fin.scroll_x && !fin.scroll_y);
+    }
+
+    // ---- Panel/dashboard por tarjetas (0.8.2) ----
+
+    // Tamaños naturales típicos (tokens por defecto):
+    // clima/perfil arriba, reloj/calendario/medidores abajo,
+    // música a la derecha a todo el alto.
+    fn tarjetas() -> Vec<(&'static str, DashCard)> {
+        let (user_h, row_h, gap) = (84.0, 304.0, 12.0);
+        vec![
+            ("weather", DashCard { w: 193.0, h: user_h, min_w: 132.0, min_h: user_h, flexible: true, side_column: false }),
+            ("profile", DashCard { w: 399.0, h: user_h, min_w: 238.0, min_h: user_h, flexible: true, side_column: false }),
+            ("clock", DashCard { w: 110.0, h: row_h, min_w: 110.0, min_h: row_h, flexible: false, side_column: false }),
+            ("calendar", DashCard { w: 256.0, h: row_h, min_w: 256.0, min_h: row_h, flexible: false, side_column: false }),
+            ("resources", DashCard { w: 214.0, h: row_h, min_w: 214.0, min_h: row_h, flexible: false, side_column: false }),
+            ("media", DashCard { w: 220.0, h: user_h + gap + row_h, min_w: 220.0, min_h: user_h + gap + row_h, flexible: false, side_column: true }),
+        ]
+    }
+    const MAIN_W: f32 = 604.0; // 110 + 256 + 214 + 2*12
+    const GAP: f32 = 12.0;
+
+    fn comprobar(nombre: &str, visibles: &[(&str, DashCard)]) {
+        let cards: Vec<DashCard> = visibles.iter().map(|(_, c)| *c).collect();
+        let (rects, (total_w, total_h)) = dashboard_layout(&cards, MAIN_W, GAP);
+        assert_eq!(rects.len(), cards.len());
+        for ((id, card), rect) in visibles.iter().zip(&rects) {
+            assert!(
+                rect.w >= card.min_w - 0.5 && rect.h >= card.min_h - 0.5,
+                "{nombre}: {id} aplastada a {}x{} (mínimo {}x{})",
+                rect.w, rect.h, card.min_w, card.min_h
+            );
+            // Las fijas conservan su tamaño natural exacto.
+            if !card.flexible && !card.side_column {
+                assert_eq!((rect.w, rect.h), (card.w, card.h), "{nombre}: {id} deformada");
+            }
+            assert!(rect.right() <= total_w + 0.5 && rect.bottom() <= total_h + 0.5);
+        }
+        // Sin solapes entre tarjetas.
+        for i in 0..rects.len() {
+            for j in i + 1..rects.len() {
+                assert!(
+                    !rects[i].intersects(rects[j]),
+                    "{nombre}: {} y {} se solapan ({:?} {:?})",
+                    visibles[i].0, visibles[j].0, rects[i], rects[j]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn panel_todo_visible_es_el_de_siempre_exacto() {
+        let todas = tarjetas();
+        let cards: Vec<DashCard> = todas.iter().map(|(_, c)| *c).collect();
+        let (rects, total) = dashboard_layout(&cards, MAIN_W, GAP);
+        assert_eq!(total, (MAIN_W + GAP + 220.0, 84.0 + GAP + 304.0));
+        // Clima+perfil arriba; reloj+calendario+medidores
+        // abajo; música a la derecha a todo el alto.
+        assert_eq!(rects[0], Rect::new(0.0, 0.0, 193.0, 84.0));
+        assert_eq!(rects[1], Rect::new(205.0, 0.0, 399.0, 84.0));
+        assert_eq!(rects[2], Rect::new(0.0, 96.0, 110.0, 304.0));
+        assert_eq!(rects[3], Rect::new(122.0, 96.0, 256.0, 304.0));
+        assert_eq!(rects[4], Rect::new(390.0, 96.0, 214.0, 304.0));
+        assert_eq!(rects[5], Rect::new(616.0, 0.0, 220.0, 400.0));
+    }
+
+    #[test]
+    fn panel_apagar_cualquier_tarjeta_no_deforma_las_demas() {
+        let todas = tarjetas();
+        // Apagar una (el caso de Tony: sin reloj, el
+        // calendario se aplastaba en el hueco del reloj).
+        for apagada in 0..todas.len() {
+            let visibles: Vec<_> = todas
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != apagada)
+                .map(|(_, t)| *t)
+                .collect();
+            comprobar(&format!("sin {}", todas[apagada].0), &visibles);
+        }
+        // Sin reloj, el calendario conserva su ancho natural
+        // exacto y va pegado al borde izquierdo de su fila.
+        let sin_reloj: Vec<_> = todas.iter().filter(|(id, _)| *id != "clock").copied().collect();
+        let cards: Vec<DashCard> = sin_reloj.iter().map(|(_, c)| *c).collect();
+        let (rects, _) = dashboard_layout(&cards, MAIN_W, GAP);
+        let calendario = rects[sin_reloj.iter().position(|(id, _)| *id == "calendar").unwrap()];
+        assert_eq!((calendario.x, calendario.w, calendario.h), (0.0, 256.0, 304.0));
+        // Apagar dos y tres, todas las combinaciones.
+        for a in 0..todas.len() {
+            for b in a + 1..todas.len() {
+                let visibles: Vec<_> = todas
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != a && *i != b)
+                    .map(|(_, t)| *t)
+                    .collect();
+                comprobar(&format!("sin {} ni {}", todas[a].0, todas[b].0), &visibles);
+                for c in b + 1..todas.len() {
+                    let visibles: Vec<_> = todas
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != a && *i != b && *i != c)
+                        .map(|(_, t)| *t)
+                        .collect();
+                    comprobar(
+                        &format!("sin {}, {} ni {}", todas[a].0, todas[b].0, todas[c].0),
+                        &visibles,
+                    );
+                }
+            }
+        }
+        // Una sola tarjeta, y ninguna.
+        for sola in &todas {
+            comprobar(&format!("solo {}", sola.0), &[*sola]);
+        }
+        let (rects, total) = dashboard_layout(&[], MAIN_W, GAP);
+        assert!(rects.is_empty() && total == (0.0, 0.0));
+    }
+
+    #[test]
+    fn panel_reordenado_tambien_conserva_tamanos() {
+        let todas = tarjetas();
+        // Órdenes razonables que el usuario puede elegir,
+        // incluida la música primero y el calendario primero.
+        for orden in [
+            [5, 0, 1, 2, 3, 4],
+            [3, 0, 1, 2, 4, 5],
+            [1, 0, 4, 3, 2, 5],
+            [2, 3, 4, 0, 1, 5],
+            [4, 3, 2, 1, 0, 5],
+            [0, 2, 1, 3, 4, 5],
+        ] {
+            let visibles: Vec<_> = orden.iter().map(|&i| todas[i]).collect();
+            comprobar(&format!("orden {orden:?}"), &visibles);
         }
     }
 }

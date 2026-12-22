@@ -23,7 +23,7 @@ use std::{
     process::Command,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -1027,12 +1027,78 @@ fn schedule_place_save(window: &tauri::Window) {
     });
 }
 
+/// 0.8.2: la ventana nace OCULTA y solo se muestra cuando
+/// la página avisa (`ventana_lista`) de que su primer frame
+/// con el tema activo ya está pintado. La 0.8.1 inyectaba la
+/// paleta antes de crearla y aun así en la PC de Tony se
+/// veía ~1 s de otro color: la ventana se mostraba antes de
+/// que WebView2 pintara su primer frame, y ese primer
+/// pintado del control (su fondo por defecto) es el que se
+/// veía. Oculta hasta el aviso, la primera pintura VISIBLE
+/// ya es con el tema. Un temporizador nativo la muestra a
+/// los 5 s pase lo que pase: nunca queda invisible.
+static VENTANA_LISTA: AtomicBool = AtomicBool::new(false);
+
+/// Pone el fondo del control WebView2 del color `surface`
+/// del tema: ni el blanco por defecto del control ni un
+/// genérico claro/oscuro asoman antes del primer frame ni
+/// al restaurar desde minimizado.
+fn fondo_webview(window: &tauri::WebviewWindow, surface: u32) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_COLOR, ICoreWebView2Controller2,
+    };
+    use windows::core::Interface;
+    let colour = COREWEBVIEW2_COLOR {
+        A: 255,
+        R: ((surface >> 16) & 0xff) as u8,
+        G: ((surface >> 8) & 0xff) as u8,
+        B: (surface & 0xff) as u8,
+    };
+    let _ = window.with_webview(move |webview| {
+        // SAFETY: llamada simple sobre el webview propio, en
+        // su hilo.
+        unsafe {
+            if let Ok(controller) = webview.controller().cast::<ICoreWebView2Controller2>() {
+                let _ = controller.SetDefaultBackgroundColor(colour);
+            }
+        }
+    });
+}
+
+/// 0.8.2: la página avisa de que ya pintó con el tema
+/// activo (y en cada cambio de tema, con el nuevo
+/// `surface`, para que el fondo nativo siga al tema). Si la
+/// ventana seguía oculta, se muestra ahora: su primera
+/// pintura visible ya lleva el tema.
+#[tauri::command]
+fn ventana_lista(window: tauri::WebviewWindow, surface: Option<String>) {
+    if let Some(rgb) = surface.as_deref().and_then(norbanner_config::parse_hex) {
+        let _ = window.set_background_color(Some(Color(
+            ((rgb >> 16) & 0xff) as u8,
+            ((rgb >> 8) & 0xff) as u8,
+            (rgb & 0xff) as u8,
+            255,
+        )));
+        fondo_webview(&window, rgb);
+    }
+    if !VENTANA_LISTA.swap(true, Ordering::SeqCst) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Opens the Settings window, or brings it forward if it is open.
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        // 0.8.2: si todavía no pintó su primer frame con el
+        // tema, no se muestra a medias por una segunda
+        // apertura: el aviso de la página (o el temporizador
+        // nativo) la muestra en cuanto esté.
+        if VENTANA_LISTA.load(Ordering::SeqCst) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return;
     }
     let Some(config) = app.config().app.windows.first() else {
@@ -1075,10 +1141,14 @@ fn show_window(app: &AppHandle) {
         0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
     };
     let init_script = theme_init_script(&roles);
-    // Reopen where it closed (same monitor, same size), hidden until it
-    // is placed so it never flashes centred first. No saved place: the
-    // configured centred default, exactly as before.
+    // Reopen where it closed (same monitor, same size). No
+    // saved place: the configured centred default, exactly as
+    // before. 0.8.2: SIEMPRE oculta al nacer, haya sitio
+    // guardado o no: se muestra cuando la página avisa de
+    // que su primer frame con el tema ya pintó
+    // (`ventana_lista`), nunca antes.
     let restore = place.width > 0 && place.height > 0;
+    VENTANA_LISTA.store(false, Ordering::SeqCst);
     let built = WebviewWindowBuilder::from_config(app, config).and_then(|window| {
         window
             .background_color(blank)
@@ -1088,7 +1158,7 @@ fn show_window(app: &AppHandle) {
                 tauri::Theme::Dark
             }))
             .initialization_script(&init_script)
-            .visible(!restore)
+            .visible(false)
             .build()
     });
     match built {
@@ -1121,12 +1191,32 @@ fn show_window(app: &AppHandle) {
             if let Ok(mut saved) = LAST_SAVED_PLACE.lock() {
                 *saved = Some(place);
             }
+            fondo_webview(&window, surface);
+            mostrar_si_no_avisa(app);
+        }
+        Ok(window) => {
+            fondo_webview(&window, surface);
+            mostrar_si_no_avisa(app);
+        }
+        Err(error) => eprintln!("novanner-settings: {error}"),
+    }
+}
+
+/// 0.8.2: red de seguridad del arranque sin destello: si la
+/// página no avisó en 5 s (IPC colgado, error de JS), la
+/// ventana se muestra igual, con el fondo del tema ya
+/// puesto. Nunca queda invisible.
+fn mostrar_si_no_avisa(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        if !VENTANA_LISTA.swap(true, Ordering::SeqCst)
+            && let Some(window) = app.get_webview_window("main")
+        {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        Ok(_) => {}
-        Err(error) => eprintln!("novanner-settings: {error}"),
-    }
+    });
 }
 
 /// While the window is not the one in use, WebView2 gives back the memory it
@@ -1276,6 +1366,7 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            ventana_lista,
             get_config,
             default_config,
             set_config,

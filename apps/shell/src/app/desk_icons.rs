@@ -213,7 +213,12 @@ impl App {
                 // así que auto-ocultar/expandir en su sitio y una
                 // sola expandida valen igual en las dos.
                 let horizontal = setting.horizontal();
-                let max_h = (work.h - fence_pad * 2.0).max(fence_head + cell.1);
+                // 0.8.2: contra la zona útil entera, sin
+                // restarle el relleno otra vez (fence_grid ya
+                // lo descuenta): restarlo dos veces recortaba
+                // una columna que físicamente sí cabía, y la
+                // caja expandida no crecía a las columnas
+                // elegidas.
                 let grid = norbanner_core::geom::fence_grid(
                     n,
                     horizontal,
@@ -223,8 +228,8 @@ impl App {
                     fence_head,
                     fence_pad,
                     (150.0 * scale).max(120.0),
-                    (work.w - fence_pad * 2.0).max(120.0),
-                    max_h,
+                    work.w.max(120.0),
+                    work.h.max(fence_head + cell.1),
                 );
                 let cols = grid.cols;
                 let expand = norbanner_core::geom::FenceExpand::from_config(setting.expand_dir());
@@ -377,7 +382,17 @@ impl App {
                 spot = Some(candidate);
                 break;
             }
-            let rect = spot.unwrap_or_else(|| Rect::new(x.min(work.right() - w), y, w, h));
+            // 0.8.2: sin sitio libre, la caja se queda entera
+            // en pantalla (clamp en los dos ejes), nunca
+            // recortada por el borde inferior/derecho.
+            let rect = spot.unwrap_or_else(|| {
+                Rect::new(
+                    x.clamp(work.x, (work.right() - w).max(work.x)),
+                    y.clamp(work.y, (work.bottom() - h).max(work.y)),
+                    w,
+                    h,
+                )
+            });
             y = rect.bottom() + fence_gap;
             column_w = column_w.max(w);
             taken.push(rect);
@@ -456,20 +471,31 @@ impl App {
                     },
                 );
                 for (k, item) in g.members.iter().enumerate() {
-                    let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
-                    let icon = Rect::new(
-                        rect.x + fence_pad + c as f32 * cell.0 - offset_x,
-                        rect.y + fence_head + r as f32 * cell.1 - offset_y,
-                        cell.0,
-                        cell.1,
+                    // 0.8.2: el rect y la visibilidad salen de
+                    // norbanner-core, los mismos que prueba el
+                    // test de geometría final. La tolerancia de
+                    // medio píxel importa: con tamaños de icono
+                    // no enteros, el redondeo dejaba la última
+                    // columna unas milésimas fuera de la caja y
+                    // no se dibujaba (17 iconos en 3 columnas,
+                    // se veían 12).
+                    let icon = norbanner_core::geom::fence_icon_rect(
+                        rect,
+                        k,
+                        g.cols,
+                        cell,
+                        fence_head,
+                        fence_pad,
+                        (offset_x, offset_y),
                     );
                     // Only icons fully inside the box are drawn (and
                     // clickable): a half one would stick out of it.
-                    if icon.y < view.y
-                        || icon.bottom() > view.bottom()
-                        || icon.x < rect.x + fence_pad
-                        || icon.right() > rect.right() - fence_pad
-                    {
+                    if !norbanner_core::geom::fence_icon_visible(
+                        rect,
+                        icon,
+                        fence_head,
+                        fence_pad,
+                    ) {
                         continue;
                     }
                     let desk_icon = DeskIcon {

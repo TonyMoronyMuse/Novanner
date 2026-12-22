@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.8.2: panel reacomodado por tarjetas sin deformar ninguna al apagar otra, Configuracion oculta hasta pintar con el tema (sin destello), categoria expandida crece a las columnas elegidas mostrando todos los iconos.
 ; 0.8.1: metadatos completos en los 3 exe y verificacion de novanner.exe presente (Defender lo puso en cuarentena el 2026-12-22, falso positivo), acceso de Inicio con icono, menu contextual por categorias, submenu del menu contextual sigue a la fila bajo el cursor (Columnas/Fondo ya no se cruzan), columnas elegidas exactas en ambas orientaciones mostrando todos los iconos, categoria auto-ocultable no se expande mientras se arrastra, Configuracion abre ya con el tema activo sin destello.
 ; 0.8.0: boton web solo el circulo de verdad (layered, sin marco cuadrado), categorias que muestran todos los iconos al expandirse con pestana vertical/horizontal segun orientacion y scroll visible si no caben, Norbanner 0.2.23 integrado (logo llenar/completo + esquinas, burbuja con apps recien actualizadas) conservando el aspecto actual del logo por defecto, uptime del dashboard siempre entero.
 ; 0.7.9: Submenu Anadir widget uno a uno (propios + plugins), solo una categoria auto-ocultable expandida a la vez, orientacion horizontal/vertical y lado de expansion por categoria, boton de configuracion web solo el circulo.
@@ -47,22 +48,22 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.8.1"
+!define VERSION "0.8.2"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.8.1_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.8.2_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.8.1.0"
+VIProductVersion "0.8.2.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 TonyMorony"
 VIAddVersionKey "InternalName" "Novanner-by-TonyMorony-setup"
-VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.1_x64-setup.exe"
+VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.2_x64-setup.exe"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"

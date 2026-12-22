@@ -210,6 +210,13 @@ struct Layout {
     resources_w: f32,
     media_w: f32,
     shelf_h: f32,
+    /// 0.8.2: ancho natural de la tarjeta de clima (el de
+    /// siempre: un tercio del bloque principal, con suelo y
+    /// techo) y del bloque principal entero sin la columna
+    /// de música.
+    weather_w: f32,
+    main_w: f32,
+    profile_min_w: f32,
 }
 
 fn layout(ui: &Ctx) -> Layout {
@@ -236,14 +243,29 @@ fn layout(ui: &Ctx) -> Layout {
     } else {
         t.dash_media_width
     };
+    let calendar_w = cell * 7.0 + t.padding.large * 2.0;
+    let resources_w = t.font.normal * 10.5 + t.padding.large * 2.0;
+    let main_w = date_w + calendar_w + resources_w + t.spacing.medium * 2.0;
+    // The weather summary gets a little room for its icon
+    // badge and its temperature; the profile card keeps the
+    // rest of the top row (como siempre con todo visible).
+    let weather_w = (main_w * 0.32).max(date_w * 1.2).min(main_w * 0.40);
     Layout {
         user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
         date_w,
-        calendar_w: cell * 7.0 + t.padding.large * 2.0,
-        resources_w: t.font.normal * 10.5 + t.padding.large * 2.0,
+        calendar_w,
+        resources_w,
         media_w: media,
         shelf_h: t.font.normal * 4.0,
+        weather_w,
+        main_w,
+        // Avatar + hueco + un nombre legible: por debajo de
+        // esto el perfil no se aplasta nunca.
+        profile_min_w: t.padding.large * 2.0
+            + theme::PROFILE_AVATAR_HEIGHT
+            + t.spacing.large
+            + t.font.normal * 8.0,
     }
 }
 
@@ -259,35 +281,96 @@ fn main_cards(ui: &Ctx) -> Vec<&'static str> {
         .collect()
 }
 
-/// The drawer's natural size. 0.8.1: con tarjetas apagadas el
-/// panel encoge (sin la sexta no hay columna derecha; sin
-/// bandeja no hay franja de abajo); con todo visible es el
-/// tamaño de siempre, exacto.
+/// 0.8.2: las tarjetas principales visibles con su tamaño
+/// natural y su rect ya reacomodado (ver
+/// `norbanner_core::geom::dashboard_layout`): apagar una ya
+/// no corre las demás a huecos ajenos —el calendario en el
+/// hueco estrecho del reloj, ilegible—; cada una conserva
+/// su tamaño y el panel crece o encoge según las filas.
+/// Una sola fuente para el tamaño del panel y para dibujar.
+fn cards_layout(ui: &Ctx) -> (Vec<(&'static str, Rect)>, (f32, f32)) {
+    use norbanner_core::geom::DashCard;
+    let t = ui.t;
+    let l = layout(ui);
+    let gap = t.spacing.medium;
+    let ids = main_cards(ui);
+    let cards: Vec<DashCard> = ids
+        .iter()
+        .map(|id| match *id {
+            "weather" => DashCard {
+                w: l.weather_w,
+                h: l.user_h,
+                min_w: l.date_w * 1.2,
+                min_h: l.user_h,
+                flexible: true,
+                side_column: false,
+            },
+            "profile" => DashCard {
+                w: l.main_w - l.weather_w - gap,
+                h: l.user_h,
+                min_w: l.profile_min_w,
+                min_h: l.user_h,
+                flexible: true,
+                side_column: false,
+            },
+            "clock" => DashCard {
+                w: l.date_w,
+                h: l.row_h,
+                min_w: l.date_w,
+                min_h: l.row_h,
+                flexible: false,
+                side_column: false,
+            },
+            "calendar" => DashCard {
+                w: l.calendar_w,
+                h: l.row_h,
+                min_w: l.calendar_w,
+                min_h: l.row_h,
+                flexible: false,
+                side_column: false,
+            },
+            "resources" => DashCard {
+                w: l.resources_w,
+                h: l.row_h,
+                min_w: l.resources_w,
+                min_h: l.row_h,
+                flexible: false,
+                side_column: false,
+            },
+            // La música: columna derecha a todo el alto, como
+            // siempre; su alto natural es el del bloque entero.
+            _ => DashCard {
+                w: l.media_w,
+                h: l.user_h + gap + l.row_h,
+                min_w: l.media_w,
+                min_h: l.user_h + gap + l.row_h,
+                flexible: false,
+                side_column: true,
+            },
+        })
+        .collect();
+    let (rects, total) = norbanner_core::geom::dashboard_layout(&cards, l.main_w, gap);
+    (ids.into_iter().zip(rects).collect(), total)
+}
+
+/// The drawer's natural size: el reacomodo de las tarjetas
+/// visibles más la bandeja si está encendida. Con todo
+/// visible es el tamaño de siempre, exacto.
 pub fn size(ui: &Ctx) -> (f32, f32) {
     let t = ui.t;
     let l = layout(ui);
     let gap = t.spacing.medium;
-    let n = main_cards(ui).len();
+    let (_, (cards_w, cards_h)) = cards_layout(ui);
     let shelf = ui.config.dashboard.card_visible("shelf");
-    let left = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
-    let w = left
-        + if n >= 6 { gap + l.media_w } else { 0.0 }
-        + t.padding.large * 2.0;
-    let main_h = if n == 0 {
-        0.0
-    } else if n <= 2 {
-        l.user_h
-    } else {
-        l.user_h + gap + l.row_h
-    };
     let shelf_h = if shelf {
-        (if main_h > 0.0 { gap } else { 0.0 }) + l.shelf_h
+        (if cards_h > 0.0 { gap } else { 0.0 }) + l.shelf_h
     } else {
         0.0
     };
     // Ni vacío del todo: la página del clima comparte tamaño.
-    let h = (main_h + shelf_h).max(l.user_h) + t.padding.large * 2.0;
-    (w, h)
+    let w = cards_w.max(l.main_w.min(l.weather_w + gap + l.profile_min_w));
+    let h = (cards_h + shelf_h).max(l.user_h);
+    (w + t.padding.large * 2.0, h + t.padding.large * 2.0)
 }
 
 /// Kept for the drawer's placement: the dashboard and the forecast share one
@@ -358,14 +441,10 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
-    // 0.8.1: tarjetas configurables. Las principales ocupan,
-    // en el orden elegido, los huecos de siempre en orden de
-    // lectura: fila superior (2), fila inferior (3) y columna
-    // derecha (la sexta). Apagar una corre las demás y el
-    // panel encoge (ver `size`); con todo visible en el orden
-    // de siempre, cada tarjeta cae en su hueco exacto de
-    // 0.8.0. La bandeja va abajo a todo el ancho y la mascota
-    // dentro del perfil: solo se apagan.
+    // 0.8.2: tarjetas configurables reacomodadas por tamaño
+    // natural (ver `cards_layout`): apagar una no deforma
+    // ninguna otra. La bandeja va abajo a todo el ancho y
+    // la mascota dentro del perfil: solo se apagan.
     let shelf_visible = ui.config.dashboard.card_visible("shelf");
     let main_h = if shelf_visible {
         area.h - l.shelf_h - gap
@@ -377,61 +456,21 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
         super::shelf::draw(ui, shelf);
     }
     let area = Rect::new(area.x, area.y, area.w, main_h.max(0.0));
-    let cards = main_cards(&ui.ctx());
-    let n = cards.len();
-    if n == 0 {
-        return;
-    }
-    let media_col = n >= 6;
-    let media_x = if media_col {
-        area.right() - l.media_w
-    } else {
-        area.right() + gap
-    };
-    let main_w = (media_x - gap - area.x).max(1.0);
-    // The weather summary gets a little room for its icon badge and its
-    // temperature; the profile card keeps the rest of the top row.
-    let weather_w = (main_w * 0.32).max(l.date_w * 1.2).min(main_w * 0.40);
-    let mut slots: Vec<Rect> = Vec::new();
-    if n == 1 {
-        slots.push(Rect::new(area.x, area.y, main_w, l.user_h));
-    } else {
-        slots.push(Rect::new(area.x, area.y, weather_w, l.user_h));
-        let user_x = area.x + weather_w + gap;
-        slots.push(Rect::new(
-            user_x,
-            area.y,
-            (media_x - gap - user_x).max(1.0),
-            l.user_h,
-        ));
-    }
-    if n > 2 {
-        let row_y = area.y + l.user_h + gap;
-        let row_h = (area.bottom() - row_y).max(1.0);
-        let row_n = (n - 2).min(3);
-        let widths = [l.date_w, l.calendar_w];
-        let mut x = area.x;
-        for i in 0..row_n {
-            let w = if i + 1 == row_n {
-                (media_x - gap - x).max(1.0)
-            } else {
-                widths[i]
-            };
-            slots.push(Rect::new(x, row_y, w, row_h));
-            x += w + gap;
-        }
-    }
-    if media_col {
-        slots.push(Rect::new(media_x, area.y, l.media_w, area.h));
-    }
-    for (id, rect) in cards.iter().zip(slots.iter()) {
-        match *id {
-            "weather" => super::weather::summary(ui, *rect),
-            "profile" => user_card(ui, *rect),
-            "clock" => date_card(ui, *rect),
-            "calendar" => calendar_card(ui, *rect, dash),
-            "resources" => resources_card(ui, *rect, dash),
-            "media" => media_card(ui, *rect),
+    let (cards, (cards_w, _)) = cards_layout(&ui.ctx());
+    // Si el panel es más ancho que las tarjetas (pocas
+    // encendidas, o el mínimo que comparte la página del
+    // clima), el bloque va centrado, no pegado a la izquierda
+    // con un hueco vacío a la derecha.
+    let x0 = area.x + ((area.w - cards_w) / 2.0).max(0.0);
+    for (id, rect) in cards {
+        let rect = Rect::new(x0 + rect.x, area.y + rect.y, rect.w, rect.h);
+        match id {
+            "weather" => super::weather::summary(ui, rect),
+            "profile" => user_card(ui, rect),
+            "clock" => date_card(ui, rect),
+            "calendar" => calendar_card(ui, rect, dash),
+            "resources" => resources_card(ui, rect, dash),
+            "media" => media_card(ui, rect),
             _ => {}
         }
     }

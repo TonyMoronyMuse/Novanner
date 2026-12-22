@@ -6,6 +6,87 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.2] — Novanner by TonyMorony
+
+### Español
+
+- **El panel se reacomoda sin deformar tarjetas**: al
+  apagar cualquier tarjeta (clima, perfil, reloj,
+  calendario, CPU/RAM/disco, música, bandeja o mascota),
+  las demás conservan su tamaño natural y su proporción
+  legible. Antes las tarjetas caían en huecos posicionales:
+  sin reloj, el calendario se aplastaba en el hueco
+  estrecho del reloj y sus números se solapaban ilegibles.
+  Ahora las filas se reacomodan, el panel crece o encoge
+  según lo que quede encendido y ninguna tarjeta baja de
+  su tamaño mínimo legible. Con todo visible, el panel es
+  exacto el de siempre.
+- **Configuración sin destello, de verdad**: la ventana
+  nace oculta y solo se muestra cuando la página ya pintó
+  su primer frame con el tema activo, con el fondo del
+  control WebView2 del color del tema. La 0.8.1 inyectaba
+  la paleta antes de crearla y aun así se veía ~1 s de
+  otro color: era el primer pintado del control antes de
+  que la página cargara. Si algo tardara demasiado, la
+  ventana se muestra igual (temporizadores de seguridad),
+  nunca queda invisible. Al cambiar de tema con
+  Configuración abierta, el fondo nativo sigue al tema.
+- **La categoría expandida crece a las columnas elegidas**:
+  con 17 iconos y 3 columnas configuradas se veían 2
+  columnas y 12 iconos. Dos causas: el relleno de la caja
+  se restaba dos veces al calcular cuánto cabía en
+  pantalla (recortaba una columna que sí cabía) y, con
+  tamaños de icono no enteros, el redondeo dejaba la
+  última columna unas milésimas fuera de la caja y no se
+  dibujaba. Ahora la caja final mide las columnas elegidas
+  exactas y el alto de todas sus filas (3 columnas × 6
+  filas = los 17 a la vista), encima de widgets y demás
+  cajas, sin mover la pestaña, en ambas orientaciones y
+  direcciones de expansión. Scroll visible solo si la caja
+  de las columnas elegidas no cabe físicamente en pantalla.
+- Originales revisados sin novedades: Norbanner 0.2.23 y
+  Bear Performance 0.5.3, sin cambios. SmartScreen seguirá
+  en rojo («Editor desconocido») por la firma autofirmada.
+
+### English
+
+- **The panel reflows without deforming cards**: turning
+  any card off (weather, profile, clock, calendar,
+  CPU/RAM/disk, music, shelf or mascot) keeps the others
+  at their natural, legible size. Cards used to fall into
+  positional slots: without the clock, the calendar was
+  squeezed into the clock's narrow slot with its numbers
+  overlapping illegibly. Rows now reflow, the panel grows
+  or shrinks with what remains on, and no card drops below
+  its legible minimum. With everything on, the panel is
+  exactly as before.
+- **Settings with truly no flash**: the window is born
+  hidden and only shows once the page has painted its
+  first frame in the active theme, with the WebView2
+  control's background in the theme colour. 0.8.1 injected
+  the palette before creating it and still showed ~1 s of
+  another colour: that was the control's first paint
+  before the page loaded. Safety timers show the window
+  anyway if anything takes too long; it never stays
+  invisible. Changing theme with Settings open keeps the
+  native background in step.
+- **The expanded category grows to the chosen columns**:
+  17 icons with 3 configured columns showed 2 columns and
+  12 icons. Two causes: the box padding was subtracted
+  twice when working out what fits on screen (clipping a
+  column that did fit) and, at non-integer icon sizes,
+  rounding left the last column a hair outside the box so
+  it was never drawn. The final box now measures exactly
+  the chosen columns and all their rows (3 columns × 6
+  rows = all 17 in view), above widgets and other boxes,
+  without moving the tab, in both orientations and
+  expansion directions. Visible scrolling only if the
+  chosen-columns box physically does not fit the screen.
+- Upstreams checked, nothing new: Norbanner 0.2.23 and
+  Bear Performance 0.5.3, unchanged. SmartScreen will
+  still show red (“Unknown publisher”) for the self-signed
+  signature.
+
 ## [0.8.1] — Novanner by TonyMorony
 
 ### Español

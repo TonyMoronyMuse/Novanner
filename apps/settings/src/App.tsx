@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, listarMenuEscritorio, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion,
+  editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, listarMenuEscritorio, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion, ventanaLista,
   BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type EntradaExterna, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, NovaDialog, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
@@ -256,13 +256,22 @@ export function App() {
   );
 
   useEffect(() => {
-    loadConfig().then(setConfigState).catch((e) => setError(String(e)));
+    // 0.8.2: si la configuración o la paleta tardaran
+    // demasiado, la ventana se muestra igual a los 2,5 s
+    // (con el tema inyectado de nacimiento); el lado nativo
+    // tiene su propio temporizador de 5 s.
+    const aviso = window.setTimeout(() => void ventanaLista(), 2500);
+    loadConfig().then(setConfigState).catch((e) => {
+      setError(String(e));
+      void ventanaLista();
+    });
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
     listPlugins().then(setPlugins).catch(() => setPlugins([]));
     listarMenuEscritorio().then(setMenuExternas).catch(() => setMenuExternas([]));
     claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
+    return () => window.clearTimeout(aviso);
   }, []);
 
   // Back in Settings after changing the wallpaper elsewhere: show the new one
@@ -302,6 +311,16 @@ export function App() {
     }
     root.dataset.scheme = lightScheme ? "light" : "dark";
     root.style.colorScheme = lightScheme ? "light" : "dark";
+    // 0.8.2: la ventana nació oculta; con la paleta puesta
+    // y un frame ya pintado (doble rAF), se avisa para que
+    // se muestre: la primera pintura visible ya es con el
+    // tema, sin el destello de otro color de la 0.8.1. En
+    // cambios de tema posteriores el aviso solo actualiza
+    // el fondo nativo.
+    const surface = palette.surface;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => void ventanaLista(surface)),
+    );
   }, [palette, lightScheme]);
 
   // A preview of the logo the bar shows, when it is the user's own image.
