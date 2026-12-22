@@ -307,7 +307,9 @@ pub struct SystemState {
     pub usage: Usage,
     pub user_name: String,
     pub avatar: Option<Arc<IconImage>>,
-    pub logo: Option<Arc<IconImage>>,
+    /// The bar's logo; the number changes with each new one (its frames'
+    /// image cache keys).
+    pub logo: Option<(u32, Arc<Logo>)>,
     /// The currently selected dashboard mascot animation (fork ft
     /// TonyMorony keeps the mascot upstream removed in 0.1.94),
     /// bounded to a few dozen decoded frames and shared across screens.
@@ -335,6 +337,8 @@ pub struct SystemState {
     pub spectrum: norbanner_shell::spectrum::Frame,
     /// Claude Code's tokens, for the desktop's Claude widget.
     pub claude: Option<norbanner_shell::claude_usage::Usage>,
+    /// Claude Code's plan quota, as its status line last saved it.
+    pub claude_quota: Option<norbanner_config::quota::Quota>,
     pub apps: Arc<Vec<App>>,
     pub icons: Icons,
     /// Brightness per HMONITOR, 0–1, for screens that support DDC/CI.
@@ -760,6 +764,24 @@ impl Icons {
             }
         }
         any
+    }
+}
+
+/// The bar's logo: a still picture, or the frames of an animated GIF.
+pub struct Logo {
+    /// The pictures, all of one size; a still logo has one.
+    pub frames: Vec<IconImage>,
+    /// How long each frame shows, in milliseconds; empty for a still logo.
+    pub delays: Vec<u32>,
+    /// When it started moving.
+    pub start: Instant,
+}
+
+impl Logo {
+    /// The frame shown at `now`, and the milliseconds until the next one.
+    pub fn frame(&self, now: Instant) -> (usize, u32) {
+        let elapsed = now.saturating_duration_since(self.start).as_millis();
+        norbanner_core::anim::frame_at(&self.delays, u64::try_from(elapsed).unwrap_or(u64::MAX))
     }
 }
 

@@ -31,6 +31,23 @@ copia la sección de la versión que se publica a la release de GitHub.
   y el panel se van; el proceso de widgets puede seguir hasta que
   cierres sesión.
 
+- **Norbanner 0.2.22 integrado** (desde 0.2.18, sin anuncios de
+  Discord ni red nueva): barra con tamaño propio y sin
+  amontonarse arriba/abajo, ventanas y reproductor juntos en la
+  tarjeta de la app que suena, redondeo en más esquinas, opacidad
+  de tarjetas con fondo de pantalla, cerrar apps en segundo plano
+  sin perder trabajo, arrastrar iconos a la Papelera, renombrar
+  desde el escritorio, sin apps ocultas de la Tienda en la barra,
+  el panel siempre con todas sus tarjetas (se van los
+  interruptores de secciones: si habías apagado alguna, vuelve a
+  verse), widgets que pueden solaparse con orden frente/fondo
+  (apagado por defecto), logo GIF animado en la barra y cuota del
+  plan de Claude Code en su widget y como elemento opcional de la
+  barra (apagado por defecto, datos locales por línea de estado,
+  sin red ni credenciales). Todo lo de Novanner se conserva:
+  marca, configuración, plugins, Gaming/Rendimiento, Desinstalar
+  y actualizador propio.
+
 ### English
 
 - **Confirmation dialog in your theme**: the confirmation box was
@@ -52,6 +69,22 @@ copia la sección de la versión que se publica a la release de GitHub.
   back your exact previous value, and if anything is denied, the
   error and the log name the exact key. The button and board go
   away; the widgets process may keep running until you sign out.
+
+- **Norbanner 0.2.22 merged in** (from 0.2.18, without Discord
+  announcements or any new network use): the bar's own size and
+  no crowding at the top/bottom, windows and player together in
+  a playing app's card, rounding on more corners, card opacity
+  with a wallpaper, closing background apps without losing work,
+  drag icons to the Recycle Bin, rename from the desktop, no
+  hidden Store apps in the bar, the dashboard always showing all
+  its cards (the section switches are gone: a section you had
+  turned off shows again), widgets that may overlap with a
+  front/back order (off by default), an animated GIF logo in the
+  bar, and the Claude Code plan quota in its widget and as an
+  optional bar item (off by default, local status-line data, no
+  network or credentials). Everything Novanner is preserved:
+  branding, configuration, plugins, Gaming/Performance,
+  Uninstall and its own updater.
 
 ## [0.7.2] — Novanner by TonyMorony
 

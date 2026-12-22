@@ -169,6 +169,8 @@ pub enum Action {
     /// Fork ft TonyMorony: renames the category group being renamed to
     /// this name (empty restores the built-in label).
     RenameGroup(String),
+    /// Gives this name to the desktop item being renamed.
+    RenameItem(String),
     /// Something done to the desktop's widgets.
     Desk(Desk),
     CalendarMonth(i32),

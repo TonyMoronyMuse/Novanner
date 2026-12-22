@@ -8,6 +8,7 @@ pub mod calc;
 pub mod desinstalar;
 pub mod calendar;
 pub mod fullscreen;
+pub mod crop;
 pub mod fuzzy;
 pub mod gaming;
 pub mod geom;

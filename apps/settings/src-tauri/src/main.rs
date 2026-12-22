@@ -342,6 +342,13 @@ fn edit_desktop() -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn claude_status_command() -> Result<String, String> {
+    shell_exe()
+        .map(|shell| norbanner_config::quota::status_command(&shell))
+        .map_err(|error| error.to_string())
+}
+
 /// A fixed destination: this command cannot launch arbitrary frontend input.
 #[tauri::command]
 async fn open_repository() -> Result<(), String> {
@@ -962,6 +969,7 @@ fn main() {
             edit_desktop,
             list_plugins_ft,
             open_plugins_folder,
+            claude_status_command,
             wallpaper_preview,
             pick_logo,
             pick_wallpaper,

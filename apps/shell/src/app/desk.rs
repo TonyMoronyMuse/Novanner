@@ -314,7 +314,7 @@ impl App {
     }
 
     /// Reads Claude Code's logs on a worker (only what is new since the
-    /// last time) and sends the totals back.
+    /// last time) and sends the totals back, with the plan quota's snapshot.
     pub(super) fn request_claude(&self) {
         use std::sync::atomic::Ordering;
         if self.claude_busy.swap(true, Ordering::AcqRel) {
@@ -333,9 +333,10 @@ impl App {
                         norbanner_shell::claude_usage::local_offset(),
                     )
                 });
+                let quota = norbanner_config::quota::load(&norbanner_config::quota::default_path());
                 busy.store(false, Ordering::Release);
                 if let Some(usage) = usage {
-                    let _ = tx.send(Work::Claude(usage));
+                    let _ = tx.send(Work::Claude(usage, quota));
                     wake(control);
                 }
             });
@@ -760,7 +761,8 @@ impl App {
                     // Still styles keep the per-second progress update.
                     "music" if playing && widgets::moves_with_music(widget) => tick = true,
                     "music" => needs |= playing,
-                    "claude" => needs = true,
+                    // 0.2.22: the Claude quota rows change by the minute.
+                    "claude" => needs |= clock_minute_changed && self.state.claude_quota.is_some(),
                     "calendar" => needs |= clock_minute_changed,
                     "system" => {
                         sample = true;
@@ -2005,6 +2007,29 @@ impl App {
                 })
                 .collect(),
         ));
+        // Over or under the widgets it touches, where they may overlap.
+        let number = self.desk_number(i);
+        let (bounds, safe) = self.widget_space(&self.desks[i]);
+        let mine = widgets::rect_of(&widget, bounds, safe);
+        let touching: Vec<i32> = self
+            .config
+            .desktop
+            .widgets
+            .iter()
+            .enumerate()
+            .filter(|(n, w)| *n != index && w.screen == number)
+            .filter(|(_, w)| widgets::overlaps(mine, &[widgets::rect_of(w, bounds, safe)]))
+            .map(|(_, w)| w.layer)
+            .collect();
+        if !touching.is_empty() {
+            entries.push(Entry::Separator);
+            entries.push(Entry::Icon(
+                7,
+                word("widget_front").into(),
+                crate::icons::EXPAND_LESS,
+            ));
+            entries.push(Entry::Item(8, word("widget_back").into()));
+        }
         entries.push(Entry::Separator);
         entries.push(Entry::Icon(
             1,
@@ -2033,6 +2058,19 @@ impl App {
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
             6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
+            7 | 8 => {
+                // Just over (or under) every widget it touches.
+                let layer = if chosen == 7 {
+                    touching.iter().max().map_or(0, |l| l + 1)
+                } else {
+                    touching.iter().min().map_or(0, |l| l - 1)
+                };
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.layer = layer;
+                }
+                self.save_desktop();
+                self.mark_desks_dirty();
+            }
             n if n >= super::LYRICS_MENU => {
                 if let Some(song) = playing {
                     self.lyrics_chosen(&song, n);
@@ -2142,6 +2180,11 @@ impl App {
             ),
             Entry::Check(5, word("show_icons").into(), self.config.desktop.icons),
             Entry::Check(
+                15,
+                word("widgets_overlap").into(),
+                self.config.desktop.overlap,
+            ),
+            Entry::Check(
                 11,
                 word("neon_frame").into(),
                 self.config.appearance.neon_frame,
@@ -2225,6 +2268,11 @@ impl App {
             9 => self.sync_layouts(),
             11 => self.perform(Action::ToggleNeon),
             14 => self.perform(Action::ToggleLiquidGlass),
+            15 => {
+                let on = !self.config.desktop.overlap;
+                self.config.desktop.overlap = on;
+                self.save_config(|c| c.desktop.overlap = on);
+            }
             // An animated wallpaper: a GIF or a video, behind everything.
             12 => {
                 self.pick_live_wallpaper(self.desks[i].hwnd);
@@ -2284,7 +2332,7 @@ impl App {
             return;
         };
         let r = widgets::rect_of(widget, bounds, safe);
-        if !widgets::overlaps(r, &others) {
+        if self.config.desktop.overlap || !widgets::overlaps(r, &others) {
             return;
         }
         match drag.grab {
