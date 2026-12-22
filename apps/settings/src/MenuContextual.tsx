@@ -42,6 +42,9 @@ export interface MenuGroup {
   id: string;
   es: string;
   en: string;
+  /** 0.8.1: qué menú es este grupo, bajo su encabezado. */
+  hintEs: string;
+  hintEn: string;
   entries: MenuEntry[];
 }
 
@@ -50,6 +53,7 @@ const e = (id: string, es: string, en: string): MenuEntry => ({ id, es, en });
 export const MENU_GROUPS: MenuGroup[] = [
   {
     id: "escritorio", es: "Escritorio (clic derecho en el fondo)", en: "Desktop (right-click on the background)",
+    hintEs: "Clic derecho en el fondo del escritorio.", hintEn: "Right-click on the desktop background.",
     entries: [
       e("escritorio.anadir-widget", "Añadir widget", "Add widget"),
       e("escritorio.editar", "Editar escritorio", "Edit desktop"),
@@ -73,6 +77,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "anadir-widget", es: "Añadir widget (submenú del escritorio)", en: "Add widget (desktop submenu)",
+    hintEs: "Cada widget del submenú «Añadir widget», uno a uno.", hintEn: "Every widget in the “Add widget” submenu, one by one.",
     entries: [
       e("anadir-widget.clock", "Reloj", "Clock"),
       e("anadir-widget.music", "Música", "Music"),
@@ -86,6 +91,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "widget", es: "Widgets", en: "Widgets",
+    hintEs: "Clic derecho sobre un widget del escritorio.", hintEn: "Right-click on a desktop widget.",
     entries: [
       e("widget.estilo", "Estilo (submenú)", "Style (submenu)"),
       e("widget.profundidad", "Profundidad", "Depth"),
@@ -107,6 +113,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "caja", es: "Cajas de iconos", en: "Icon boxes",
+    hintEs: "Clic derecho sobre el título de una caja de categorías.", hintEn: "Right-click on a category box's title.",
     entries: [
       e("caja.renombrar", "Renombrar", "Rename"),
       e("caja.columnas", "Columnas (submenú)", "Columns (submenu)"),
@@ -121,6 +128,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "icono", es: "Iconos del escritorio", en: "Desktop icons",
+    hintEs: "Clic derecho sobre un icono del escritorio.", hintEn: "Right-click on a desktop icon.",
     entries: [
       e("icono.mover-categoria", "Mover a categoría (submenú)", "Move to category (submenu)"),
       e("icono.categoria-automatica", "Categoría automática", "Automatic category"),
@@ -130,6 +138,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "barra", es: "Barra y lanzador", en: "Bar and launcher",
+    hintEs: "Clic derecho en la barra, el lanzador y sus ventanas.", hintEn: "Right-click in the bar, the launcher and their windows.",
     entries: [
       e("barra.anclar", "Anclar / Desanclar de la barra", "Pin / Unpin from the bar"),
       e("barra.ejecutar-admin", "Ejecutar como administrador", "Run as administrator"),
@@ -149,6 +158,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "bandeja", es: "Bandeja (apps en segundo plano)", en: "Tray (background apps)",
+    hintEs: "Clic derecho sobre una app en segundo plano.", hintEn: "Right-click on a background app.",
     entries: [
       e("bandeja.abrir", "Abrir", "Open"),
       e("bandeja.menu-app", "Menú de la app", "App's menu"),
@@ -158,6 +168,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "letra", es: "Letra de la canción", en: "Song lyrics",
+    hintEs: "Clic derecho sobre la letra de la canción.", hintEn: "Right-click on the song lyrics.",
     entries: [
       e("letra.fuente", "Servidor de la letra (automática y cada servidor)", "Lyrics source (automatic and each service)"),
       e("letra.buscar-otra-vez", "Buscar otra vez", "Look it up again"),
@@ -165,6 +176,7 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     id: "plugin-app", es: "Tarjeta de aplicación (plugin)", en: "App card (plugin)",
+    hintEs: "Clic derecho sobre una tarjeta de aplicación.", hintEn: "Right-click on an app card.",
     entries: [
       e("plugin-app.cambiar", "Cambiar aplicación…", "Change application…"),
       e("plugin-app.modo-auto", "Modo automático", "Automatic mode"),
@@ -276,41 +288,59 @@ export function MenuContextualCard({ t, es, ocultas, externas, widgetsPlugin, on
       ...[...next].filter((id) => !conocidas.includes(id)),
     ]);
   };
+  // 0.8.1: cada categoría es su propia sección con
+  // encabezado claro (como «Temas del escritorio»), no una
+  // lista larga con titulillos: se ve de un vistazo qué menú
+  // se está tocando y cuántas entradas quedan visibles. Los
+  // interruptores, las desactivadas al final de su grupo y el
+  // buscador quedan como estaban.
+  const cuenta = (entries: MenuEntry[]) => {
+    const visibles = entries.filter((entry) => !hidden.has(entry.id)).length;
+    return es
+      ? `${visibles} de ${entries.length} visibles`
+      : `${visibles} of ${entries.length} shown`;
+  };
   return (
-    <Card id="menu-contextual" title={t.contextMenu} hint={t.contextMenuHint}>
-      <p className="card-note">{t.contextMenuNote}</p>
-      {hidden.size > 0 ? (
-        <Row label={t.contextMenuShowAll}>
-          <button type="button" className="tonal-button" onClick={() => onChange([])}>
-            {t.contextMenuShowAll}
-          </button>
-        </Row>
-      ) : null}
-      {MENU_GROUPS.map((group) => (
-        <div key={group.id} className="menu-group">
-          <h3 className="menu-group-title">{es ? group.es : group.en}</h3>
-          {ordenarEntradasMenu(
-            // 0.7.9: en «Añadir widget» van también los de
-            // plugins, en el mismo grupo: las desactivadas bajan
-            // al final de todo el grupo y al reactivar vuelven.
-            group.id === "anadir-widget"
-              ? [...group.entries, ...pluginGrupo]
-              : group.entries,
-            hidden,
-          ).map((entry) => {
-            const label = es ? entry.es : entry.en;
-            return (
-              <Row key={entry.id} label={label}>
-                <Toggle label={label} checked={!hidden.has(entry.id)}
-                  onChange={(visible) => toggle(entry.id, visible)} />
-              </Row>
-            );
-          })}
-        </div>
-      ))}
+    <>
+      <Card id="menu-contextual" title={t.contextMenu} hint={t.contextMenuHint}>
+        <p className="card-note">{t.contextMenuNote}</p>
+        {hidden.size > 0 ? (
+          <Row label={t.contextMenuShowAll}>
+            <button type="button" className="tonal-button" onClick={() => onChange([])}>
+              {t.contextMenuShowAll}
+            </button>
+          </Row>
+        ) : null}
+      </Card>
+      {MENU_GROUPS.map((group) => {
+        const entries = ordenarEntradasMenu(
+          // 0.7.9: en «Añadir widget» van también los de
+          // plugins, en el mismo grupo: las desactivadas bajan
+          // al final de todo el grupo y al reactivar vuelven.
+          group.id === "anadir-widget"
+            ? [...group.entries, ...pluginGrupo]
+            : group.entries,
+          hidden,
+        );
+        return (
+          <Card key={group.id} id={`menu-contextual-${group.id}`}
+            title={es ? group.es : group.en}
+            hint={`${es ? group.hintEs : group.hintEn} ${cuenta(entries)}.`}>
+            {entries.map((entry) => {
+              const label = es ? entry.es : entry.en;
+              return (
+                <Row key={entry.id} label={label}>
+                  <Toggle label={label} checked={!hidden.has(entry.id)}
+                    onChange={(visible) => toggle(entry.id, visible)} />
+                </Row>
+              );
+            })}
+          </Card>
+        );
+      })}
       {externasGrupo.length > 0 ? (
-        <div className="menu-group">
-          <h3 className="menu-group-title">{t.contextMenuExternal}</h3>
+        <Card id="menu-contextual-externas" title={t.contextMenuExternal}
+          hint={cuenta(externasGrupo.map((entry) => e(entry.id, entry.label, entry.label))) + "."}>
           {ordenarEntradasMenu(
             externasGrupo.map((entry) => e(entry.id, entry.label, entry.label)),
             hidden,
@@ -320,8 +350,8 @@ export function MenuContextualCard({ t, es, ocultas, externas, widgetsPlugin, on
                 onChange={(visible) => toggle(entry.id, visible)} />
             </Row>
           ))}
-        </div>
+        </Card>
       ) : null}
-    </Card>
+    </>
   );
 }

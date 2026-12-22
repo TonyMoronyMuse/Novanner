@@ -1425,13 +1425,7 @@ page::before {
 .colour-foot .text-input { width: 110px; font-family: "Cascadia Code", monospace; direction: ltr; }
 .colour-foot .text-input[aria-invalid="true"] { border-color: var(--m3-error); }
 
-/* 0.7.7: menú contextual configurable — grupos por contexto dentro
-   de su tarjeta, con el mismo aire que el resto de filas. */
-.menu-group { display: flex; flex-direction: column; }
-.menu-group + .menu-group { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 45%, transparent); }
-.menu-group-title {
-  margin: 0; padding: 16px 20px 2px;
-  font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--m3-on-surface-variant);
-}
-.menu-group .row:hover { background: color-mix(in srgb, var(--m3-on-surface) 3.5%, transparent); }
+/* 0.8.1: menú contextual configurable — cada categoría es su
+   propia tarjeta de sección con encabezado claro (card-title),
+   como «Temas del escritorio»; ya no hay titulillos dentro de
+   una lista larga. */

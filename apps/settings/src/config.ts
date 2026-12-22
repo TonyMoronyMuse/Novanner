@@ -125,6 +125,10 @@ export interface Config {
     performanceStyle?: "rings" | "tiles" | "caelestia";
     /** Local GIF/image path or an HTTPS URL for the Dashboard mascot. */
     mascot?: string;
+    /** 0.8.1: card order (ids from PanelTarjetas); empty/absent = the usual order. */
+    cards?: string[];
+    /** 0.8.1: switched-off cards; off = not drawn and not sampling. */
+    hiddenCards?: string[];
   };
   launcher: {
     enabled: boolean; showOnHover: boolean; dragThreshold: number;

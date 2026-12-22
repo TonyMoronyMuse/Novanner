@@ -109,6 +109,9 @@ pub fn icon_cell(size: u32) -> (f32, f32) {
 /// A box grouping a category's items on the desktop.
 pub struct Fence {
     pub rect: Rect,
+    /// 0.8.1: the collapsed tab's rectangle in the layout
+    /// (where `rect` grows from when expanded as overlay).
+    pub anchor: Rect,
     pub title: String,
     pub glyph: char,
     /// The category's key (see `DeskGroup::key`).
@@ -131,11 +134,13 @@ pub struct Fence {
     /// rolled up): a narrow tall strip with the title rotated.
     /// A horizontal category's tab stays horizontal as always.
     pub vertical_tab: bool,
-    /// 0.8.0: visible internal scroll when not every icon fits
-    /// physically: `(horizontal, offset, content, view)` in the
-    /// scroll axis. `None` when everything fits (the usual case
-    /// now that the grid grows to show them all).
-    pub scroll: Option<(bool, f32, f32, f32)>,
+    /// Visible internal scroll when not every icon fits
+    /// physically: `(horizontal, offset, content, view)` per
+    /// axis that overflows (0.8.1: both can, when the exact
+    /// columns chosen are wider than the screen and their
+    /// rows taller). Empty when everything fits, the usual
+    /// case now that the box grows to show them all.
+    pub scroll: [Option<(bool, f32, f32, f32)>; 2],
 }
 
 /// What the desktop draws under its widgets: the items, their category
@@ -1042,10 +1047,10 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     // abajo en horizontal), en el relleno de la caja para no
     // tapar iconos. La rueda sobre la caja lo mueve
     // (`desk_scroll`); sin scroll no se dibuja nada.
-    if let Some((horizontal, offset, content, view)) = fence.scroll
-        && content > view
-        && view > 0.0
-    {
+    for (horizontal, offset, content, view) in fence.scroll.into_iter().flatten() {
+        if content <= view || view <= 0.0 {
+            continue;
+        }
         let head_h = 34.0 * scale;
         let pad = 8.0 * scale;
         let grosor = 4.0 * scale;

@@ -1005,6 +1005,20 @@ impl App {
                 .iter()
                 .find(|fence| fence.overlay)
                 .map(|fence| (fence.key.to_string(), fence.rect));
+            desk.fence_tabs = fences
+                .iter()
+                .map(|fence| (fence.key.to_string(), fence.anchor))
+                .collect();
+            desk.fence_scroll_axes = fences
+                .iter()
+                .map(|fence| {
+                    (
+                        fence.key.to_string(),
+                        fence.scroll[0].is_some(),
+                        fence.scroll[1].is_some(),
+                    )
+                })
+                .collect();
             if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
             }
@@ -1855,18 +1869,36 @@ impl App {
         else {
             return;
         };
-        // A notch of the wheel moves a row (a column in a
-        // horizontal category, 0.7.9); the layout clamps the rest.
+        // 0.8.1: la rueda mueve el eje que desborda (ya no la
+        // orientación: una horizontal de 3 columnas exactas
+        // desborda a lo alto). Si desbordan los dos, la rueda
+        // mueve el vertical y Mayús+rueda el horizontal. Un
+        // clic de rueda mueve una fila/columna; el layout
+        // recorta el resto.
+        let (desborda_x, desborda_y) = self.desks[i]
+            .fence_scroll_axes
+            .iter()
+            .find(|(k, _, _)| *k == key)
+            .map(|(_, x, y)| (*x, *y))
+            .unwrap_or((false, false));
+        if !desborda_x && !desborda_y {
+            return;
+        }
+        // SAFETY: Reads the keyboard state of this thread.
+        let mayus = unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(i32::from(
+                windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0,
+            )) < 0
+        };
+        let horizontal = desborda_x && (!desborda_y || mayus);
         let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
-        let horizontal = self
-            .config
-            .desktop
-            .fences
-            .get(&key)
-            .is_some_and(|f| f.horizontal());
         let step = -delta as f32 / 120.0 * if horizontal { cell.0 } else { cell.1 };
-        let offset = self.fence_scroll.entry(key).or_insert(0.0);
-        *offset = (*offset + step).max(0.0);
+        let offset = self.fence_scroll.entry(key).or_insert((0.0, 0.0));
+        if horizontal {
+            offset.0 = (offset.0 + step).max(0.0);
+        } else {
+            offset.1 = (offset.1 + step).max(0.0);
+        }
         self.desks[i].dirty = true;
     }
 

@@ -176,6 +176,17 @@ impl App {
             /// 0.7.9: which way it expands from its tab.
             expand: norbanner_core::geom::FenceExpand,
         }
+        // 0.8.1: una categoría auto-ocultable que se está
+        // arrastrando se mueve como pestaña colapsada, sin
+        // expandirse durante el arrastre (y ninguna otra se
+        // expande encima mientras tanto); al soltar vuelve el
+        // hover normal. Solo cuando el arrastre ya se movió:
+        // un clic en el título no la colapsa.
+        let arrastrando = self
+            .desk_fence_drag
+            .as_ref()
+            .filter(|d| d.moved && !d.resize)
+            .map(|d| d.key.clone());
         let mut groups: Vec<Group> = DESK_GROUPS
             .into_iter()
             .filter_map(|group| {
@@ -224,13 +235,17 @@ impl App {
                         .iter()
                         .any(|(key, r)| key == group.key() && r.contains(px, py))
                 });
-                let rolled = setting.collapsed || (setting.auto_hide && !hovered);
+                let (rolled, overlay) = fence_rolled_overlay(
+                    setting.auto_hide,
+                    setting.collapsed,
+                    hovered,
+                    arrastrando.is_some(),
+                );
                 let full_h = grid.full_h;
                 // 0.7.8: una caja auto-ocultable reserva solo su
                 // pestaña en el layout, esté expandida o no; al
                 // expandirse se dibuja como overlay desde ese mismo
                 // sitio, sin empujar a las demás ni moverse ella.
-                let overlay = setting.auto_hide && !setting.collapsed && hovered;
                 // 0.8.0: la pestaña sigue la orientación. En
                 // horizontal es la de siempre (ancha y baja;
                 // estrecha si expande a un lado). En vertical es
@@ -379,27 +394,31 @@ impl App {
             // Mismo sitio que su pestaña colapsada, creciendo
             // hacia el lado elegido (0.7.9; abajo, el de siempre)
             // por encima de lo demás y sin salirse de la zona
-            // útil; sin overlay, su rect de siempre.
+            // útil; sin overlay, su rect de siempre. 0.8.1:
+            // los límites son la zona útil entera, sin el pad:
+            // con el pad, una pestaña en el borde bajaba esos
+            // píxeles al expandirse (cero desplazamiento).
             let rect = if g.overlay {
                 norbanner_core::geom::fence_overlay_rect_dir(
                     anchor,
                     g.full_w,
                     g.full_h,
                     g.expand,
-                    Rect::new(
-                        work.x + fence_pad,
-                        work.y + fence_pad,
-                        (work.w - fence_pad * 2.0).max(0.0),
-                        (work.h - fence_pad * 2.0).max(0.0),
-                    ),
+                    work,
                 )
             } else {
                 anchor
             };
-            // 0.8.0: scroll interno visible solo si de verdad
-            // no caben todos (la rejilla ya creció para que
-            // quepan; esto es el caso físicamente imposible).
-            let mut scroll_info = None;
+            // Scroll interno visible solo si de verdad no
+            // caben todos (la caja ya creció para que quepan;
+            // esto es el caso físicamente imposible). 0.8.1:
+            // el eje que desborda manda, no la orientación:
+            // con las columnas exactas elegidas, una caja
+            // horizontal de 3 columnas crece a lo alto y, si
+            // ni la pantalla da, hace scroll vertical; si las
+            // columnas elegidas son más anchas que la
+            // pantalla, horizontal. Pueden desbordar los dos.
+            let mut scroll_info = [None, None];
             if !g.rolled {
                 let view = Rect::new(
                     rect.x,
@@ -407,33 +426,40 @@ impl App {
                     rect.w,
                     (rect.h - fence_head - fence_pad).max(0.0),
                 );
-                // El scroll va en el eje que crece: vertical en
-                // las de siempre, horizontal en las horizontales
-                // (0.7.9).
-                let (content, view_len) = if g.horizontal {
-                    (g.cols as f32 * cell.0, view.w - fence_pad * 2.0)
-                } else {
-                    (
-                        g.members.len().div_ceil(g.cols as usize) as f32 * cell.1,
-                        view.h,
-                    )
-                };
-                let offset = self
+                let content_w = g.cols as f32 * cell.0;
+                let view_w = (view.w - fence_pad * 2.0).max(0.0);
+                let content_h = g.members.len().div_ceil(g.cols as usize) as f32 * cell.1;
+                let view_h = view.h;
+                let (guardado_x, guardado_y) = self
                     .fence_scroll
                     .get(g.group.key())
                     .copied()
-                    .unwrap_or(0.0)
-                    .min((content - view_len).max(0.0));
-                if content > view_len + 0.5 {
-                    scroll_info = Some((g.horizontal, offset, content, view_len));
+                    .unwrap_or((0.0, 0.0));
+                let offset_x = guardado_x.clamp(0.0, (content_w - view_w).max(0.0));
+                let offset_y = guardado_y.clamp(0.0, (content_h - view_h).max(0.0));
+                if content_w > view_w + 0.5 {
+                    scroll_info[0] = Some((true, offset_x, content_w, view_w));
                 }
+                if content_h > view_h + 0.5 {
+                    scroll_info[1] = Some((false, offset_y, content_h, view_h));
+                }
+                let (offset_x, offset_y) = (
+                    if scroll_info[0].is_some() {
+                        offset_x
+                    } else {
+                        0.0
+                    },
+                    if scroll_info[1].is_some() {
+                        offset_y
+                    } else {
+                        0.0
+                    },
+                );
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
                     let icon = Rect::new(
-                        rect.x + fence_pad + c as f32 * cell.0
-                            - if g.horizontal { offset } else { 0.0 },
-                        rect.y + fence_head + r as f32 * cell.1
-                            - if g.horizontal { 0.0 } else { offset },
+                        rect.x + fence_pad + c as f32 * cell.0 - offset_x,
+                        rect.y + fence_head + r as f32 * cell.1 - offset_y,
                         cell.0,
                         cell.1,
                     );
@@ -463,6 +489,7 @@ impl App {
             }
             let fence = Fence {
                 rect,
+                anchor,
                 title: g.group.label_with(&self.config.desktop.group_names),
                 glyph: g.group.glyph(),
                 key: g.group.key(),
@@ -568,11 +595,29 @@ impl App {
             && !widgets::fence_es_pestana_vertical(rect, scale)
             && at.0 > rect.right() - 22.0 * hit_scale
             && at.1 > rect.bottom() - 22.0 * hit_scale;
+        // 0.8.1: una auto-ocultable se arrastra como su
+        // pestaña colapsada: el arrastre parte del tamaño de
+        // la pestaña, con su esquina donde estaba la caja
+        // expandida agarrada, para que la pestaña siga al
+        // cursor sin saltos al colapsarse al moverse.
+        let start = if auto_hide {
+            match self.desks[i]
+                .fence_tabs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, tab)| *tab)
+            {
+                Some(tab) => Rect::new(rect.x, rect.y, tab.w, tab.h),
+                None => rect,
+            }
+        } else {
+            rect
+        };
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
             from: at,
-            start: rect,
+            start,
             moved: false,
             resize,
         });
@@ -1394,6 +1439,25 @@ impl App {
     }
 }
 
+/// 0.8.1: si una categoría se dibuja como pestaña
+/// (`rolled`) y si se expande como overlay, según su
+/// auto-ocultar, su colapso manual, el hover y si hay un
+/// arrastre de categoría en curso. Arrastrando, ninguna
+/// auto-ocultable se expande: la arrastrada se mueve como
+/// pestaña y las demás no se abren encima; al soltar, el
+/// hover normal decide otra vez. Sin arrastre es la regla
+/// de siempre (0.7.8).
+fn fence_rolled_overlay(
+    auto_hide: bool,
+    collapsed: bool,
+    hovered: bool,
+    arrastrando: bool,
+) -> (bool, bool) {
+    let rolled = collapsed || (auto_hide && (!hovered || arrastrando));
+    let overlay = auto_hide && !collapsed && hovered && !arrastrando;
+    (rolled, overlay)
+}
+
 /// 0.7.9: la única categoría auto-ocultable que se expande este
 /// frame, entre las candidatas (auto-ocultables, sin colapsar a
 /// mano, con el puntero sobre su sitio del frame anterior).
@@ -1576,6 +1640,42 @@ mod tests {
             )
             .as_deref(),
             Some("juegos")
+        );
+    }
+
+    #[test]
+    fn arrastrando_una_categoria_autoocultable_no_se_expande() {
+        // Hover normal sin arrastre: se expande (0.7.8).
+        assert_eq!(
+            fence_rolled_overlay(true, false, true, false),
+            (false, true)
+        );
+        // Sin hover: pestaña.
+        assert_eq!(
+            fence_rolled_overlay(true, false, false, false),
+            (true, false)
+        );
+        // 0.8.1: arrastrando (aunque el puntero siga encima,
+        // que es lo normal al arrastrarla): pestaña, sin
+        // expandirse durante el arrastre.
+        assert_eq!(fence_rolled_overlay(true, false, true, true), (true, false));
+        // Al soltar vuelve el hover normal: expandida otra vez.
+        assert_eq!(
+            fence_rolled_overlay(true, false, true, false),
+            (false, true)
+        );
+        // Colapsada a mano: pestaña siempre, arrastre o no.
+        assert_eq!(fence_rolled_overlay(true, true, true, false), (true, false));
+        assert_eq!(fence_rolled_overlay(false, true, true, true), (true, false));
+        // Sin auto-ocultar: la caja de siempre, expandida
+        // también mientras se arrastra.
+        assert_eq!(
+            fence_rolled_overlay(false, false, false, true),
+            (false, false)
+        );
+        assert_eq!(
+            fence_rolled_overlay(false, false, true, true),
+            (false, false)
         );
     }
 

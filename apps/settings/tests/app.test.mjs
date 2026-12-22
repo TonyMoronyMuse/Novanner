@@ -47,7 +47,7 @@ test("the search leads to cards that exist, in the section that has them", () =>
     const page = pages.slice(start.index, starts[i + 1]?.index);
     for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
   });
-  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"], ["Gaming", "gaming"], ["Desinstalar", "desinstalar"], ["RendimientoExtra", "performance"], ["MenuContextual", "desktop"]]) {
+  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"], ["Gaming", "gaming"], ["Desinstalar", "desinstalar"], ["RendimientoExtra", "performance"], ["MenuContextual", "desktop"], ["PanelTarjetas", "panels"]]) {
     const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
     for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
     // 0.7.5: ids de subpestaña Rendimiento son plantilla rendimiento-tab-${id}.

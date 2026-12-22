@@ -183,75 +183,126 @@ async fn scheme_preview(
     live: String,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use norbanner_config::{Mode, SchemeSource};
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
         // SAFETY: COM for this blocking worker thread only.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let source = match theme.source {
-            SchemeSource::Wallpaper => norbanner_shell::wallpaper::visible(&live)
-                .iter()
-                .find_map(|path| norbanner_shell::wallpaper::pixels(path))
-                .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels)),
-            SchemeSource::Accent => norbanner_shell::system::accent_color()
-                .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
-            SchemeSource::Custom => norbanner_config::parse_hex(&theme.source_color),
-        }
-        .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
-        let dark = match theme.mode {
-            Mode::Dark => true,
-            Mode::Light => false,
-            Mode::System => !norbanner_shell::system::uses_light_theme(),
-        };
-        let variant = norbanner_theme::Variant::ALL
-            .into_iter()
-            .find(|v| v.id() == theme.variant)
-            .unwrap_or_default();
-        let custom = if theme.source == SchemeSource::Custom {
-            norbanner_theme::Custom {
-                primary: norbanner_config::parse_hex(&theme.source_color),
-                secondary: norbanner_config::parse_hex(&theme.custom_secondary),
-                tertiary: norbanner_config::parse_hex(&theme.custom_tertiary),
-                surface: norbanner_config::parse_hex(&theme.custom_surface),
-                text: norbanner_config::parse_hex(&theme.custom_text),
-            }
-        } else {
-            norbanner_theme::Custom::default()
-        };
-        let p = norbanner_theme::Theme::from_source(source, dark, variant)
-            .customized(&custom)
-            .palette;
-        let roles = [
-            ("source", norbanner_theme::Color::from_u32(source)),
-            ("primary", p.primary),
-            ("onPrimary", p.on_primary),
-            ("primaryContainer", p.primary_container),
-            ("onPrimaryContainer", p.on_primary_container),
-            ("secondary", p.secondary),
-            ("secondaryContainer", p.secondary_container),
-            ("onSecondaryContainer", p.on_secondary_container),
-            ("tertiary", p.tertiary),
-            ("tertiaryContainer", p.tertiary_container),
-            ("error", p.error),
-            ("onError", p.on_error),
-            ("errorContainer", p.error_container),
-            ("onErrorContainer", p.on_error_container),
-            ("surface", p.surface),
-            ("surfaceContainerLow", p.surface_container_low),
-            ("surfaceContainer", p.surface_container),
-            ("surfaceContainerHigh", p.surface_container_high),
-            ("surfaceContainerHighest", p.surface_container_highest),
-            ("onSurface", p.on_surface),
-            ("onSurfaceVariant", p.on_surface_variant),
-            ("outline", p.outline),
-            ("outlineVariant", p.outline_variant),
-        ];
-        Ok(roles
-            .into_iter()
-            .map(|(name, colour)| (name.to_string(), format!("#{}", colour.hex())))
-            .collect())
+        Ok(palette_roles(&theme, &live))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// 0.8.1: la paleta activa calculada en Rust, la misma que
+/// `scheme_preview` devuelve a la página. `show_window` la
+/// usa ANTES de crear la ventana (fondo de ventana + script
+/// de inicialización con las variables `--m3-*`), así la
+/// primera pintura ya lleva el tema activo y no se ve ~1 s
+/// del color por defecto azul/gris mientras la página carga
+/// la configuración y pide la paleta por IPC. Requiere COM
+/// en el hilo (fondo de pantalla).
+fn palette_roles(
+    theme: &norbanner_config::ThemeConfig,
+    live: &str,
+) -> std::collections::BTreeMap<String, String> {
+    use norbanner_config::{Mode, SchemeSource};
+    let source = match theme.source {
+        SchemeSource::Wallpaper => norbanner_shell::wallpaper::visible(live)
+            .iter()
+            .find_map(|path| norbanner_shell::wallpaper::pixels(path))
+            .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels)),
+        SchemeSource::Accent => norbanner_shell::system::accent_color()
+            .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
+        SchemeSource::Custom => norbanner_config::parse_hex(&theme.source_color),
+    }
+    .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
+    let dark = match theme.mode {
+        Mode::Dark => true,
+        Mode::Light => false,
+        Mode::System => !norbanner_shell::system::uses_light_theme(),
+    };
+    let variant = norbanner_theme::Variant::ALL
+        .into_iter()
+        .find(|v| v.id() == theme.variant)
+        .unwrap_or_default();
+    let custom = if theme.source == SchemeSource::Custom {
+        norbanner_theme::Custom {
+            primary: norbanner_config::parse_hex(&theme.source_color),
+            secondary: norbanner_config::parse_hex(&theme.custom_secondary),
+            tertiary: norbanner_config::parse_hex(&theme.custom_tertiary),
+            surface: norbanner_config::parse_hex(&theme.custom_surface),
+            text: norbanner_config::parse_hex(&theme.custom_text),
+        }
+    } else {
+        norbanner_theme::Custom::default()
+    };
+    let p = norbanner_theme::Theme::from_source(source, dark, variant)
+        .customized(&custom)
+        .palette;
+    let roles = [
+        ("source", norbanner_theme::Color::from_u32(source)),
+        ("primary", p.primary),
+        ("onPrimary", p.on_primary),
+        ("primaryContainer", p.primary_container),
+        ("onPrimaryContainer", p.on_primary_container),
+        ("secondary", p.secondary),
+        ("secondaryContainer", p.secondary_container),
+        ("onSecondaryContainer", p.on_secondary_container),
+        ("tertiary", p.tertiary),
+        ("tertiaryContainer", p.tertiary_container),
+        ("error", p.error),
+        ("onError", p.on_error),
+        ("errorContainer", p.error_container),
+        ("onErrorContainer", p.on_error_container),
+        ("surface", p.surface),
+        ("surfaceContainerLow", p.surface_container_low),
+        ("surfaceContainer", p.surface_container),
+        ("surfaceContainerHigh", p.surface_container_high),
+        ("surfaceContainerHighest", p.surface_container_highest),
+        ("onSurface", p.on_surface),
+        ("onSurfaceVariant", p.on_surface_variant),
+        ("outline", p.outline),
+        ("outlineVariant", p.outline_variant),
+    ];
+    roles
+        .into_iter()
+        .map(|(name, colour)| (name.to_string(), format!("#{}", colour.hex())))
+        .collect()
+}
+
+/// 0.8.1: script que corre antes que la página y deja la
+/// paleta activa en `:root` (las mismas variables `--m3-*`
+/// que `App.tsx` pone cuando llega `scheme_preview`), para
+/// que la primera pintura ya sea con el tema activo.
+fn theme_init_script(roles: &std::collections::BTreeMap<String, String>) -> String {
+    let mut vars = std::collections::BTreeMap::new();
+    for (role, colour) in roles {
+        let mut kebab = String::from("--m3-");
+        for c in role.chars() {
+            if c.is_ascii_uppercase() {
+                kebab.push('-');
+                kebab.push(c.to_ascii_lowercase());
+            } else {
+                kebab.push(c);
+            }
+        }
+        vars.insert(kebab, colour.clone());
+    }
+    let light = roles
+        .get("surface")
+        .and_then(|hex| norbanner_config::parse_hex(hex))
+        .is_some_and(|rgb| {
+            let (r, g, b) = (
+                ((rgb >> 16) & 0xff) as f32 / 255.0,
+                ((rgb >> 8) & 0xff) as f32 / 255.0,
+                (rgb & 0xff) as f32 / 255.0,
+            );
+            0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+        });
+    let scheme = if light { "light" } else { "dark" };
+    let json = serde_json::to_string(&vars).unwrap_or_else(|_| "{}".into());
+    format!(
+        "(function(){{try{{var v={json};var r=document.documentElement;         for(var k in v)r.style.setProperty(k,v[k]);         r.dataset.scheme=\"{scheme}\";r.style.colorScheme=\"{scheme}\";         }}catch(e){{}}}})();"
+    )
 }
 
 #[tauri::command]
@@ -987,26 +1038,58 @@ fn show_window(app: &AppHandle) {
     let Some(config) = app.config().app.windows.first() else {
         return;
     };
-    // Until the page is there, no flash of the other theme's colour.
+    // 0.8.1: sin destello al abrir. La paleta activa se
+    // calcula aquí, antes de crear la ventana: su `surface`
+    // es el fondo de la ventana y un script de inicialización
+    // deja todas las variables `--m3-*` en `:root` antes de
+    // que la página pinte. Antes el fondo era un genérico
+    // claro/oscuro y la página pintaba ~1 s con la paleta
+    // por defecto azul/gris hasta que `scheme_preview`
+    // respondía por IPC, y luego cambiaba al tema.
     let saved_config = get_config().unwrap_or_default();
     let place = saved_config.settings_window.clone();
-    let mode = saved_config.theme.mode;
-    let light = match mode {
-        norbanner_config::Mode::Light => true,
-        norbanner_config::Mode::Dark => false,
-        norbanner_config::Mode::System => norbanner_shell::system::uses_light_theme(),
+    // SAFETY: COM en este hilo para leer el fondo de
+    // pantalla; si ya estaba inicializado (Tauri), no pasa
+    // nada y no se desinicializa.
+    unsafe {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let roles = palette_roles(&saved_config.theme, &saved_config.desktop.live_wallpaper);
+    let surface = roles
+        .get("surface")
+        .and_then(|hex| norbanner_config::parse_hex(hex))
+        .unwrap_or(0x0012_1318);
+    let blank = Color(
+        ((surface >> 16) & 0xff) as u8,
+        ((surface >> 8) & 0xff) as u8,
+        (surface & 0xff) as u8,
+        255,
+    );
+    let light = {
+        let (r, g, b) = (
+            ((surface >> 16) & 0xff) as f32 / 255.0,
+            ((surface >> 8) & 0xff) as f32 / 255.0,
+            (surface & 0xff) as f32 / 255.0,
+        );
+        0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
     };
-    let blank = if light {
-        Color(250, 248, 255, 255)
-    } else {
-        Color(18, 19, 24, 255)
-    };
+    let init_script = theme_init_script(&roles);
     // Reopen where it closed (same monitor, same size), hidden until it
     // is placed so it never flashes centred first. No saved place: the
     // configured centred default, exactly as before.
     let restore = place.width > 0 && place.height > 0;
     let built = WebviewWindowBuilder::from_config(app, config).and_then(|window| {
-        window.background_color(blank).visible(!restore).build()
+        window
+            .background_color(blank)
+            .theme(Some(if light {
+                tauri::Theme::Light
+            } else {
+                tauri::Theme::Dark
+            }))
+            .initialization_script(&init_script)
+            .visible(!restore)
+            .build()
     });
     match built {
         Ok(window) if restore => {
@@ -1021,7 +1104,11 @@ fn show_window(app: &AppHandle) {
                 })
                 .collect();
             let (x, y) = norbanner_config::clamp_window_to_monitors(
-                place.x, place.y, place.width, place.height, &monitors,
+                place.x,
+                place.y,
+                place.width,
+                place.height,
+                &monitors,
             );
             let _ = window.set_size(PhysicalSize::new(
                 place.width.max(1) as u32,
@@ -1071,16 +1158,88 @@ fn spare_memory(window: &tauri::Window, used: bool) {
     });
 }
 
+/// 0.8.1: el acceso «Novanner by TonyMorony» del menú Inicio
+/// (apunta a novanner.exe, con su icono), además de
+/// Configuración y Desinstalar. El instalador lo crea; esto
+/// lo repara si falta — el 2026-12-22 Windows Defender puso
+/// en cuarentena novanner.exe y también este acceso, la
+/// tarea de autostart y el registro de desinstalación, como
+/// falso positivo heurístico. Solo se crea si el exe existe
+/// (si está en cuarentena, un acceso a la nada no ayuda) y
+/// nunca se toca un acceso que ya esté.
+fn asegurar_acceso_inicio() {
+    let Ok(shell) = shell_exe() else { return };
+    if !shell.is_file() {
+        norbanner_shell::log::line(
+            "novanner.exe no esta junto a Configuracion: no se puede abrir Novanner              (si Windows Defender lo puso en cuarentena, restauralo/permitelo en              Seguridad de Windows > Proteccion contra virus > Historial de proteccion,              o reinstala encima)",
+        );
+        return;
+    }
+    let Some(appdata) = env::var_os("APPDATA") else { return };
+    let carpeta = PathBuf::from(appdata)
+        .join("Microsoft\\Windows\\Start Menu\\Programs\\Novanner by TonyMorony");
+    let acceso = carpeta.join("Novanner by TonyMorony.lnk");
+    if acceso.is_file() {
+        return;
+    }
+    if std::fs::create_dir_all(&carpeta).is_err() {
+        return;
+    }
+    // SAFETY: COM en este hilo; objetos propios que se
+    // liberan al salir. Solo se escribe el .lnk de arriba.
+    unsafe {
+        use windows::{
+            Win32::{
+                System::Com::{
+                    CLSCTX_INPROC_SERVER, CoCreateInstance, CoInitializeEx, IPersistFile,
+                    COINIT_APARTMENTTHREADED,
+                },
+                UI::Shell::{IShellLinkW, ShellLink},
+            },
+            core::{HSTRING, Interface},
+        };
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let creado = (|| -> windows::core::Result<()> {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&HSTRING::from(shell.as_os_str()))?;
+            if let Some(dir) = shell.parent() {
+                link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+            }
+            link.SetIconLocation(&HSTRING::from(shell.as_os_str()), 0)?;
+            link.SetDescription(&HSTRING::from("Novanner by TonyMorony"))?;
+            let file: IPersistFile = link.cast()?;
+            file.Save(&HSTRING::from(acceso.as_os_str()), true)?;
+            Ok(())
+        })();
+        match creado {
+            Ok(()) => norbanner_shell::log::line(
+                "acceso de Inicio «Novanner by TonyMorony» recreado (faltaba)",
+            ),
+            Err(error) => norbanner_shell::log::line(&format!(
+                "no se pudo recrear el acceso de Inicio: {error}"
+            )),
+        }
+    }
+}
+
 fn main() {
     // Novanner first run: take over the previous app's configuration.
     norbanner_config::migrate_legacy_if_needed();
     let install = env::args().any(|arg| arg == INSTALL_ARG);
     let background = install || env::args().any(|arg| arg == UPDATE_ARG);
+    if !background {
+        asegurar_acceso_inicio();
+    }
     // The Start menu entry opens this app: it also brings back a shell the user quit.
     if !background
         && !shell_link::is_running()
         && let Err(error) = shell_exe().and_then(|shell| Command::new(shell).spawn())
     {
+        // 0.8.1: al log, no solo a stderr (nadie lo ve en una
+        // app de ventana); sin datos personales.
+        norbanner_shell::log::line(&format!(
+            "no se pudo abrir Novanner desde Configuracion: {error}"
+        ));
         eprintln!("novanner-settings: could not start the shell: {error}");
     }
     let result = tauri::Builder::default()

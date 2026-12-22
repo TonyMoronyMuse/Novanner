@@ -97,6 +97,13 @@ pub struct DesktopLayer {
     /// this frame (above the widgets), if any: it wins presses and
     /// right-clicks over whatever it covers.
     pub overlay_fence: Option<(String, Rect)>,
+    /// 0.8.1: each category box's collapsed tab rectangle
+    /// (its anchor in the layout), expanded or not: dragging
+    /// an auto-hide box moves it as this tab.
+    pub fence_tabs: Vec<(String, Rect)>,
+    /// 0.8.1: which axes of each box overflow and scroll
+    /// `(key, horizontal, vertical)`, for the wheel.
+    pub fence_scroll_axes: Vec<(String, bool, bool)>,
     /// Where a panel of clear glass is over this layer: only the wallpaper
     /// shows there.
     pub under_glass: Vec<Rect>,
@@ -169,6 +176,8 @@ impl DesktopLayer {
             icons: Vec::new(),
             fences: Vec::new(),
             overlay_fence: None,
+            fence_tabs: Vec::new(),
+            fence_scroll_axes: Vec::new(),
             under_glass: Vec::new(),
             pointer: None,
             pressed: None,

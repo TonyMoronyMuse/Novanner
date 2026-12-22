@@ -481,6 +481,9 @@ mod tests {
                 ..crate::FenceSetting::default()
             },
         );
+        // 0.8.1: orden y tarjetas apagadas del panel viajan.
+        config.dashboard.cards = vec!["media".into(), "weather".into()];
+        config.dashboard.hidden_cards = vec!["shelf".into(), "mascot".into()];
         config.bar.side = crate::Side::Top;
         config.gaming.fps.enabled = true;
         config.desktop.widgets.push(crate::Widget {

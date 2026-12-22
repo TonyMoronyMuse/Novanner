@@ -34,6 +34,10 @@
     "active": false,
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "TonyMorony",
+    "copyright": "TonyMorony. Basado en Norbanner de NobodyNot543 (MIT)",
+    "shortDescription": "Configuracion de Novanner by TonyMorony",
+    "longDescription": "Configuracion de Novanner by TonyMorony, shell de escritorio para Windows basado en Norbanner (MIT). Codigo abierto: https://github.com/TonyMoronyMuse/Novanner"
   }
 }

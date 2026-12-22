@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.8.1: metadatos completos en los 3 exe y verificacion de novanner.exe presente (Defender lo puso en cuarentena el 2026-12-22, falso positivo), acceso de Inicio con icono, menu contextual por categorias, submenu del menu contextual sigue a la fila bajo el cursor (Columnas/Fondo ya no se cruzan), columnas elegidas exactas en ambas orientaciones mostrando todos los iconos, categoria auto-ocultable no se expande mientras se arrastra, Configuracion abre ya con el tema activo sin destello.
 ; 0.8.0: boton web solo el circulo de verdad (layered, sin marco cuadrado), categorias que muestran todos los iconos al expandirse con pestana vertical/horizontal segun orientacion y scroll visible si no caben, Norbanner 0.2.23 integrado (logo llenar/completo + esquinas, burbuja con apps recien actualizadas) conservando el aspecto actual del logo por defecto, uptime del dashboard siempre entero.
 ; 0.7.9: Submenu Anadir widget uno a uno (propios + plugins), solo una categoria auto-ocultable expandida a la vez, orientacion horizontal/vertical y lado de expansion por categoria, boton de configuracion web solo el circulo.
 ; 0.7.8: Menu contextual (desactivadas abajo + entradas de Windows/otras apps) y categorias auto-ocultables overlay sin saltos.
@@ -46,19 +47,22 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.8.0"
+!define VERSION "0.8.1"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.8.0_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.8.1_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.8.0.0"
+VIProductVersion "0.8.1.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 TonyMorony"
+VIAddVersionKey "InternalName" "Novanner-by-TonyMorony-setup"
+VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.1_x64-setup.exe"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -116,6 +120,15 @@ Section "Instalar"
   File "${RELDIR}\novanner.exe"
   File "${RELDIR}\novanner-settings.exe"
   File "${RELDIR}\novanner-performance-helper.exe"
+  ; 0.8.1: el exe principal tiene que quedar presente tras
+  ; instalar/actualizar. Si un antivirus lo pone en
+  ; cuarentena durante la instalacion (paso el 2026-12-22
+  ; con Windows Defender, falso positivo), se avisa claro
+  ; en vez de dejar solo Configuracion/Desinstalar.
+  ${IfNot} ${FileExists} "$INSTDIR\novanner.exe"
+    MessageBox MB_ICONSTOP|MB_OK "Novanner no quedo instalado: falta novanner.exe en $INSTDIR.$\r$\n$\r$\nProbablemente Windows Defender u otro antivirus lo puso en cuarentena como falso positivo. Restauralo/permitelo en Seguridad de Windows > Proteccion contra virus > Historial de proteccion y vuelve a instalar encima; tu configuracion no se borro."
+    Abort
+  ${EndIf}
   File "..\README-NOVANNER.md"
   File "..\LICENSE"
   SetOutPath "$INSTDIR\docs"
@@ -174,9 +187,13 @@ Section "Instalar"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony" "NoRepair" 1
 
+  ; Accesos del menu Inicio: la app, Configuracion y
+  ; Desinstalar. El de la app lleva su icono explicito
+  ; (0.8.1: Defender tambien se llevo este acceso en la
+  ; cuarentena; Configuracion lo repara si falta al abrir).
   CreateDirectory "$SMPROGRAMS\${PRODUCT}"
-  CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\novanner.exe"
-  CreateShortcut "$SMPROGRAMS\${PRODUCT}\Configuración.lnk" "$INSTDIR\novanner-settings.exe"
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\novanner.exe" "" "$INSTDIR\novanner.exe" 0
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}\Configuración.lnk" "$INSTDIR\novanner-settings.exe" "" "$INSTDIR\novanner-settings.exe" 0
   CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar.lnk" "$INSTDIR\uninstall.exe"
 
   ; Autostart: si el ft lo tenia, Novanner lo hereda (entrada Run +

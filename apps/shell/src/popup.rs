@@ -11,7 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use norbanner_core::geom::Rect;
+use norbanner_core::{
+    geom::Rect,
+    menu_logic::{SubmenuAction, pending_still_valid, submenu_action},
+};
 use norbanner_shell::icons::IconImage;
 use norbanner_theme::Palette;
 use windows::{
@@ -108,6 +111,10 @@ struct Level {
     card: RECT,
     scale: f32,
     hover: Option<usize>,
+    /// 0.8.1: the row of this level whose submenu is open
+    /// right now (the next level), if any. This, not the
+    /// hover, says which submenu is showing.
+    open_row: Option<usize>,
     opened: Instant,
     dirty: bool,
 }
@@ -202,8 +209,9 @@ struct Menu<'a> {
     gpu: &'a Gpu,
     look: Look,
     levels: Vec<Level>,
-    /// A submenu to open once the pointer has rested on its item.
-    pending: Option<(usize, usize, Instant)>,
+    /// A submenu to open (`Some(row)`) or deeper levels to
+    /// close (`None`) once the pointer has rested where it is.
+    pending: Option<(usize, Option<usize>, Instant)>,
 }
 
 /// How the pointer or a key changed the menu.
@@ -313,6 +321,7 @@ impl Menu<'_> {
             card,
             scale,
             hover: None,
+            open_row: None,
             opened: Instant::now(),
             dirty: true,
         };
@@ -509,9 +518,18 @@ impl Menu<'_> {
         }
     }
 
+    /// Closes every level deeper than `level`.
+    fn close_deeper(&mut self, level: usize) {
+        self.levels.truncate(level + 1);
+        if let Some(parent) = self.levels.get_mut(level) {
+            parent.open_row = None;
+        }
+    }
+
     /// Opens the submenu of a row, closing deeper ones.
     fn open_sub(&mut self, level: usize, row: usize, fill: &mut dyn FnMut(isize) -> Vec<Node>) {
-        self.levels.truncate(level + 1);
+        self.pending = None;
+        self.close_deeper(level);
         let item = &mut self.levels[level].items[row];
         if let Some(handle) = item.lazy.take() {
             item.children = fill(handle);
@@ -521,14 +539,19 @@ impl Menu<'_> {
             return;
         }
         let rect = Self::rows(&self.levels[level])[row];
-        let _ = self.open(
-            children,
-            POINT {
-                x: rect.right,
-                y: rect.top,
-            },
-            Some(rect),
-        );
+        if self
+            .open(
+                children,
+                POINT {
+                    x: rect.right,
+                    y: rect.top,
+                },
+                Some(rect),
+            )
+            .is_some()
+        {
+            self.levels[level].open_row = Some(row);
+        }
     }
 
     fn pointer(&mut self, msg: u32, fill: &mut dyn FnMut(isize) -> Vec<Node>) -> Step {
@@ -542,22 +565,39 @@ impl Menu<'_> {
             WM_MOUSEMOVE => {
                 if let Some((level, row)) = hit {
                     self.set_hover(level, row);
-                    // Resting on an item with a submenu opens it; on
-                    // another item, deeper menus close after a moment.
-                    match row {
-                        Some(r) if self.levels[level].items[r].opens() => {
-                            let already = self.levels.len() > level + 1
-                                && self.pending.is_none()
-                                && self.levels[level].hover == Some(r);
-                            if !already || self.levels.len() == level + 1 {
-                                self.pending = Some((level, r, Instant::now()));
+                    // 0.8.1: which submenu is open comes from
+                    // `open_row`, never from the hover just set
+                    // (that was the bug: with «Fondo» open,
+                    // hovering «Columnas» read as «already
+                    // open» and its submenu never opened, so
+                    // the highlight and the submenu disagreed).
+                    // The decision itself is pure and tested in
+                    // `norbanner_core::menu_logic`.
+                    let row_opens = row.is_some_and(|r| self.levels[level].items[r].opens());
+                    let action = submenu_action(
+                        level,
+                        row,
+                        row_opens,
+                        self.levels[level].open_row,
+                        self.levels.len() > level + 1,
+                        self.pending.is_some(),
+                    );
+                    match action {
+                        SubmenuAction::OpenAfterDelay => {
+                            // Resting on the row opens its
+                            // submenu; moving within the row
+                            // does not restart the rest timer.
+                            if !matches!(self.pending, Some((l, r, _)) if l == level && r == row) {
+                                self.pending = Some((level, row, Instant::now()));
                             }
                         }
-                        _ => {
-                            if self.levels.len() > level + 1 {
-                                self.pending = Some((level, usize::MAX, Instant::now()));
+                        SubmenuAction::CloseAfterDelay => {
+                            if !matches!(self.pending, Some((l, None, _)) if l == level) {
+                                self.pending = Some((level, None, Instant::now()));
                             }
                         }
+                        SubmenuAction::CancelPending => self.pending = None,
+                        SubmenuAction::Keep => {}
                     }
                 }
                 Step::Stay
@@ -573,7 +613,6 @@ impl Menu<'_> {
                 Some((level, Some(row))) => {
                     let item = &self.levels[level].items[row];
                     if item.opens() {
-                        self.pending = None;
                         self.open_sub(level, row, fill);
                         Step::Stay
                     } else {
@@ -606,7 +645,8 @@ impl Menu<'_> {
         };
         match vk {
             VK_ESCAPE | VK_LEFT if level > 0 => {
-                self.levels.truncate(level);
+                self.pending = None;
+                self.close_deeper(level - 1);
                 Step::Stay
             }
             VK_ESCAPE => Step::Close,
@@ -696,11 +736,32 @@ impl Menu<'_> {
                 && since.elapsed() >= SUBMENU_DELAY
             {
                 self.pending = None;
-                if level < self.levels.len() {
-                    if row == usize::MAX {
-                        self.levels.truncate(level + 1);
-                    } else {
-                        self.open_sub(level, row, fill);
+                // 0.8.1: only act if the pointer is still
+                // where it was when this was scheduled; if it
+                // moved into the open submenu, to another row
+                // or out of the menu, the schedule expires
+                // instead of opening/closing against a stale
+                // cursor position.
+                let mut point = POINT::default();
+                // SAFETY: Out-pointer is a valid local.
+                unsafe {
+                    let _ = GetCursorPos(&mut point);
+                }
+                let hit = self.at(point);
+                let (hover_level, hover_row) = match hit {
+                    Some((l, r)) => (Some(l), r),
+                    None => (None, None),
+                };
+                let hover_opens = match hit {
+                    Some((l, Some(r))) => self.levels[l].items[r].opens(),
+                    _ => false,
+                };
+                if level < self.levels.len()
+                    && pending_still_valid(level, row, hover_level, hover_row, hover_opens)
+                {
+                    match row {
+                        Some(r) => self.open_sub(level, r, fill),
+                        None => self.close_deeper(level),
                     }
                 }
             }

@@ -55,6 +55,7 @@ export const TARGET_SUBTAB: Record<string, readonly [string, string]> = {
   "bar-scroll": ["bar", "reloj"],
   session: ["panels", "sesion"],
   dashboard: ["panels", "panel"],
+  "dashboard-cards": ["panels", "panel"],
   music: ["panels", "musica"],
   launcher: ["panels", "lanzador"],
   "shortcut-main": ["shortcuts", "principales"],

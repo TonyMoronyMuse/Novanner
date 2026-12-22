@@ -247,14 +247,46 @@ fn layout(ui: &Ctx) -> Layout {
     }
 }
 
-/// The drawer's natural size.
+/// 0.8.1: las tarjetas principales visibles, en el orden
+/// elegido. La bandeja va siempre abajo y la mascota dentro
+/// del perfil; esas dos solo se apagan, no ocupan hueco.
+fn main_cards(ui: &Ctx) -> Vec<&'static str> {
+    ui.config
+        .dashboard
+        .visible_cards()
+        .into_iter()
+        .filter(|id| !matches!(*id, "shelf" | "mascot"))
+        .collect()
+}
+
+/// The drawer's natural size. 0.8.1: con tarjetas apagadas el
+/// panel encoge (sin la sexta no hay columna derecha; sin
+/// bandeja no hay franja de abajo); con todo visible es el
+/// tamaño de siempre, exacto.
 pub fn size(ui: &Ctx) -> (f32, f32) {
     let t = ui.t;
     let l = layout(ui);
     let gap = t.spacing.medium;
+    let n = main_cards(ui).len();
+    let shelf = ui.config.dashboard.card_visible("shelf");
     let left = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
-    let w = left + gap + l.media_w + t.padding.large * 2.0;
-    let h = l.user_h + gap + l.row_h + gap + l.shelf_h + t.padding.large * 2.0;
+    let w = left
+        + if n >= 6 { gap + l.media_w } else { 0.0 }
+        + t.padding.large * 2.0;
+    let main_h = if n == 0 {
+        0.0
+    } else if n <= 2 {
+        l.user_h
+    } else {
+        l.user_h + gap + l.row_h
+    };
+    let shelf_h = if shelf {
+        (if main_h > 0.0 { gap } else { 0.0 }) + l.shelf_h
+    } else {
+        0.0
+    };
+    // Ni vacío del todo: la página del clima comparte tamaño.
+    let h = (main_h + shelf_h).max(l.user_h) + t.padding.large * 2.0;
     (w, h)
 }
 
@@ -326,31 +358,83 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
-    let shelf = Rect::new(area.x, area.bottom() - l.shelf_h, area.w, l.shelf_h);
-    super::shelf::draw(ui, shelf);
-    let area = Rect::new(area.x, area.y, area.w, area.h - l.shelf_h - gap);
-    let media_x = area.right() - l.media_w;
-    let main_w = media_x - gap - area.x;
+    // 0.8.1: tarjetas configurables. Las principales ocupan,
+    // en el orden elegido, los huecos de siempre en orden de
+    // lectura: fila superior (2), fila inferior (3) y columna
+    // derecha (la sexta). Apagar una corre las demás y el
+    // panel encoge (ver `size`); con todo visible en el orden
+    // de siempre, cada tarjeta cae en su hueco exacto de
+    // 0.8.0. La bandeja va abajo a todo el ancho y la mascota
+    // dentro del perfil: solo se apagan.
+    let shelf_visible = ui.config.dashboard.card_visible("shelf");
+    let main_h = if shelf_visible {
+        area.h - l.shelf_h - gap
+    } else {
+        area.h
+    };
+    if shelf_visible {
+        let shelf = Rect::new(area.x, area.bottom() - l.shelf_h, area.w, l.shelf_h);
+        super::shelf::draw(ui, shelf);
+    }
+    let area = Rect::new(area.x, area.y, area.w, main_h.max(0.0));
+    let cards = main_cards(&ui.ctx());
+    let n = cards.len();
+    if n == 0 {
+        return;
+    }
+    let media_col = n >= 6;
+    let media_x = if media_col {
+        area.right() - l.media_w
+    } else {
+        area.right() + gap
+    };
+    let main_w = (media_x - gap - area.x).max(1.0);
     // The weather summary gets a little room for its icon badge and its
     // temperature; the profile card keeps the rest of the top row.
     let weather_w = (main_w * 0.32).max(l.date_w * 1.2).min(main_w * 0.40);
-    let weather = Rect::new(area.x, area.y, weather_w, l.user_h);
-    let user_x = weather.right() + gap;
-    let user = Rect::new(user_x, area.y, (media_x - gap - user_x).max(1.0), l.user_h);
-    let row_y = area.y + l.user_h + gap;
-    let row_h = area.bottom() - row_y;
-    let date = Rect::new(area.x, row_y, l.date_w, row_h);
-    let calendar_x = date.right() + gap;
-    let calendar = Rect::new(calendar_x, row_y, l.calendar_w, row_h);
-    let resources_x = calendar.right() + gap;
-    let resources = Rect::new(resources_x, row_y, media_x - gap - resources_x, row_h);
-    let media = Rect::new(media_x, area.y, l.media_w, area.h);
-    super::weather::summary(ui, weather);
-    user_card(ui, user);
-    date_card(ui, date);
-    calendar_card(ui, calendar, dash);
-    resources_card(ui, resources, dash);
-    media_card(ui, media);
+    let mut slots: Vec<Rect> = Vec::new();
+    if n == 1 {
+        slots.push(Rect::new(area.x, area.y, main_w, l.user_h));
+    } else {
+        slots.push(Rect::new(area.x, area.y, weather_w, l.user_h));
+        let user_x = area.x + weather_w + gap;
+        slots.push(Rect::new(
+            user_x,
+            area.y,
+            (media_x - gap - user_x).max(1.0),
+            l.user_h,
+        ));
+    }
+    if n > 2 {
+        let row_y = area.y + l.user_h + gap;
+        let row_h = (area.bottom() - row_y).max(1.0);
+        let row_n = (n - 2).min(3);
+        let widths = [l.date_w, l.calendar_w];
+        let mut x = area.x;
+        for i in 0..row_n {
+            let w = if i + 1 == row_n {
+                (media_x - gap - x).max(1.0)
+            } else {
+                widths[i]
+            };
+            slots.push(Rect::new(x, row_y, w, row_h));
+            x += w + gap;
+        }
+    }
+    if media_col {
+        slots.push(Rect::new(media_x, area.y, l.media_w, area.h));
+    }
+    for (id, rect) in cards.iter().zip(slots.iter()) {
+        match *id {
+            "weather" => super::weather::summary(ui, *rect),
+            "profile" => user_card(ui, *rect),
+            "clock" => date_card(ui, *rect),
+            "calendar" => calendar_card(ui, *rect, dash),
+            "resources" => resources_card(ui, *rect, dash),
+            "media" => media_card(ui, *rect),
+            _ => {}
+        }
+    }
 }
 
 fn user_card(ui: &mut Ui, rect: Rect) {
@@ -393,7 +477,9 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         mascot_side,
     );
     let frames = &ui.state.dashboard_mascot;
-    if !frames.is_empty() && mascot.x > avatar.right() + t.spacing.large + 120.0 {
+    // 0.8.1: mascota apagada = ni se dibuja ni reserva sitio.
+    let mascot_on = ui.config.dashboard.card_visible("mascot");
+    if mascot_on && !frames.is_empty() && mascot.x > avatar.right() + t.spacing.large + 120.0 {
         static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let start = *START.get_or_init(Instant::now);
         // 0.7.6: en ligero la mascota se queda quieta.
@@ -409,7 +495,7 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         ui.p.image_fit(key, &frames[index], mascot);
     }
     let x = avatar.right() + t.spacing.large;
-    let text_right = if frames.is_empty() {
+    let text_right = if !mascot_on || frames.is_empty() {
         rect.right() - t.padding.large
     } else {
         mascot.x - t.spacing.large

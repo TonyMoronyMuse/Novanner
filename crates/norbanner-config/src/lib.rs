@@ -416,6 +416,16 @@ pub struct BarFolder {
     pub apps: Vec<String>,
 }
 
+/// 0.8.1: las tarjetas del panel/dashboard, en su orden de
+/// siempre. `dashboard.cards` guarda el orden elegido y
+/// `dashboard.hidden_cards` las apagadas; vacío en ambas =
+/// todo visible en este orden, el aspecto de siempre sin
+/// tocar nada. La mascota vive dentro de la tarjeta de
+/// perfil; apagarla solo la quita de ahí.
+pub const DASHBOARD_CARDS: [&str; 8] = [
+    "weather", "profile", "clock", "calendar", "resources", "media", "shelf", "mascot",
+];
+
 section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
@@ -444,8 +454,59 @@ section!(
         mascot: String = String::new(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
+        /// 0.8.1: orden de las tarjetas del panel (ids de
+        /// `DASHBOARD_CARDS`); vacío = el orden de siempre.
+        /// Aditivo: viaja en exportar/importar dentro de
+        /// shell.json, como el resto.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        cards: Vec<String> = Vec::new(),
+        /// 0.8.1: tarjetas apagadas (ids de
+        /// `DASHBOARD_CARDS`); una apagada no se dibuja ni
+        /// muestrea (clima sin red, medidores sin muestrear
+        /// si nadie los ve).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        hidden_cards: Vec<String> = Vec::new(),
     }
 );
+
+impl Dashboard {
+    /// Las tarjetas en el orden elegido (las que falten, al
+    /// final en su orden de siempre; ids desconocidos o
+    /// repetidos no cuentan).
+    #[must_use]
+    pub fn ordered_cards(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for id in &self.cards {
+            if let Some(card) = DASHBOARD_CARDS.iter().find(|c| *c == id)
+                && !out.contains(card)
+            {
+                out.push(card);
+            }
+        }
+        for card in DASHBOARD_CARDS {
+            if !out.contains(&card) {
+                out.push(card);
+            }
+        }
+        out
+    }
+
+    /// Si una tarjeta se muestra (apagada = ni se dibuja ni
+    /// muestrea).
+    #[must_use]
+    pub fn card_visible(&self, id: &str) -> bool {
+        !self.hidden_cards.iter().any(|hidden| hidden == id)
+    }
+
+    /// Las tarjetas visibles, en orden.
+    #[must_use]
+    pub fn visible_cards(&self) -> Vec<&'static str> {
+        self.ordered_cards()
+            .into_iter()
+            .filter(|id| self.card_visible(id))
+            .collect()
+    }
+}
 
 section!(
     /// The app launcher at the bottom.
@@ -1866,6 +1927,17 @@ impl Config {
             self.dashboard.media_style = "front".into();
         }
         self.dashboard.mascot = self.dashboard.mascot.trim().chars().take(2048).collect();
+        // 0.8.1: orden/visibilidad de tarjetas del panel:
+        // solo ids conocidos, sin repetidos.
+        for list in [&mut self.dashboard.cards, &mut self.dashboard.hidden_cards] {
+            let mut seen: Vec<String> = Vec::new();
+            list.retain(|id| {
+                DASHBOARD_CARDS.contains(&id.as_str()) && !seen.contains(id) && {
+                    seen.push(id.clone());
+                    true
+                }
+            });
+        }
         if !matches!(
             self.desktop.hover_effect.as_str(),
             "lift" | "glow" | "tile" | "none"
@@ -2317,6 +2389,36 @@ mod tests {
                 assert!(w >= min_w && h >= min_h, "{kind}/{style}");
             }
         }
+    }
+
+    #[test]
+    fn dashboard_cards_default_todo_visible_en_su_orden() {
+        // Sin tocar nada: todo visible, orden de siempre.
+        let config = Config::default();
+        assert_eq!(config.dashboard.ordered_cards(), DASHBOARD_CARDS);
+        assert_eq!(config.dashboard.visible_cards(), DASHBOARD_CARDS);
+        // Aditivo: sin personalizar no se escribe nada nuevo.
+        let json = serde_json::to_string(&config.dashboard).unwrap();
+        assert!(!json.contains("cards"), "{json}");
+    }
+
+    #[test]
+    fn dashboard_cards_orden_y_apagadas_se_sanean() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"dashboard":{"cards":["media","weather","media","inventada"],"hiddenCards":["weather","shelf","weather","nope"]}}"#,
+        )?;
+        let config = config.sanitized();
+        assert_eq!(config.dashboard.cards, ["media", "weather"]);
+        assert_eq!(config.dashboard.hidden_cards, ["weather", "shelf"]);
+        // El orden elegido manda; las que faltan van detrás en
+        // su orden de siempre y las apagadas no salen.
+        assert_eq!(
+            config.dashboard.visible_cards(),
+            ["media", "profile", "clock", "calendar", "resources", "mascot"]
+        );
+        assert!(!config.dashboard.card_visible("weather"));
+        assert!(config.dashboard.card_visible("media"));
+        Ok(())
     }
 
     #[test]

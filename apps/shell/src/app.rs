@@ -1152,7 +1152,9 @@ pub struct App {
     /// Fork ft TonyMorony: WebView2 overlays for plugin widgets.
     plugins: crate::plugins::PluginHost,
     /// How far each box is scrolled, by category key (not saved).
-    fence_scroll: std::collections::BTreeMap<String, f32>,
+    /// 0.8.1: internal scroll offset of each category box,
+    /// `(x, y)`: either axis can overflow on its own.
+    fence_scroll: std::collections::BTreeMap<String, (f32, f32)>,
     /// The notes widget being written in.
     desk_note: Option<usize>,
     /// The widget the editor's inspector shows.
@@ -2673,7 +2675,8 @@ impl App {
         }
         let ligero_cambio = config.appearance.ligero() != ligero_antes;
         let theme_changed = config.theme != self.config.theme;
-        let mascot_changed = config.dashboard.mascot != self.config.dashboard.mascot;
+        let mascot_changed = config.dashboard.mascot != self.config.dashboard.mascot
+            || config.dashboard.hidden_cards != self.config.dashboard.hidden_cards;
         let cover = config.bar.logo_covers();
         if config.bar.logo != self.config.bar.logo || cover != self.config.bar.logo_covers() {
             self.logo_generation = self.logo_generation.wrapping_add(1);
@@ -2729,6 +2732,13 @@ impl App {
         }
         if mascot_changed {
             self.load_dashboard_mascot(self.config.dashboard.mascot.clone());
+            // Apagar música/bandeja para su gasto al momento;
+            // encender la bandeja pide sus miniaturas.
+            self.keep_spectrum();
+            self.sync_lyrics();
+            if self.dashboard_card_visible("shelf") {
+                self.request_shelf_thumbs();
+            }
         }
         if desktop_changed {
             self.desk_note = None;
@@ -3355,6 +3365,10 @@ impl App {
 
     /// Reads the shelf's pictures that are not there yet, on a worker.
     fn request_shelf_thumbs(&mut self) {
+        // 0.8.1: bandeja apagada, sin miniaturas que leer.
+        if !self.dashboard_card_visible("shelf") {
+            return;
+        }
         let shelf = &self.state.shelf;
         let wanted: Vec<PathBuf> = shelf
             .items
@@ -3755,7 +3769,8 @@ impl App {
     /// Whether lyrics are looked up for the island, the visible Media page,
     /// or a desktop widget that needs them.
     fn lyrics_wanted(&self) -> bool {
-        self.config.dashboard.lyrics || self.desk_wants_lyrics()
+        (self.config.dashboard.lyrics && self.dashboard_card_visible("media"))
+            || self.desk_wants_lyrics()
     }
 
     /// The menu of where `song`'s lyrics come from: the services that have
@@ -4575,6 +4590,13 @@ impl App {
     /// for one (handed to Windows and dropped here).
     fn load_dashboard_mascot(&mut self, source: String) {
         self.dashboard_mascot_generation = self.dashboard_mascot_generation.wrapping_add(1);
+        // 0.8.1: mascota o perfil apagados: ni se carga ni se
+        // queda en memoria; la generación invalida lo que
+        // viniera en camino.
+        if !self.dashboard_card_visible("mascot") || !self.dashboard_card_visible("profile") {
+            self.state.dashboard_mascot.clear();
+            return;
+        }
         let generation = self.dashboard_mascot_generation;
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
@@ -4754,7 +4776,9 @@ impl App {
         screen.dashboard_pinned = open;
         screen.dirty = true;
         if open {
-            if screen.dash_state.page == crate::modules::dashboard::Page::Dashboard {
+            if screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                && self.dashboard_card_visible("resources")
+            {
                 self.state.usage = self.sampler.sample();
             }
             // Never both: asking for the dashboard puts the launcher away.
@@ -4768,7 +4792,7 @@ impl App {
         }
         self.keep_spectrum();
         self.sync_lyrics();
-        if open && self.weather_stale() {
+        if open && self.dashboard_card_visible("weather") && self.weather_stale() {
             self.weather_work();
         }
     }
@@ -4813,6 +4837,24 @@ impl App {
         if self.weather_stale() {
             self.weather_work();
         }
+    }
+
+    /// 0.8.1: si una tarjeta del panel se muestra. Apagada no
+    /// se dibuja ni muestrea: clima sin red, medidores sin
+    /// muestrear, música sin espectro/letra del panel, mascota
+    /// sin cargar y bandeja sin recibir archivos.
+    fn dashboard_card_visible(&self, id: &str) -> bool {
+        self.config.dashboard.card_visible(id)
+    }
+
+    /// Si el panel abierto necesita el clima: su tarjeta o la
+    /// página completa del pronóstico.
+    fn dashboard_weather_wanted(&self) -> bool {
+        self.screens.iter().any(|s| {
+            s.dashboard.wanted
+                && (matches!(s.dash_state.page, crate::modules::dashboard::Page::Weather)
+                    || self.dashboard_card_visible("weather"))
+        })
     }
 
     /// Whether the weather should be looked up again: never looked up, or
@@ -4993,7 +5035,10 @@ impl App {
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
-                if visible && matches!(page, crate::modules::dashboard::Page::Dashboard) {
+                if visible
+                    && matches!(page, crate::modules::dashboard::Page::Dashboard)
+                    && self.dashboard_card_visible("resources")
+                {
                     self.state.usage = self.sampler.sample();
                 }
                 self.screens[i].dirty = true;
@@ -6368,11 +6413,13 @@ impl App {
                 self.mark_all_dirty();
             }
             Event::FilesOver(over) => {
-                self.state.shelf.receiving = over;
+                self.state.shelf.receiving = over && self.dashboard_card_visible("shelf");
                 self.mark_all_dirty();
             }
             Event::FilesDropped(taken) => {
-                self.keep_on_shelf(taken);
+                if self.dashboard_card_visible("shelf") {
+                    self.keep_on_shelf(taken);
+                }
             }
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
@@ -7397,13 +7444,14 @@ impl App {
     /// it; stops it otherwise.
     fn keep_spectrum(&mut self) {
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
-        let dashboard_music = self.screens.iter().any(|screen| {
-            screen.dashboard.wanted
-                && matches!(
-                    screen.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        let dashboard_music = self.dashboard_card_visible("media")
+            && self.screens.iter().any(|screen| {
+                screen.dashboard.wanted
+                    && matches!(
+                        screen.dash_state.page,
+                        crate::modules::dashboard::Page::Dashboard
+                    )
+            });
         let shown = self.config.appearance.neon()
             || (self.bar_music() && self.config.appearance.glass())
             || dashboard_music
@@ -7586,7 +7634,7 @@ impl App {
             // temporizador se pierda, cada segundo se revisa.
             self.arranque_despierto = true;
         }
-        let dashboard_shown = self.screens.iter().any(|s| s.dashboard.wanted);
+        let dashboard_shown = self.dashboard_weather_wanted();
         // 0.7.0: el clima (red) no compite con el arranque; se
         // reintenta cada segundo, así que diferirlo no lo pierde.
         if crate::arranque::ms() >= norbanner_core::arranque::RED_DESDE_MS
@@ -7648,13 +7696,14 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let resources_visible = self.screens.iter().any(|screen| {
-            screen.dashboard.wanted
-                && matches!(
-                    screen.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        let resources_visible = self.dashboard_card_visible("resources")
+            && self.screens.iter().any(|screen| {
+                screen.dashboard.wanted
+                    && matches!(
+                        screen.dash_state.page,
+                        crate::modules::dashboard::Page::Dashboard
+                    )
+            });
         if resources_visible {
             // 0.6.8: one sample per second, shared. If the desktop's
             // system widget already sampled in this same tick, the

@@ -237,6 +237,18 @@ impl FenceExpand {
 /// recortarse contra el borde; solo se recorta —con scroll
 /// interno visible— si es más ancha/alta que la zona útil.
 /// Al colapsar vuelve a ser exactamente `anchor`.
+///
+/// 0.8.1: cero desplazamiento al expandir/colapsar. El borde
+/// anclado de la pestaña queda exacto en las cuatro
+/// direcciones (abajo/derecha: su esquina superior izquierda;
+/// arriba: su borde inferior; izquierda: su borde derecho),
+/// también con la pestaña pegada al borde de la zona útil:
+/// los límites efectivos incluyen la propia pestaña, así el
+/// clamp nunca la empuja hacia dentro (antes una pestaña en
+/// el borde bajaba el pad de la zona útil al expandirse).
+/// Solo si la caja entera no cabe físicamente desde el ancla
+/// se desplaza lo mínimo para caber en pantalla, como en
+/// 0.8.0.
 #[must_use]
 pub fn fence_overlay_rect_dir(
     anchor: Rect,
@@ -245,6 +257,15 @@ pub fn fence_overlay_rect_dir(
     dir: FenceExpand,
     limits: Rect,
 ) -> Rect {
+    // 0.8.1: los límites efectivos incluyen la pestaña: si
+    // está en el borde (o incluso fuera de la zona útil,
+    // colocada a mano), expandir no la empuja hacia dentro.
+    let limits = Rect::new(
+        limits.x.min(anchor.x),
+        limits.y.min(anchor.y),
+        limits.right().max(anchor.right()) - limits.x.min(anchor.x),
+        limits.bottom().max(anchor.bottom()) - limits.y.min(anchor.y),
+    );
     // Tamaño completo, recortado solo a la zona útil (nunca
     // menor que la pestaña: expandirse no encoge).
     let w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
@@ -277,23 +298,34 @@ pub struct FenceGrid {
     pub full_h: f32,
 }
 
-/// 0.8.0: rejilla de una categoría con `n` iconos que muestra
-/// TODOS al expandirse siempre que quepan físicamente en la
-/// zona útil (`max_w` x `max_h`).
+/// Rejilla de una categoría con `n` iconos que muestra TODOS
+/// al expandirse siempre que quepan físicamente en la zona
+/// útil (`max_w` x `max_h`).
 ///
-/// Vertical: las columnas preferidas salen de `columns` o de
-/// cuántos iconos hay; si con esas columnas la caja sería más
-/// alta que la pantalla, se añaden columnas (crece a lo ancho)
-/// hasta que entren todos. Horizontal: la transpuesta, se
-/// añaden filas si a lo ancho no caben.
+/// 0.8.1: si el usuario eligió columnas en el menú
+/// «Columnas» (`columns > 0`), ese número es EXACTO en las
+/// dos orientaciones (es el mismo menú y el mismo valor
+/// guardado para vertical y horizontal): la rejilla tiene
+/// `columns` columnas y `ceil(n / columns)` filas, y la caja
+/// crece a lo alto hasta mostrarlas todas. Nunca se cambia
+/// el número elegido por «optimizar» la rejilla (el fallo de
+/// la 0.8.0: horizontal con 3 columnas elegidas enseñaba 5,
+/// porque en horizontal `columns` se ignoraba y mandaban
+/// las filas automáticas). `rows` guardado (arrastre de la
+/// esquina) ya no manda sobre las columnas elegidas.
 ///
-/// `columns`/`rows` guardados (menú o arrastre de la esquina)
-/// son la forma preferida, ya no un recorte: una caja de 17
-/// iconos guardada como 3x4 se expande mostrando los 17
-/// (3 columnas x 6 filas si el alto da, o más columnas si no).
-/// Solo si ni usando toda la zona útil caben todos queda
-/// scroll interno (visible, ver `draw_fence`), nunca un
-/// recorte en silencio.
+/// Solo con `columns == 0` («Automático») la forma sale de
+/// cuántos iconos hay (0.8.0): vertical prefiere 1-3
+/// columnas y añade columnas si a lo alto no caben todos;
+/// horizontal prefiere 1-3 filas (o las `rows` del arrastre)
+/// y añade filas si a lo ancho no caben.
+///
+/// Si ni usando toda la zona útil caben todos (con las
+/// columnas exactas, más filas de las que da la pantalla, o
+/// columnas más anchas que la pantalla), `shown_cols`/
+/// `shown_rows` es lo que se ve y queda scroll interno
+/// visible en el eje que desborda (ver `draw_fence`), nunca
+/// un recorte en silencio ni otro número de columnas.
 #[must_use]
 pub fn fence_grid(
     n: usize,
@@ -311,6 +343,28 @@ pub fn fence_grid(
     // Cuántas columnas/filas de iconos caben en la zona útil.
     let fit_cols = ((max_w - pad * 2.0) / cell.0).floor().max(1.0) as u32;
     let fit_rows = ((max_h - head - pad) / cell.1).floor().max(1.0) as u32;
+    if columns > 0 {
+        // 0.8.1: columnas elegidas exactas, en ambas
+        // orientaciones; las filas salen de cuántos iconos
+        // hay y la caja crece a lo alto para enseñarlos
+        // todos. Solo si la pantalla no da para ese alto (o
+        // para ese ancho) se ve una parte, con scroll.
+        let cols = columns;
+        let total_rows = n.div_ceil(cols as usize) as u32;
+        let shown_cols = cols.min(fit_cols).max(1);
+        let shown_rows = total_rows.min(fit_rows).max(1);
+        let w = (shown_cols as f32 * cell.0 + pad * 2.0)
+            .max(min_w)
+            .min(max_w.max(min_w));
+        let full_h = (head + shown_rows as f32 * cell.1 + pad).min(max_h.max(head + cell.1));
+        return FenceGrid {
+            cols,
+            shown_cols,
+            shown_rows,
+            w,
+            full_h,
+        };
+    }
     if horizontal {
         let pref_rows = if rows > 0 {
             rows
@@ -436,11 +490,13 @@ mod fence_grid_tests {
         // Filas a mano: una fila larga con todo.
         let g = grid(12, true, 0, 1);
         assert_eq!((g.shown_rows, g.cols), (1, 12));
-        // 0.8.0: las columnas guardadas ya no recortan en
-        // horizontal tampoco: se ven las 4 columnas enteras.
+        // 0.8.1: en horizontal las columnas elegidas también
+        // son exactas (antes se ignoraban y salían 4): 2
+        // columnas x 6 filas, con los 12 a la vista.
         let g = grid(12, true, 2, 0);
-        assert_eq!((g.cols, g.shown_cols), (4, 4));
-        assert_eq!(g.w, 4.0 * 84.0 + 16.0);
+        assert_eq!((g.cols, g.shown_cols, g.shown_rows), (2, 2, 6));
+        assert_eq!(g.w, 2.0 * 84.0 + 16.0);
+        assert_eq!(g.full_h, 34.0 + 6.0 * 96.0 + 8.0);
         // Sin salirse de la pantalla a lo ancho.
         let g = fence_grid(60, true, 0, 1, (84.0, 96.0), 34.0, 8.0, 150.0, 500.0, 900.0);
         assert!(g.w <= 500.0, "{}", g.w);
@@ -450,9 +506,10 @@ mod fence_grid_tests {
     #[test]
     fn juegos_17_se_ven_todos_en_ambas_orientaciones() {
         // El caso de Tony: Juegos con 17 iconos enseñaba 12.
-        // Guardada como 3x4 (arrastre de esquina) o en auto,
-        // en vertical y en horizontal entran los 17 sin scroll
-        // en una pantalla amplia.
+        // Con 3 columnas elegidas (y 4 filas guardadas del
+        // arrastre, que ya no mandan) o en auto, en vertical
+        // y en horizontal entran los 17 sin scroll en una
+        // pantalla amplia.
         for (horizontal, columns, rows) in
             [(false, 0, 0), (false, 3, 4), (true, 0, 0), (true, 3, 4)]
         {
@@ -472,6 +529,91 @@ mod fence_grid_tests {
         // Horizontal auto: 3 filas x 6 columnas.
         let g = grid(17, true, 0, 0);
         assert_eq!((g.shown_rows, g.cols), (3, 6));
+    }
+
+    #[test]
+    fn columnas_elegidas_exactas_en_ambas_orientaciones() {
+        // El caso de Tony en 0.8.0: horizontal con 3 columnas
+        // configuradas enseñaba 5 columnas y 15 de 17 iconos.
+        // 0.8.1: 3 columnas exactas, ceil(17/3) = 6 filas y
+        // los 17 visibles, en horizontal y en vertical.
+        for horizontal in [true, false] {
+            let g = grid(17, horizontal, 3, 4);
+            assert_eq!(
+                (g.cols, g.shown_cols, g.shown_rows),
+                (3, 3, 6),
+                "horizontal={horizontal}"
+            );
+            assert!(g.shown_cols * g.shown_rows >= 17);
+            assert_eq!(g.w, 3.0 * 84.0 + 16.0);
+            assert_eq!(g.full_h, 34.0 + 6.0 * 96.0 + 8.0);
+        }
+        // Otros n/columnas: las filas siempre son
+        // ceil(n/columnas) y entran todos.
+        for (n, columns, rows) in [
+            (1, 3, 1),
+            (5, 5, 1),
+            (10, 4, 3),
+            (17, 5, 4),
+            (17, 1, 17),
+            (20, 4, 5),
+        ] {
+            for horizontal in [true, false] {
+                // Pantalla alta de sobra para las 17 filas.
+                let g = fence_grid(
+                    n,
+                    horizontal,
+                    columns,
+                    0,
+                    (84.0, 96.0),
+                    34.0,
+                    8.0,
+                    150.0,
+                    1800.0,
+                    2400.0,
+                );
+                assert_eq!(
+                    (g.cols, g.shown_cols, g.shown_rows),
+                    (columns, columns, rows),
+                    "n={n} columnas={columns} horizontal={horizontal}"
+                );
+                assert!(g.shown_cols * g.shown_rows >= n as u32);
+            }
+        }
+        // Si la pantalla no da para el alto de las columnas
+        // exactas, las columnas NO cambian: se ven menos
+        // filas y queda scroll vertical (shown < total).
+        let g = fence_grid(
+            17,
+            true,
+            3,
+            0,
+            (84.0, 96.0),
+            34.0,
+            8.0,
+            150.0,
+            1800.0,
+            400.0,
+        );
+        assert_eq!((g.cols, g.shown_cols), (3, 3));
+        assert!(g.shown_rows < 6 && g.full_h <= 400.0, "{g:?}");
+        // Y si no da para el ancho, igual: la rejilla sigue
+        // siendo de 3 columnas y se ve una parte (scroll
+        // horizontal), nunca otra rejilla «optimizada».
+        let g = fence_grid(
+            17,
+            false,
+            3,
+            0,
+            (84.0, 96.0),
+            34.0,
+            8.0,
+            150.0,
+            200.0,
+            900.0,
+        );
+        assert_eq!(g.cols, 3);
+        assert!(g.shown_cols < 3 && g.w <= 200.0, "{g:?}");
     }
 
     #[test]
@@ -613,6 +755,67 @@ mod fence_overlay_tests {
         assert_eq!(FenceExpand::from_config("down"), FenceExpand::Down);
         assert_eq!(FenceExpand::from_config(""), FenceExpand::Down);
         assert_eq!(FenceExpand::from_config("diagonal"), FenceExpand::Down);
+    }
+
+    #[test]
+    fn pestana_anclada_cero_desplazamiento_al_expandir() {
+        // 0.8.1: la categoría se movía ligeramente hacia
+        // abajo al expandirse. El borde anclado queda exacto
+        // en las cuatro direcciones y en ambas orientaciones
+        // (pestaña horizontal ancha y tira vertical estrecha),
+        // también pegada al borde de la zona útil.
+        let limits = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        for anchor in [
+            Rect::new(0.0, 0.0, 300.0, 38.0),   // horizontal, esquina
+            Rect::new(8.0, 8.0, 300.0, 38.0),   // horizontal, con pad
+            Rect::new(0.0, 0.0, 34.0, 180.0),   // tira vertical, esquina
+            Rect::new(400.0, 300.0, 300.0, 38.0),
+            Rect::new(400.0, 300.0, 34.0, 180.0),
+        ] {
+            let down = fence_overlay_rect_dir(anchor, 300.0, 420.0, FenceExpand::Down, limits);
+            assert_eq!((down.x, down.y), (anchor.x, anchor.y), "down {anchor:?}");
+            let right = fence_overlay_rect_dir(anchor, 300.0, 420.0, FenceExpand::Right, limits);
+            assert_eq!((right.x, right.y), (anchor.x, anchor.y), "right {anchor:?}");
+            // Arriba/izquierda desde una pestaña donde la caja
+            // cabe en esa dirección: borde anclado exacto. (Si
+            // no cabe físicamente desde el ancla, el clamp de
+            // 0.8.0 desplaza lo mínimo para caber en pantalla:
+            // es el único desplazamiento posible.)
+            let anchor_up = Rect::new(anchor.x, 600.0, anchor.w, anchor.h);
+            let up = fence_overlay_rect_dir(anchor_up, 300.0, 420.0, FenceExpand::Up, limits);
+            assert_eq!(
+                (up.x, up.bottom()),
+                (anchor_up.x, anchor_up.bottom()),
+                "up {anchor_up:?}"
+            );
+            let anchor_left = Rect::new(900.0, anchor.y, anchor.w, anchor.h);
+            let left =
+                fence_overlay_rect_dir(anchor_left, 300.0, 420.0, FenceExpand::Left, limits);
+            assert_eq!(
+                (left.right(), left.y),
+                (anchor_left.right(), anchor_left.y),
+                "left {anchor_left:?}"
+            );
+            // Colapsar es volver al ancla exacta: expandir con
+            // el tamaño de la pestaña no mueve nada.
+            for dir in [
+                FenceExpand::Down,
+                FenceExpand::Up,
+                FenceExpand::Left,
+                FenceExpand::Right,
+            ] {
+                assert_eq!(
+                    fence_overlay_rect_dir(anchor, anchor.w, anchor.h, dir, limits),
+                    anchor,
+                    "{dir:?} {anchor:?}"
+                );
+            }
+        }
+        // Pestaña colocada a mano fuera de la zona útil (sobre
+        // la barra): expandir hacia abajo no la baja.
+        let anchor = Rect::new(100.0, -20.0, 300.0, 38.0);
+        let down = fence_overlay_rect_dir(anchor, 300.0, 420.0, FenceExpand::Down, limits);
+        assert_eq!((down.x, down.y), (100.0, -20.0));
     }
 
     #[test]

@@ -16,6 +16,7 @@ import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
 import { ColourEditor } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
+import { guardarPaleta } from "./primer-tema";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import { Desinstalar } from "./Desinstalar";
@@ -23,6 +24,7 @@ import { RendimientoPage } from "./RendimientoExtra";
 import { Gaming } from "./Gaming";
 import { SubTabs, TARGET_SUBTAB, type SubTab } from "./SubTabs";
 import { MENU_GROUPS, MenuContextualCard, externasListadas, widgetsPluginListados } from "./MenuContextual";
+import { PanelTarjetas, TARJETAS_PANEL } from "./PanelTarjetas";
 import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "desinstalar" | "about";
@@ -290,6 +292,10 @@ export function App() {
   // hereda el tema activo igual que el resto de la ventana.
   useEffect(() => {
     if (!palette) return;
+    // 0.8.1: queda guardada para que la próxima apertura
+    // pinte ya con este tema (respaldo de la inyección
+    // nativa, ver primer-tema.ts).
+    guardarPaleta(palette);
     const root = document.documentElement;
     for (const [name, colour] of Object.entries(paletteStyle(palette))) {
       root.style.setProperty(name, String(colour));
@@ -508,6 +514,8 @@ export function App() {
     { section: "panels", label: t.dashboard, hint: t.dashboardHint, target: "dashboard", keywords: "dashboard panel reloj calendario" },
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
+    { section: "panels", label: es ? "Tarjetas del panel" : "Dashboard cards", hint: es ? "Qué tarjetas se ven y en qué orden" : "Which cards show, and in what order", target: "dashboard-cards", keywords: "dashboard cards tarjetas panel personalizar orden ocultar clima perfil reloj calendario cpu ram disco musica bandeja mascota weather profile clock calendar resources music shelf mascot" },
+    ...TARJETAS_PANEL.map((tarjeta) => ({ section: "panels" as const, label: es ? tarjeta.es : tarjeta.en, hint: es ? "Tarjeta del panel" : "Dashboard card", target: "dashboard-cards", keywords: `dashboard card tarjeta panel ${tarjeta.id} ${tarjeta.es} ${tarjeta.en}` })),
     { section: "panels", label: t.lyricsAnimation, target: "music", keywords: "lyrics animation animacion letras" },
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
@@ -624,14 +632,14 @@ export function App() {
       {
         section: "desktop" as Section,
         label: `${t.contextMenu} · ${es ? group.es : group.en}`,
-        target: "menu-contextual",
+        target: `menu-contextual-${group.id}`,
         keywords: `menu contextual clic derecho right click ${group.id}`,
       },
       ...group.entries.map((entry) => ({
         section: "desktop" as Section,
         label: es ? entry.es : entry.en,
         hint: `${t.contextMenu} · ${es ? group.es : group.en}`,
-        target: "menu-contextual",
+        target: `menu-contextual-${group.id}`,
         keywords: `menu contextual clic derecho right click ${entry.id} ${entry.es} ${entry.en}`,
       })),
     ]),
@@ -641,7 +649,7 @@ export function App() {
       section: "desktop" as Section,
       label: entry.label,
       hint: `${t.contextMenu} · ${t.contextMenuExternal}`,
-      target: "menu-contextual",
+      target: "menu-contextual-externas",
       keywords: `menu contextual clic derecho right click windows externa ${entry.id} ${entry.label}`,
     })),
     // 0.7.9: los widgets de plugin de «Añadir widget» también
@@ -653,7 +661,7 @@ export function App() {
       section: "desktop" as Section,
       label: entry.es,
       hint: `${t.contextMenu} · ${es ? "Añadir widget" : "Add widget"}`,
-      target: "menu-contextual",
+      target: "menu-contextual-anadir-widget",
       keywords: `menu contextual clic derecho right click anadir widget add plugin ${entry.id} ${entry.es}`,
     })),
     // 0.7.7: las subpestañas también se buscan por su nombre.
@@ -1268,6 +1276,9 @@ export function App() {
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
       </Card>
+      <PanelTarjetas es={es} cards={config.dashboard.cards} hiddenCards={config.dashboard.hiddenCards}
+        upLabel={t.moveUp} downLabel={t.moveDown}
+        onChange={(next) => change({ dashboard: next })} />
 </> },
       { id: "musica", label: t.musicTitle, icon: "M9 18V5l12-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", content: <>
       <Card id="music" title={t.musicTitle}>

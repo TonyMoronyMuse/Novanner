@@ -86,6 +86,31 @@ nueva. Nada de reconfigurar.
 No corras Novanner y el Norbanner original a la vez: se pelean por la
 barra de tareas. Cierra uno antes de abrir el otro.
 
+## Si Windows Defender pone Novanner en cuarentena
+
+Pasó el 2026-12-22: Defender se llevó `novanner.exe`, su acceso
+de Inicio, la tarea de autostart y el registro de desinstalación
+como «Caballo de Troya» grave. Es un falso positivo heurístico
+probable: Novanner es un shell que oculta la barra de Windows,
+usa un hook global de teclado (tecla Windows), arranca con la
+sesión (tarea programada transparente, con autor y descripción,
+sin privilegios) y va firmado con un certificado autofirmado
+sin reputación. El código es abierto (este repo, MIT) y ningún
+cleanup de Novanner borra su propio exe: solo el desinstalador
+borra la carpeta del programa, y la configuración en
+`%APPDATA%\Novanner` se queda.
+
+Qué hacer: Seguridad de Windows › Protección contra virus y
+amenazas › Historial de protección › restaurar/permitir
+`novanner.exe` (y el acceso de Inicio si sigue faltando;
+Configuración lo recrea al abrir si el exe existe), o reinstalar
+encima, que no borra tu configuración. Desde la 0.8.1 los tres
+ejecutables llevan metadatos completos y el instalador avisa si
+un antivirus se lleva el exe durante la instalación, pero eso
+no garantiza que Defender no lo repita: la solución de fondo es
+reputación o un certificado de firma de pago. SmartScreen
+seguirá diciendo «Editor desconocido» por la firma autofirmada.
+
 ## Compilar (desde Linux, cross a Windows)
 
 ```sh

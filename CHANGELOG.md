@@ -6,6 +6,157 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.1] — Novanner by TonyMorony
+
+### Español
+
+- **El submenú sigue a la fila bajo el cursor**: en el menú
+  contextual ya no se queda desplegado el submenú de otra
+  entrada (con «Columnas» resaltado se veía el de «Fondo»).
+  Al moverse a otra entrada con submenú se abre el suyo y se
+  cierra el anterior, en todos los menús (escritorio, caja,
+  widget, barra y los de Windows).
+- **Columnas elegidas exactas**: si eliges 3 columnas en el
+  menú «Columnas» de una categoría, la rejilla es de 3
+  columnas exactas en horizontal y en vertical (antes en
+  horizontal se ignoraban y salían 5, con 15 de 17 iconos).
+  Las filas salen de cuántos iconos hay y la caja crece para
+  mostrarlos todos; solo si ni usando toda la pantalla caben
+  queda scroll interno visible, en el eje que desborda.
+- **La pestaña no se mueve al expandirse**: la categoría ya
+  no baja unos píxeles al abrirse; queda exacta en su
+  posición en las cuatro direcciones de expansión y en
+  ambas orientaciones (solo se desplaza lo mínimo si la
+  caja entera no cabe físicamente desde ahí).
+- **Arrastrar una categoría auto-ocultable no la expande**:
+  mientras la arrastras se mueve como pestaña colapsada y
+  ninguna otra se abre encima; al soltar vuelve el hover
+  normal.
+- **Configuración abre ya con tu tema**: sin el destello de
+  ~1 s de otro color. La primera pintura lleva la paleta
+  activa (fondo de ventana y colores del tema antes de
+  mostrarla).
+- **Menú contextual por categorías**: en Configuración ›
+  Escritorio › Menú contextual cada categoría (Escritorio,
+  Añadir widget, Widgets, Cajas de iconos, Iconos, Barra y
+  lanzador, Bandeja, Letra, Tarjeta de aplicación y las de
+  Windows/otras apps) es su propia sección con encabezado
+  claro y cuántas entradas quedan visibles, como «Temas del
+  escritorio». Interruptores, desactivadas al final de su
+  grupo y buscador, como estaban.
+- **Panel a tu manera**: en Configuración › Paneles ›
+  Panel, «Tarjetas del panel» trae un interruptor por
+  tarjeta (clima, perfil, reloj y fecha, calendario, CPU/
+  RAM/disco, música, bandeja «suelta archivos» y mascota)
+  y orden con subir/bajar para las seis principales (la
+  bandeja va siempre abajo y la mascota dentro del
+  perfil). Una tarjeta apagada no se dibuja ni gasta: el
+  clima no pide red, los medidores no muestrean si nadie
+  los ve, la música no analiza espectro ni busca letra
+  para el panel, la mascota ni se carga y la bandeja no
+  recibe archivos; el panel encoge al apagar tarjetas. Sin
+  tocar nada, todo visible en el orden de siempre. Se
+  guarda en la config y viaja en exportar/importar, y se
+  encuentra con el buscador de Configuración.
+- **Si Defender pone Novanner en cuarentena**: el
+  2026-12-22 Windows Defender se llevó `novanner.exe`, su
+  acceso de Inicio, la tarea de autostart y el registro de
+  desinstalación como «Caballo de Troya» grave: un falso
+  positivo heurístico probable (un shell que oculta la
+  barra de Windows, con hook global de teclado para la
+  tecla Windows, autostart y firma autofirmada sin
+  reputación se parece a lo que la heurística caza). No era
+  el instalador borrando nada. En esta versión los tres
+  ejecutables llevan metadatos completos y coherentes
+  (compañía, descripción, copyright, nombre interno; el
+  ayudante de Rendimiento antes no llevaba ninguno ni
+  icono), el instalador verifica que `novanner.exe` quede
+  presente y avisa claro si un antivirus se lo lleva
+  durante la instalación, el acceso «Novanner by
+  TonyMorony» del menú Inicio se crea con su icono y
+  Configuración lo repara si falta al abrir, y si el exe
+  desaparece queda dicho en `novanner.log`. Esto reduce la
+  superficie, pero **no promete que Defender no lo
+  repita**: la solución real es restaurar/permitir en
+  Seguridad de Windows › Protección contra virus ›
+  Historial de protección y, a la larga, reputación o un
+  certificado de firma de pago. SmartScreen seguirá en rojo
+  («Editor desconocido») por la firma autofirmada.
+
+### English
+
+- **The submenu follows the row under the cursor**: the
+  context menu no longer keeps another entry's submenu open
+  (“Columns” highlighted while “Background” was showing).
+  Moving to another entry with a submenu opens its own and
+  closes the previous one, in every menu (desktop, box,
+  widget, bar and Windows' own).
+- **Chosen columns are exact**: pick 3 columns in a
+  category's “Columns” menu and the grid is exactly 3
+  columns in both horizontal and vertical (horizontal used
+  to ignore them and show 5, with 15 of 17 icons). Rows
+  come from how many icons there are and the box grows to
+  show them all; only if they do not fit even using the
+  whole screen is there visible internal scrolling, on the
+  axis that overflows.
+- **The tab does not move when it expands**: the category
+  no longer drops a few pixels as it opens; it stays
+  exactly in place in all four expansion directions and
+  both orientations (it only shifts the minimum if the
+  whole box physically does not fit from there).
+- **Dragging an auto-hide category does not expand it**:
+  while you drag it, it moves as its collapsed tab and no
+  other opens on top; on drop, normal hover resumes.
+- **Settings opens already in your theme**: no ~1 s flash
+  of another colour. The first paint carries the active
+  palette (window background and theme colours before it
+  shows).
+- **Context menu by category**: under Settings › Desktop ›
+  Context menu, every category (Desktop, Add widget,
+  Widgets, Icon boxes, Icons, Bar and launcher, Tray,
+  Lyrics, App card and Windows'/other apps' entries) is
+  its own section with a clear heading and how many entries
+  remain shown, like “Desktop themes”. Toggles, disabled
+  entries at the end of their group and search stay as they
+  were.
+- **The dashboard your way**: under Settings › Panels ›
+  Dashboard, “Dashboard cards” has a switch per card
+  (weather, profile, clock and date, calendar, CPU/RAM/
+  disk, music, the “drop files” shelf and the mascot) and
+  move up/down ordering for the six main ones (the shelf
+  always sits at the bottom and the mascot inside the
+  profile). A card that is off is not drawn and spends
+  nothing: weather makes no network requests, the meters
+  don't sample if nobody sees them, music doesn't analyse
+  the spectrum or fetch lyrics for the dashboard, the
+  mascot isn't even loaded and the shelf takes no files;
+  the dashboard shrinks as cards go off. Untouched,
+  everything shows in the usual order. It is saved in the
+  config, travels with export/import, and Settings search
+  finds it.
+- **If Defender quarantines Novanner**: on 2026-12-22
+  Windows Defender took `novanner.exe`, its Start shortcut,
+  the autostart task and the uninstall registration as a
+  severe “Trojan”: a likely heuristic false positive (a
+  shell that hides the Windows taskbar, with a global
+  keyboard hook for the Windows key, autostart and a
+  self-signed signature with no reputation looks like what
+  heuristics hunt). It was not the installer deleting
+  anything. In this version all three executables carry
+  complete, consistent metadata (company, description,
+  copyright, internal name; the Performance helper had
+  none, nor an icon), the installer verifies `novanner.exe`
+  is present and says so clearly if an antivirus takes it
+  during installation, the “Novanner by TonyMorony” Start
+  shortcut is created with its icon and Settings repairs it
+  if missing on open, and if the exe disappears it is said
+  in `novanner.log`. This reduces the surface but **does
+  not promise Defender will not repeat it**: the real fix
+  is restore/allow in Windows Security › Virus protection ›
+  Protection history and, eventually, reputation or a paid
+  signing certificate. SmartScreen will stay red (“Unknown
+  publisher”) because of the self-signed signature.
+
 ## [0.8.0] — Novanner by TonyMorony
 
 ### Español

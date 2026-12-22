@@ -1,5 +1,7 @@
 [package]
 name = "novanner-settings"
+authors = ["TonyMorony"]
+description = "Configuracion de Novanner by TonyMorony (basado en Norbanner, MIT)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -54,8 +54,21 @@ fn main() {
     }
     resources.set_icon("../../assets/brand/novanner.ico");
     // Code signing checks that every signed file names the same product.
+    // 0.8.1: metadatos completos y coherentes. Windows
+    // Defender puso novanner.exe en cuarentena como falso
+    // positivo heurístico (shell que oculta la barra + hook
+    // de teclado + autostart + firma autofirmada sin
+    // reputación); un exe sin compañía/copyright/nombre
+    // interno no ayuda. Esto no promete que no se repita:
+    // la solución real es restaurar/permitir en Defender y,
+    // a la larga, reputación o certificado de pago.
     resources.set("ProductName", "Novanner by TonyMorony");
-    resources.set("FileDescription", "Novanner by TonyMorony shell (basado en Norbanner)");
+    resources.set("CompanyName", "TonyMorony");
+    resources.set("FileDescription", "Novanner by TonyMorony: shell de escritorio para Windows (basado en Norbanner, MIT)");
+    resources.set("InternalName", "novanner");
+    resources.set("OriginalFilename", "novanner.exe");
+    resources.set("LegalCopyright", "TonyMorony. Basado en Norbanner de NobodyNot543 (MIT)");
+    resources.set("Comments", "Shell de escritorio de codigo abierto: https://github.com/TonyMoronyMuse/Novanner");
     // Ensure Microsoft.Windows.Common-Controls 6.0.0.0 is declared so shell
     // extensions (like utshellext.dll) find modern exports like LoadIconWithScaleDown
     // (ordinal 381) instead of failing on comctl32 v5 (issue #23).

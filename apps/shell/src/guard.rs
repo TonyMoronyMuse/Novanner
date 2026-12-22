@@ -243,14 +243,32 @@ pub fn run(pid: u32, attempt: u32) -> Result<()> {
         && unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0
     {
         let exe = env::current_exe().context("no se pudo localizar novanner.exe")?;
-        Command::new(exe)
+        // 0.8.1: si el exe ya no está (el 2026-12-22 Windows
+        // Defender lo puso en cuarentena como falso positivo
+        // y Novanner se cerró sin poder volver), que quede
+        // dicho en novanner.log, sin datos personales, en vez
+        // de un error genérico que nadie ve.
+        if !exe.is_file() {
+            norbanner_shell::log::line(
+                "no se pudo reiniciar Novanner: novanner.exe ya no existe en su carpeta                  (si Windows Defender lo puso en cuarentena, restauralo/permitelo en                  Seguridad de Windows > Proteccion contra virus > Historial de                  proteccion, o reinstala encima)",
+            );
+            norbanner_shell::log::flush();
+            return Ok(());
+        }
+        match Command::new(&exe)
             .args([crate::RECOVERED_FLAG, &next.to_string()])
             // The guard runs at IDLE priority; the replacement UI must not
             // inherit it or its animations/startup would be starved under load.
             .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS.0)
             .spawn()
-            .context("no se pudo reiniciar Novanner tras recuperar el escritorio")?;
-        norbanner_shell::log::line("escritorio recuperado; se inicia una interfaz gráfica nueva");
+        {
+            Ok(_) => norbanner_shell::log::line(
+                "escritorio recuperado; se inicia una interfaz gráfica nueva",
+            ),
+            Err(error) => norbanner_shell::log::line(&format!(
+                "no se pudo reiniciar Novanner tras recuperar el escritorio: {error}"
+            )),
+        }
     }
     norbanner_shell::log::flush();
     Ok(())
