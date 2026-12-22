@@ -439,12 +439,20 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         pal.on_surface,
     );
     y += name_h + t.spacing.extra_small;
-    let uptime = format!("{} {}", text().up_for, format_uptime(cached_uptime(ui.now)));
+    // 0.8.0: el tiempo desde el último reinicio completo se ve
+    // SIEMPRE entero. Antes la etiqueta larga se truncaba y el
+    // valor ni se veía («Desde el último reinicio c…», Tony).
+    // Ahora etiqueta corta + tiempo compacto («Reinicio
+    // completo: 7 d 3 h»); si ni así cabe, la fuente encoge y,
+    // en el extremo, se cae la etiqueta: el valor nunca se
+    // trunca.
+    let valor = format_uptime(cached_uptime(ui.now));
+    let uptime = format!("{} {}", text().up_for, valor);
     let info = [
-        Some((icons::SCHEDULE, uptime, pal.tertiary)),
-        system.map(|s| (icons::SETTINGS, s, pal.primary)),
+        Some((icons::SCHEDULE, uptime, pal.tertiary, true)),
+        system.map(|s| (icons::SETTINGS, s, pal.primary, false)),
     ];
-    for (glyph, label, ink) in info.into_iter().flatten() {
+    for (glyph, label, ink, es_uptime) in info.into_iter().flatten() {
         ui.p.icon(
             glyph,
             x + t.icon.small / 2.0,
@@ -454,10 +462,28 @@ fn user_card(ui: &mut Ui, rect: Rect) {
             ink,
         );
         let tx = x + t.icon.small + t.spacing.small;
+        let ancho = (x + w - tx).max(1.0);
+        let (label, font) = if es_uptime {
+            let (medido, _) = ui.p.measure(&label, TextStyle::new(line_font));
+            if medido <= ancho {
+                (label, line_font)
+            } else {
+                let encogida = (line_font * ancho / medido).max(9.0);
+                let (medido2, _) = ui.p.measure(&label, TextStyle::new(encogida));
+                if medido2 <= ancho {
+                    (label, encogida)
+                } else {
+                    // Prioridad al tiempo: solo el valor, entero.
+                    (valor.clone(), line_font)
+                }
+            }
+        } else {
+            (label, line_font)
+        };
         ui.p.text(
             &label,
-            Rect::new(tx, y, (x + w - tx).max(1.0), line_h),
-            TextStyle::new(line_font),
+            Rect::new(tx, y, ancho, line_h),
+            TextStyle::new(font),
             pal.on_surface_variant,
         );
         y += line_h;
@@ -481,24 +507,17 @@ fn cached_uptime(now: Instant) -> Duration {
 }
 
 fn format_uptime(uptime: std::time::Duration) -> String {
-    let s = text();
+    // 0.8.0: compacto («7 d 3 h», «3 h 25 min», «25 min»)
+    // para que el valor quepa entero junto a la etiqueta
+    // corta; antes «7 días, 3 horas» empujaba el truncado.
     let minutes = uptime.as_secs() / 60;
     let (days, hours, mins) = (minutes / 1440, (minutes / 60) % 24, minutes % 60);
-    let unit = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     if days > 0 {
-        format!(
-            "{}, {}",
-            unit(days, s.day, s.days),
-            unit(hours, s.hour, s.hours)
-        )
+        format!("{days} d {hours} h")
     } else if hours > 0 {
-        format!(
-            "{}, {}",
-            unit(hours, s.hour, s.hours),
-            unit(mins, s.minute, s.minutes)
-        )
+        format!("{hours} h {mins} min")
     } else {
-        unit(mins, s.minute, s.minutes)
+        format!("{mins} min")
     }
 }
 
@@ -1049,6 +1068,23 @@ mod tests {
         );
         assert_eq!(short_windows_name("Windows 11 Pro"), "Windows 11");
         assert_eq!(short_windows_name("Windows Server"), "Windows Server");
+    }
+
+    #[test]
+    fn uptime_compacto_siempre_entero() {
+        use std::time::Duration;
+        // 0.8.0: «Reinicio completo: 7 d 3 h» cabe entero;
+        // el formato largo truncaba y escondía el valor.
+        assert_eq!(
+            format_uptime(Duration::from_secs(7 * 86400 + 3 * 3600)),
+            "7 d 3 h"
+        );
+        assert_eq!(
+            format_uptime(Duration::from_secs(3 * 3600 + 25 * 60)),
+            "3 h 25 min"
+        );
+        assert_eq!(format_uptime(Duration::from_secs(25 * 60)), "25 min");
+        assert_eq!(format_uptime(Duration::from_secs(30)), "0 min");
     }
 
     #[test]

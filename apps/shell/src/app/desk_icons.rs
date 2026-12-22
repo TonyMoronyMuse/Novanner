@@ -216,23 +216,7 @@ impl App {
                     max_h,
                 );
                 let cols = grid.cols;
-                let expand =
-                    norbanner_core::geom::FenceExpand::from_config(setting.expand_dir());
-                // Expandiendo a un lado, la pestaña reservada es
-                // estrecha y la caja crece hacia ese lado; hacia
-                // arriba/abajo reserva el ancho completo, como
-                // siempre. Solo con auto-ocultar: sin él la caja
-                // siempre se muestra entera.
-                let w = if setting.auto_hide
-                    && matches!(
-                        expand,
-                        norbanner_core::geom::FenceExpand::Left
-                            | norbanner_core::geom::FenceExpand::Right
-                    ) {
-                    grid.w.min((180.0 * scale).max(120.0))
-                } else {
-                    grid.w
-                };
+                let expand = norbanner_core::geom::FenceExpand::from_config(setting.expand_dir());
                 // A box that auto-hides rolls up unless the pointer is over
                 // it (its place in the last frame decides that).
                 let hovered = desk.pointer.is_some_and(|(px, py)| {
@@ -241,24 +225,48 @@ impl App {
                         .any(|(key, r)| key == group.key() && r.contains(px, py))
                 });
                 let rolled = setting.collapsed || (setting.auto_hide && !hovered);
-                // A full box stops at the screen and scrolls: the wheel over
-                // it moves its rows (or its columns, horizontal).
                 let full_h = grid.full_h;
                 // 0.7.8: una caja auto-ocultable reserva solo su
                 // pestaña en el layout, esté expandida o no; al
                 // expandirse se dibuja como overlay desde ese mismo
                 // sitio, sin empujar a las demás ni moverse ella.
                 let overlay = setting.auto_hide && !setting.collapsed && hovered;
-                let h = if rolled || setting.auto_hide {
-                    fence_head
+                // 0.8.0: la pestaña sigue la orientación. En
+                // horizontal es la de siempre (ancha y baja;
+                // estrecha si expande a un lado). En vertical es
+                // una tira estrecha y alta con el título girado:
+                // su alto sale del título + la cuenta, con un
+                // mínimo legible y sin pasar de la zona útil.
+                let size = if rolled || setting.auto_hide {
+                    if horizontal {
+                        let w = if setting.auto_hide
+                            && matches!(
+                                expand,
+                                norbanner_core::geom::FenceExpand::Left
+                                    | norbanner_core::geom::FenceExpand::Right
+                            ) {
+                            grid.w.min((180.0 * scale).max(120.0))
+                        } else {
+                            grid.w
+                        };
+                        (w, fence_head)
+                    } else {
+                        let titulo = group.label_with(&self.config.desktop.group_names);
+                        let letras = titulo.chars().count() as f32;
+                        let digitos = n.to_string().len() as f32;
+                        let tab_h = ((96.0 + letras * 7.4 + digitos * 8.0) * category_scale)
+                            .clamp(150.0 * category_scale, 340.0 * category_scale)
+                            .min((work.h - fence_pad * 2.0).max(fence_head * 3.0));
+                        (fence_head, tab_h)
+                    }
                 } else {
-                    full_h
+                    (grid.w, full_h)
                 };
                 Some(Group {
                     group,
                     members,
                     cols,
-                    size: (w, h),
+                    size,
                     full_h,
                     setting,
                     rolled,
@@ -277,14 +285,23 @@ impl App {
         // expande en su sitio como en 0.7.8; las demás se quedan
         // en su pestaña exacta (el layout no se mueve: una
         // auto-ocultable siempre reserva solo su pestaña).
-        let candidatas: Vec<(&str, Rect)> = groups
+        // 0.8.0: cada candidata lleva si su rect del frame
+        // anterior era la pestaña vertical (toda la tira es
+        // pestaña) o una cabecera horizontal (solo el título).
+        let candidatas: Vec<(&str, Rect, bool)> = groups
             .iter()
             .filter(|g| g.overlay && g.hovered)
             .filter_map(|g| {
                 desk.fences
                     .iter()
                     .find(|(key, _)| key == g.group.key())
-                    .map(|(_, r)| (g.group.key(), *r))
+                    .map(|(_, r)| {
+                        (
+                            g.group.key(),
+                            *r,
+                            !g.horizontal && widgets::fence_es_pestana_vertical(*r, category_scale),
+                        )
+                    })
             })
             .collect();
         let ganadora = desk.pointer.and_then(|pointer| {
@@ -379,6 +396,10 @@ impl App {
             } else {
                 anchor
             };
+            // 0.8.0: scroll interno visible solo si de verdad
+            // no caben todos (la rejilla ya creció para que
+            // quepan; esto es el caso físicamente imposible).
+            let mut scroll_info = None;
             if !g.rolled {
                 let view = Rect::new(
                     rect.x,
@@ -403,6 +424,9 @@ impl App {
                     .copied()
                     .unwrap_or(0.0)
                     .min((content - view_len).max(0.0));
+                if content > view_len + 0.5 {
+                    scroll_info = Some((g.horizontal, offset, content, view_len));
+                }
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
                     let icon = Rect::new(
@@ -450,6 +474,8 @@ impl App {
                 locked: g.setting.locked,
                 auto_hide: g.setting.auto_hide,
                 overlay: g.overlay,
+                vertical_tab: g.rolled && !g.horizontal,
+                scroll: scroll_info,
             };
             if g.overlay {
                 overlay_fences.push(fence);
@@ -498,6 +524,9 @@ impl App {
             .find(|(_, r)| {
                 r.contains(at.0, at.1)
                     && (at.1 < r.y + fence_head
+                        // 0.8.0: toda la pestaña vertical es el
+                        // asa que mueve la caja.
+                        || widgets::fence_es_pestana_vertical(*r, scale)
                         || (at.0 > r.right() - 22.0 * hit_scale
                             && at.1 > r.bottom() - 22.0 * hit_scale))
             })
@@ -506,8 +535,11 @@ impl App {
             return false;
         };
         // The corner sizes it; the arrow of the title folds it.
-        let resize =
-            at.0 > rect.right() - 22.0 * hit_scale && at.1 > rect.bottom() - 22.0 * hit_scale;
+        // 0.8.0: la pestaña vertical no se dimensiona por la
+        // esquina (ahí vive su flecha, abajo).
+        let resize = !widgets::fence_es_pestana_vertical(rect, scale)
+            && at.0 > rect.right() - 22.0 * hit_scale
+            && at.1 > rect.bottom() - 22.0 * hit_scale;
         if !resize && widgets::fence_arrow_rect(rect, scale, hit_scale).contains(at.0, at.1) {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
@@ -533,6 +565,7 @@ impl App {
             .get(&key)
             .is_some_and(|f| f.auto_hide);
         let resize = !auto_hide
+            && !widgets::fence_es_pestana_vertical(rect, scale)
             && at.0 > rect.right() - 22.0 * hit_scale
             && at.1 > rect.bottom() - 22.0 * hit_scale;
         self.desk_fence_drag = Some(FenceDrag {
@@ -717,7 +750,12 @@ impl App {
                 crate::icons::EDIT,
             ),
             Entry::Separator,
-            Entry::SubIcon("caja.columnas", word("columns").into(), crate::icons::APPS, columns),
+            Entry::SubIcon(
+                "caja.columnas",
+                word("columns").into(),
+                crate::icons::APPS,
+                columns,
+            ),
             Entry::SubIcon(
                 "caja.fondo",
                 word("background").into(),
@@ -776,12 +814,7 @@ impl App {
                 word("orientation").into(),
                 crate::icons::APPS,
                 vec![
-                    Entry::Check(
-                        "",
-                        930,
-                        word("vertical").to_string(),
-                        !setting.horizontal(),
-                    ),
+                    Entry::Check("", 930, word("vertical").to_string(), !setting.horizontal()),
                     Entry::Check(
                         "",
                         931,
@@ -1212,11 +1245,31 @@ impl App {
             word("organize").into(),
             crate::icons::SORT_BY_ALPHA,
             vec![
-                Entry::Check("escritorio.organizar-libre", 700, word("arrange_free").into(), !self.grouped()),
-                Entry::Check("escritorio.organizar-categorias", 701, word("arrange_categories").into(), self.grouped()),
+                Entry::Check(
+                    "escritorio.organizar-libre",
+                    700,
+                    word("arrange_free").into(),
+                    !self.grouped(),
+                ),
+                Entry::Check(
+                    "escritorio.organizar-categorias",
+                    701,
+                    word("arrange_categories").into(),
+                    self.grouped(),
+                ),
                 Entry::Separator,
-                Entry::Icon("escritorio.organizar-nombre", 702, word("sort_name").into(), crate::icons::SORT_BY_ALPHA),
-                Entry::Icon("escritorio.organizar-tipo", 703, word("sort_type").into(), crate::icons::APPS),
+                Entry::Icon(
+                    "escritorio.organizar-nombre",
+                    702,
+                    word("sort_name").into(),
+                    crate::icons::SORT_BY_ALPHA,
+                ),
+                Entry::Icon(
+                    "escritorio.organizar-tipo",
+                    703,
+                    word("sort_type").into(),
+                    crate::icons::APPS,
+                ),
             ],
         )
     }
@@ -1245,7 +1298,14 @@ impl App {
             let mut groups: Vec<Entry> = DESK_GROUPS
                 .iter()
                 .enumerate()
-                .map(|(n, g)| Entry::Icon("", 800 + n as u32, g.label_with(&self.config.desktop.group_names), g.glyph()))
+                .map(|(n, g)| {
+                    Entry::Icon(
+                        "",
+                        800 + n as u32,
+                        g.label_with(&self.config.desktop.group_names),
+                        g.glyph(),
+                    )
+                })
                 .collect();
             groups.push(Entry::Separator);
             groups.push(Entry::Icon(
@@ -1350,29 +1410,32 @@ impl App {
 ///
 /// Sin candidatas no se expande ninguna. Nunca dos.
 fn ganadora_overlay(
-    candidatas: &[(&str, Rect)],
+    candidatas: &[(&str, Rect, bool)],
     anterior: Option<(&str, Rect)>,
     pointer: (f32, f32),
     fence_head: f32,
 ) -> Option<String> {
     let (px, py) = pointer;
     let tapada = anterior.is_some_and(|(_, r)| r.contains(px, py));
-    if let Some((key, _)) = candidatas.iter().rev().find(|(key, r)| {
+    if let Some((key, _, _)) = candidatas.iter().rev().find(|(key, r, pestana_vertical)| {
         anterior.map(|(a, _)| a) != Some(*key)
             && !tapada
             && px >= r.x
             && px < r.right()
             && py >= r.y
-            && py < r.y + fence_head
+            // 0.8.0: en la pestaña vertical toda la tira es
+            // pestaña; en la horizontal, solo su cabecera.
+            && (*pestana_vertical || py < r.y + fence_head)
+            && py < r.bottom()
     }) {
         return Some((*key).to_string());
     }
     if let Some((anterior, _)) = anterior
-        && candidatas.iter().any(|(key, _)| *key == anterior)
+        && candidatas.iter().any(|(key, _, _)| *key == anterior)
     {
         return Some(anterior.to_string());
     }
-    candidatas.last().map(|(key, _)| (*key).to_string())
+    candidatas.last().map(|(key, _, _)| (*key).to_string())
 }
 
 fn cell_rect(work: Rect, cell: (f32, f32), c: u32, r: u32) -> Rect {
@@ -1434,7 +1497,7 @@ mod tests {
         // pestaña de otra categoría que queda debajo.
         let juegos = Rect::new(100.0, 50.0, 300.0, 420.0);
         let otra_tab = Rect::new(100.0, 200.0, 300.0, 38.0);
-        let candidatas = [("juegos", juegos), ("otra", otra_tab)];
+        let candidatas = [("juegos", juegos, false), ("otra", otra_tab, false)];
         // Puntero dentro de Juegos y sobre la pestaña tapada de
         // la otra: se queda Juegos, la otra NO se expande
         // encimada (el fallo de la captura).
@@ -1455,7 +1518,7 @@ mod tests {
         let visible_tab = Rect::new(500.0, 50.0, 300.0, 38.0);
         assert_eq!(
             ganadora_overlay(
-                &[("otra", visible_tab)],
+                &[("otra", visible_tab, false)],
                 Some(("juegos", juegos)),
                 (600.0, 60.0),
                 38.0
@@ -1468,12 +1531,18 @@ mod tests {
         let a = Rect::new(100.0, 50.0, 300.0, 38.0);
         let b = Rect::new(150.0, 50.0, 300.0, 38.0);
         assert_eq!(
-            ganadora_overlay(&[("a", a), ("b", b)], None, (200.0, 60.0), 38.0).as_deref(),
+            ganadora_overlay(
+                &[("a", a, false), ("b", b, false)],
+                None,
+                (200.0, 60.0),
+                38.0
+            )
+            .as_deref(),
             Some("b")
         );
         // Una sola candidata sin anterior: ella.
         assert_eq!(
-            ganadora_overlay(&[("a", a)], None, (200.0, 60.0), 38.0).as_deref(),
+            ganadora_overlay(&[("a", a, false)], None, (200.0, 60.0), 38.0).as_deref(),
             Some("a")
         );
         // Sin candidatas (puntero fuera de todas): ninguna; la
@@ -1481,6 +1550,32 @@ mod tests {
         assert_eq!(
             ganadora_overlay(&[], Some(("juegos", juegos)), (900.0, 900.0), 38.0),
             None
+        );
+        // 0.8.0: pestaña vertical (tira 34x180): el puntero en
+        // su mitad baja también es «sobre la pestaña» y gana a
+        // la expandida anterior si esta no la tapa.
+        let tira = Rect::new(500.0, 50.0, 34.0, 180.0);
+        assert_eq!(
+            ganadora_overlay(
+                &[("juegos", juegos, false), ("otra", tira, true)],
+                Some(("juegos", juegos)),
+                (517.0, 200.0),
+                38.0
+            )
+            .as_deref(),
+            Some("otra")
+        );
+        // Pero si el overlay anterior tapa la tira, no cuenta.
+        let tapada = Rect::new(150.0, 50.0, 34.0, 180.0);
+        assert_eq!(
+            ganadora_overlay(
+                &[("juegos", juegos, false), ("otra", tapada, true)],
+                Some(("juegos", juegos)),
+                (167.0, 200.0),
+                38.0
+            )
+            .as_deref(),
+            Some("juegos")
         );
     }
 

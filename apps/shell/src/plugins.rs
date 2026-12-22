@@ -73,37 +73,39 @@ use std::{
 use serde::Deserialize;
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
-            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateEllipticRgn, CreateFontW,
-            CreatePen,
-            CreateRoundRectRgn, CreateSolidBrush, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-            DeleteObject, DrawTextW, FillRect, InvalidateRect, PS_SOLID, RoundRect,
-            RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SRCCOPY, SelectObject,
-            SetBkColor, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
+            AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+            CreatePen, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DT_CENTER,
+            DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC,
+            InvalidateRect, PS_SOLID, ReleaseDC, RoundRect, RDW_ALLCHILDREN, RDW_ERASE,
+            RDW_INVALIDATE, RedrawWindow, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
+            SetTextColor, SetWindowRgn, TRANSPARENT,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
             Input::KeyboardAndMouse::{
-                GetAsyncKeyState, GetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
-                VK_LBUTTON, VK_RETURN,
+                GetAsyncKeyState, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE,
+                TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LBUTTON, VK_RETURN,
             },
             WindowsAndMessaging::{
                 AppendMenuW, BS_OWNERDRAW, CS_HREDRAW, CS_VREDRAW, CallWindowProcW,
                 CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
                 GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetDlgCtrlID,
-                GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, HWND_TOP,
-                IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MF_CHECKED,
-                MF_SEPARATOR, MF_STRING,
-                RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenu, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
-                WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETFONT,
-                WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+                GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, HTCLIENT,
+                HTTRANSPARENT, HWND_TOP, IsWindowVisible, LB_ADDSTRING, LB_GETCURSEL,
+                LB_RESETCONTENT, MF_CHECKED, MF_SEPARATOR, MF_STRING, RegisterClassW, SW_HIDE,
+                SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+                ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, ULW_ALPHA,
+                UpdateLayeredWindow, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLORBTN,
+                WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM,
+                WM_ERASEBKGND, WM_GETFONT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_NCHITTEST, WM_RBUTTONUP, WM_SETFONT, WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
@@ -645,7 +647,9 @@ struct View {
 /// corner; the page underneath never moves or resizes.
 struct ControlesWeb {
     ventana: HWND,
-    config: HWND,
+    /// 0.8.0: el chip ⚙ layered (alpha por píxel, solo el
+    /// círculo); el panel es `ventana`. Se alternan.
+    chip: HWND,
     cerrar: HWND,
     titulo: HWND,
     etiqueta_dir: HWND,
@@ -789,7 +793,6 @@ const ID_CAMBIAR: usize = 109;
 const ID_NORMAL: usize = 110;
 const ID_CERRAR: usize = 111;
 const ID_REABRIR: usize = 112;
-const ID_WEB_CONFIG: usize = 120;
 const ID_WEB_DIRECCION: usize = 121;
 const ID_WEB_IR: usize = 122;
 const ID_WEB_RECARGAR: usize = 123;
@@ -1057,23 +1060,15 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             (destino, item.rcItem, Default::default())
         };
         // Corners first with the bar surface, then the pill.
-        // 0.7.9: el chip ⚙ no pinta cuadrado: su fondo es su
-        // propio relleno y la región elíptica del popup recorta
-        // las esquinas (transparente de verdad, se ve la página),
-        // así que solo queda el círculo con su AA de GDI+.
-        let es_config = GetDlgCtrlID(item.hwndItem) as usize == ID_WEB_CONFIG;
-        let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(if es_config {
-            fill
-        } else {
-            colores.superficie
-        })));
+        // 0.8.0: el chip ⚙ ya no es un botón hijo (es la
+        // ventana layered de `dibujar_chip`); aquí solo quedan
+        // los botones píldora del panel.
+        let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(colores.superficie)));
         let _ = FillRect(hdc, &r, fondo);
         let _ = DeleteObject(fondo.into());
         // 0.6.5: píldora con antialiasing GDI+ (la RoundRect de GDI
         // era la escalera que Tony veía pixelada); GDI solo de
         // respaldo si GDI+ no arranca.
-        // 0.6.6: no 20px cap — the ⚙ chip must stay a circle at any
-        // DPI scale, and panel buttons are full pills.
         let radio = ((r.bottom - r.top) / 2).max(4);
         let suave = gdiplus_aa::rect_redondeado(
             hdc.0,
@@ -1097,48 +1092,7 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio * 2, radio * 2);
             (brush, pen, old_brush, old_pen)
         };
-        // 0.6.6: the ⚙ button is a drawn gear, not text.
-        if es_config {
-            let dibujado = gdiplus_aa::engranaje(
-                hdc.0,
-                (r.left, r.top, r.right, r.bottom),
-                ink,
-                fill,
-            );
-            if !dibujado {
-                // GDI+ unavailable: the glyph as a last resort.
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
-                let mut texto: Vec<u16> = "⚙".encode_utf16().collect();
-                let mut rect = r;
-                DrawTextW(
-                    hdc,
-                    &mut texto,
-                    &mut rect,
-                    DT_CENTER | DT_SINGLELINE | DT_VCENTER,
-                );
-            }
-            // Download badge: accent dot with a surface ring, so a
-            // finished/failed download is visible without opening
-            // the panel (the aviso text lives inside it).
-            if BOTON_BADGE.with(|b| b.borrow().contains(&(item.hwndItem.0 as isize))) {
-                // 0.6.7: the badge scales with the chosen ⚙ size.
-                let lado = (r.bottom - r.top) as f32;
-                let radio_badge = (lado * 0.15).clamp(4.0, lado * 0.18);
-                // 0.7.9: dentro del círculo (la región elíptica
-                // recortaría lo que salga): centro en la diagonal,
-                // tangente al borde interior.
-                let diag = (lado / 2.0 - radio_badge - 1.0) / std::f32::consts::SQRT_2;
-                gdiplus_aa::circulo(
-                    hdc.0,
-                    (r.left + r.right) as f32 / 2.0 + diag,
-                    (r.top + r.bottom) as f32 / 2.0 - diag,
-                    radio_badge,
-                    colores.primario,
-                    colores.superficie,
-                );
-            }
-        } else {
+        {
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, COLORREF(rgb_a_colorref(ink)));
             // The control's own font (the theme family, set at creation).
@@ -1247,9 +1201,6 @@ unsafe extern "system" fn plugin_proc(
                 (ID_NORMAL, _) => cola(AccionApp::Normal),
                 (ID_CERRAR, _) => cola(AccionApp::CerrarApp),
                 (ID_REABRIR, _) => cola(AccionApp::Reabrir),
-                (ID_WEB_CONFIG, _) => {
-                    ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Config)))
-                }
                 (ID_WEB_CERRAR, _) => {
                     ACCIONES_WEB.with(|a| a.borrow_mut().push((destino, AccionWeb::Cerrar)))
                 }
@@ -1459,26 +1410,8 @@ mod gdiplus_aa {
         fn GdipCreatePen1(argb: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
         fn GdipDeletePen(pen: *mut c_void) -> i32;
         fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
-        fn GdipAddPathPolygon(
-            path: *mut c_void,
-            points: *const PuntoF,
-            count: i32,
-        ) -> i32;
-        fn GdipAddPathEllipse(
-            path: *mut c_void,
-            x: f32,
-            y: f32,
-            width: f32,
-            height: f32,
-        ) -> i32;
     }
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct PuntoF {
-        x: f32,
-        y: f32,
-    }
 
     fn arrancado() -> bool {
         static TOKEN: OnceLock<bool> = OnceLock::new();
@@ -1570,148 +1503,375 @@ mod gdiplus_aa {
         }
     }
 
-    /// 0.6.6: an antialiased gear centred in `rect` — eight teeth as
-    /// one computed polygon, centre hole punched with the button's
-    /// own fill colour (the pill behind it is uniform, so the punch
-    /// is invisible). Colours are 0xRRGGBB. Returns false if GDI+ is
-    /// unavailable (caller falls back to the ⚙ glyph).
-    pub fn engranaje(
-        hdc: *mut c_void,
-        rect: (i32, i32, i32, i32),
-        ink: u32,
-        fondo: u32,
-    ) -> bool {
-        if !arrancado() {
-            return false;
+}
+
+/// 0.8.0: el chip ⚙ es su propia ventana layered con alpha
+/// por píxel. La 0.7.9 lo recortaba con una región elíptica
+/// dentro del popup del panel, pero DWM seguía dibujando el
+/// marco/sombra rectangulares del popup alrededor (Tony:
+/// «sigue borde cuadrado») y la región es una máscara binaria
+/// sin AA. Ahora fuera del círculo el alpha es 0 de verdad:
+/// se ve la página, no hay marco ni sombra cuadrada, el clic
+/// solo entra en el círculo (alpha 0 atraviesa + WM_NCHITTEST
+/// circular) y el borde lleva AA por supersampling. El panel
+/// sigue siendo el popup de siempre con sus controles hijos
+/// (que no componen en una ventana layered); chip y panel se
+/// alternan, nunca se ven a la vez. Tamaños 32/40/52, pin,
+/// hover, badge y panel quedan como estaban.
+#[derive(Clone, Copy, Default)]
+struct EstadoChip {
+    hover: bool,
+    pressed: bool,
+    badge: bool,
+    /// Se está mostrando (dibujar solo entonces: un
+    /// UpdateLayeredWindow sobre una ventana oculta podría
+    /// resucitarla).
+    mostrado: bool,
+    x: i32,
+    y: i32,
+    lado: i32,
+}
+
+thread_local! {
+    /// Estado del chip ⚙ layered por hwnd (0.8.0).
+    static CHIPS: RefCell<HashMap<isize, EstadoChip>> = RefCell::new(HashMap::new());
+}
+
+const CLASS_CHIP: PCWSTR = w!("NovannerChipConfig");
+
+/// Píxeles del chip: BGRA premultiplicado (lo que pide
+/// UpdateLayeredWindow con AC_SRC_ALPHA), `lado` x `lado`,
+/// fuera del círculo alpha 0. Círculo con anillo, engranaje
+/// de 8 dientes (las mismas proporciones que el GDI+ de la
+/// 0.6.6) y badge opcional dentro del círculo. AA por
+/// supersampling 4x4; función pura y testeable. Colores
+/// 0xRRGGBB.
+fn pixeles_chip(
+    lado: i32,
+    fill: u32,
+    edge: u32,
+    ink: u32,
+    badge: Option<(u32, u32)>,
+) -> Vec<u32> {
+    let lado = lado.max(1);
+    let l = lado as f32;
+    let (cx, cy) = (l / 2.0, l / 2.0);
+    let radio = l / 2.0 - 0.5;
+    let anillo = (l / 40.0).max(1.0);
+    let (r_punta, r_raiz, r_hueco) = (l * 0.34, l * 0.255, l * 0.115);
+    let radio_badge = (l * 0.15).clamp(4.0, l * 0.18);
+    let diag = (l / 2.0 - radio_badge - 1.0) / std::f32::consts::SQRT_2;
+    let (bx, by) = (cx + diag, cy - diag);
+    let color_en = |x: f32, y: f32| -> Option<u32> {
+        let (dx, dy) = (x - cx, y - cy);
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist > radio {
+            return None;
         }
-        let (x, y, right, bottom) = rect;
-        let lado = (right - x).min(bottom - y) as f32;
-        if lado < 8.0 {
-            return false;
-        }
-        let (cx, cy) = ((x + right) as f32 / 2.0, (y + bottom) as f32 / 2.0);
-        let r_punta = lado * 0.34;
-        let r_raiz = lado * 0.255;
-        let r_hueco = lado * 0.115;
-        // One simple polygon around the gear: per tooth, root ->
-        // tip -> tip -> root. Angular half-widths in radians.
-        let mut puntos: Vec<PuntoF> = Vec::with_capacity(32);
-        for diente in 0..8 {
-            let a = diente as f32 * std::f32::consts::FRAC_PI_4;
-            for (radio, da) in [
-                (r_raiz, -0.21),
-                (r_punta, -0.115),
-                (r_punta, 0.115),
-                (r_raiz, 0.21),
-            ] {
-                let angulo = a + da;
-                puntos.push(PuntoF {
-                    x: cx + radio * angulo.cos(),
-                    y: cy + radio * angulo.sin(),
-                });
+        if badge.is_some() {
+            let (bdx, bdy) = (x - bx, y - by);
+            let bdist = (bdx * bdx + bdy * bdy).sqrt();
+            if bdist <= radio_badge {
+                let (bfill, bedge) = badge.unwrap();
+                return Some(if bdist > radio_badge - 1.5 { bedge } else { bfill });
             }
         }
-        // SAFETY: every GDI+ object made here is deleted before
-        // returning, on success and on failure alike.
-        unsafe {
-            let mut graphics: *mut c_void = std::ptr::null_mut();
-            if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
-                return false;
+        // Engranaje: distancia al centro contra el radio del
+        // diente en ese ángulo (punta/raíz con flanco recto).
+        if dist > r_hueco {
+            let sector = std::f32::consts::FRAC_PI_4;
+            let angulo = dy.atan2(dx).rem_euclid(sector);
+            let da = (angulo - sector / 2.0).abs();
+            let limite = if da <= 0.115 {
+                r_punta
+            } else if da >= 0.21 {
+                r_raiz
+            } else {
+                r_punta + (r_raiz - r_punta) * (da - 0.115) / (0.21 - 0.115)
+            };
+            if dist <= limite {
+                return Some(ink);
             }
-            GdipSetSmoothingMode(graphics, 4);
-            GdipSetPixelOffsetMode(graphics, 4);
-            let mut hecho = false;
-            let mut path: *mut c_void = std::ptr::null_mut();
-            if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
-                if GdipAddPathPolygon(path, puntos.as_ptr(), puntos.len() as i32) == 0 {
-                    let mut brush: *mut c_void = std::ptr::null_mut();
-                    if GdipCreateSolidFill(0xFF00_0000 | ink, &mut brush) == 0
-                        && !brush.is_null()
-                    {
-                        hecho = GdipFillPath(graphics, brush, path) == 0;
-                        GdipDeleteBrush(brush);
+        }
+        Some(if dist > radio - anillo { edge } else { fill })
+    };
+    let mut pixeles = vec![0u32; (lado * lado) as usize];
+    const SS: i32 = 4;
+    for py in 0..lado {
+        for px in 0..lado {
+            let (mut r, mut g, mut b, mut cuenta) = (0u32, 0u32, 0u32, 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = px as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let y = py as f32 + (sy as f32 + 0.5) / SS as f32;
+                    if let Some(c) = color_en(x, y) {
+                        r += (c >> 16) & 0xFF;
+                        g += (c >> 8) & 0xFF;
+                        b += c & 0xFF;
+                        cuenta += 1;
                     }
                 }
-                GdipDeletePath(path);
             }
-            if hecho {
-                // Centre hole, punched with the pill's fill.
-                let mut hueco: *mut c_void = std::ptr::null_mut();
-                if GdipCreatePath(0, &mut hueco) == 0 && !hueco.is_null() {
-                    if GdipAddPathEllipse(
-                        hueco,
-                        cx - r_hueco,
-                        cy - r_hueco,
-                        r_hueco * 2.0,
-                        r_hueco * 2.0,
-                    ) == 0
-                    {
-                        let mut brush: *mut c_void = std::ptr::null_mut();
-                        if GdipCreateSolidFill(0xFF00_0000 | fondo, &mut brush) == 0
-                            && !brush.is_null()
-                        {
-                            hecho = GdipFillPath(graphics, brush, hueco) == 0;
-                            GdipDeleteBrush(brush);
-                        }
-                    }
-                    GdipDeletePath(hueco);
-                }
+            if cuenta > 0 {
+                // Premultiplicado: color medio x cobertura.
+                let total = (SS * SS) as u32;
+                let a = cuenta * 255 / total;
+                let premul = |suma: u32| suma / total;
+                pixeles[(py * lado + px) as usize] =
+                    (a << 24) | (premul(r) << 16) | (premul(g) << 8) | premul(b);
             }
-            GdipDeleteGraphics(graphics);
-            hecho
         }
     }
+    pixeles
+}
 
-    /// 0.6.6: antialiased filled circle with a 1.5px ring (the ⚙
-    /// download badge). Colours are 0xRRGGBB.
-    pub fn circulo(
-        hdc: *mut c_void,
-        cx: f32,
-        cy: f32,
-        radio: f32,
-        fill: u32,
-        edge: u32,
-    ) -> bool {
-        if !arrancado() || radio < 1.0 {
-            return false;
+/// ¿Cae el punto (coords de ventana) dentro del círculo del
+/// chip? El clic solo entra en el círculo (0.8.0).
+fn chip_dentro(lado: i32, x: i32, y: i32) -> bool {
+    let l = lado as f32;
+    let (dx, dy) = (x as f32 + 0.5 - l / 2.0, y as f32 + 0.5 - l / 2.0);
+    dx * dx + dy * dy <= (l / 2.0) * (l / 2.0)
+}
+
+/// Dibuja el chip layered en su sitio guardado (posición,
+/// tamaño, hover/pressed/badge del estado). Solo si se está
+/// mostrando; quieto no se llama (sin parpadeo).
+fn dibujar_chip(hwnd: HWND) {
+    let estado = CHIPS.with(|c| c.borrow().get(&(hwnd.0 as isize)).copied());
+    let Some(estado) = estado.filter(|e| e.mostrado && e.lado > 0) else {
+        return;
+    };
+    let colores = COLORES.with(|c| *c.borrow());
+    let (fill, ink) = if estado.pressed {
+        (colores.primario, colores.sobre_primario)
+    } else if estado.hover {
+        (colores.boton_hover(), colores.texto)
+    } else {
+        (colores.boton(), colores.texto)
+    };
+    let edge = if estado.pressed {
+        colores.primario
+    } else {
+        colores.borde
+    };
+    let pixeles = pixeles_chip(
+        estado.lado,
+        fill,
+        edge,
+        ink,
+        estado.badge.then_some((colores.primario, colores.superficie)),
+    );
+    // SAFETY: DIB propio, copiado y soltado aquí; el
+    // UpdateLayeredWindow es atómico (sin frame a medias).
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: estado.lado,
+                biHeight: -estado.lado,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let dib = CreateDIBSection(
+            Some(screen),
+            &raw const info,
+            DIB_RGB_COLORS,
+            &raw mut bits,
+            None,
+            0,
+        );
+        if let Ok(dib) = dib
+            && !bits.is_null()
+            && !mem.is_invalid()
+        {
+            std::ptr::copy_nonoverlapping(
+                pixeles.as_ptr(),
+                bits.cast::<u32>(),
+                pixeles.len(),
+            );
+            let viejo = SelectObject(mem, dib.into());
+            let destino = POINT {
+                x: estado.x,
+                y: estado.y,
+            };
+            let tamano = SIZE {
+                cx: estado.lado,
+                cy: estado.lado,
+            };
+            let origen = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                Some(screen),
+                Some(&raw const destino),
+                Some(&raw const tamano),
+                Some(mem),
+                Some(&raw const origen),
+                COLORREF(0),
+                Some(&raw const blend),
+                ULW_ALPHA,
+            );
+            SelectObject(mem, viejo);
+            let _ = DeleteObject(dib.into());
         }
-        // SAFETY: every GDI+ object made here is deleted before
-        // returning, on success and on failure alike.
-        unsafe {
-            let mut graphics: *mut c_void = std::ptr::null_mut();
-            if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
-                return false;
-            }
-            GdipSetSmoothingMode(graphics, 4);
-            GdipSetPixelOffsetMode(graphics, 4);
-            let mut hecho = false;
-            let mut path: *mut c_void = std::ptr::null_mut();
-            if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
-                if GdipAddPathEllipse(path, cx - radio, cy - radio, radio * 2.0, radio * 2.0)
-                    == 0
-                {
-                    let mut brush: *mut c_void = std::ptr::null_mut();
-                    if GdipCreateSolidFill(0xFF00_0000 | fill, &mut brush) == 0
-                        && !brush.is_null()
-                    {
-                        hecho = GdipFillPath(graphics, brush, path) == 0;
-                        GdipDeleteBrush(brush);
-                    }
-                    let mut pen: *mut c_void = std::ptr::null_mut();
-                    if GdipCreatePen1(0xFF00_0000 | edge, 1.5, 2, &mut pen) == 0
-                        && !pen.is_null()
-                    {
-                        hecho &= GdipDrawPath(graphics, pen, path) == 0;
-                        GdipDeletePen(pen);
-                    }
-                }
-                GdipDeletePath(path);
-            }
-            GdipDeleteGraphics(graphics);
-            hecho
+        if !mem.is_invalid() {
+            let _ = DeleteDC(mem);
         }
+        ReleaseDC(None, screen);
     }
 }
+
+/// WndProc del chip ⚙ layered (0.8.0): hover, pressed y clic
+/// solo dentro del círculo; el clic encola la misma acción
+/// que el botón de la 0.7.9 (abrir/cerrar el panel).
+unsafe extern "system" fn chip_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let estado = CHIPS.with(|c| c.borrow().get(&(hwnd.0 as isize)).copied());
+    let Some(estado) = estado else {
+        // SAFETY: plain default handling.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
+    // Coordenadas de cliente desde el lparam (ratón) o de
+    // pantalla (WM_NCHITTEST).
+    let punto = |pantalla: bool| -> (i32, i32) {
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        if pantalla {
+            (x - estado.x, y - estado.y)
+        } else {
+            (x, y)
+        }
+    };
+    let fijar = |cambio: &dyn Fn(&mut EstadoChip)| -> bool {
+        CHIPS.with(|c| {
+            let mut mapa = c.borrow_mut();
+            match mapa.get_mut(&(hwnd.0 as isize)) {
+                Some(e) => {
+                    let antes = (e.hover, e.pressed);
+                    cambio(e);
+                    antes != (e.hover, e.pressed)
+                }
+                None => false,
+            }
+        })
+    };
+    match msg {
+        WM_NCHITTEST => {
+            let (x, y) = punto(true);
+            return LRESULT(if chip_dentro(estado.lado, x, y) {
+                HTCLIENT as isize
+            } else {
+                HTTRANSPARENT as isize
+            });
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = punto(false);
+            let dentro = chip_dentro(estado.lado, x, y);
+            if fijar(&|e| e.hover = dentro) {
+                dibujar_chip(hwnd);
+            }
+            if dentro && !estado.hover {
+                // SAFETY: pedir el aviso de salida.
+                unsafe {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut track);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            if fijar(&|e| e.hover = false) {
+                dibujar_chip(hwnd);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = punto(false);
+            if chip_dentro(estado.lado, x, y) {
+                // SAFETY: captura propia hasta soltar.
+                unsafe {
+                    let _ = SetCapture(hwnd);
+                }
+                if fijar(&|e| {
+                    e.pressed = true;
+                    e.hover = true;
+                }) {
+                    dibujar_chip(hwnd);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = punto(false);
+            let dentro = chip_dentro(estado.lado, x, y);
+            let estaba = estado.pressed;
+            // SAFETY: soltar la captura propia.
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            if fijar(&|e| e.pressed = false) {
+                dibujar_chip(hwnd);
+            }
+            if estaba && dentro {
+                ACCIONES_WEB.with(|a| {
+                    a.borrow_mut()
+                        .push((overlay_de(hwnd), AccionWeb::Config));
+                });
+            }
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            if fijar(&|e| e.pressed = false) {
+                dibujar_chip(hwnd);
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    // SAFETY: plain default handling.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn registrar_clase_chip() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: registering our own class once. Sin fondo de
+        // clase: el alpha por píxel manda, nada cuadrado.
+        unsafe {
+            let instance = GetModuleHandleW(None).unwrap_or_default();
+            let class = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(chip_proc),
+                hInstance: instance.into(),
+                lpszClassName: CLASS_CHIP,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+        }
+    });
+}
+
 
 /// 0.6.5: esquinas redondeadas compuestas por DWM (con AA) para el
 /// popup del ⚙/panel, en vez de la región dentada de la 0.6.4, y
@@ -2535,10 +2695,22 @@ impl PluginHost {
             // so the expectation is `boton_mostrado`, not just the
             // card's visibility.
             if let Some(b) = &view.controles_web {
-                // SAFETY: read-only visibility query on our own popup.
-                let mostrada = unsafe { IsWindowVisible(b.ventana).as_bool() };
-                let esperada =
-                    overlay_mostrado(view.visible, view.editando) && boton_mostrado(view);
+                // SAFETY: read-only visibility query on our own
+                // popup/chip. 0.8.0: panel y chip se alternan;
+                // cualquiera de los dos fuera de sitio recoloca.
+                let (panel_visible, chip_visible) = unsafe {
+                    (
+                        IsWindowVisible(b.ventana).as_bool(),
+                        IsWindowVisible(b.chip).as_bool(),
+                    )
+                };
+                let base = overlay_mostrado(view.visible, view.editando) && boton_mostrado(view);
+                let esperada = base;
+                let mostrada = if view.panel_abierto {
+                    panel_visible && !chip_visible
+                } else {
+                    chip_visible && !panel_visible
+                };
                 if mostrada != esperada {
                     norbanner_shell::log::line(&format!(
                         "plugin web {}/{}: boton/panel {} debiendo {}; recolocando",
@@ -2567,6 +2739,9 @@ impl PluginHost {
                             // 0.6.5: el borde DWM sigue al tema nuevo.
                             esquinas_dwm(b.ventana);
                             let _ = RedrawWindow(Some(b.ventana), None, None, flags);
+                            // 0.8.0: el chip layered se redibuja
+                            // con los colores nuevos.
+                            dibujar_chip(b.chip);
                         }
                     }
                 }
@@ -4057,6 +4232,35 @@ fn crear_controles_web(
             m.borrow_mut()
                 .insert(ventana.0 as isize, overlay.0 as isize);
         });
+        // 0.8.0: el chip ⚙ layered, también owned por el
+        // overlay (siempre encima de la página, muere con la
+        // tarjeta, fuera de la barra de tareas). Nace oculto;
+        // lo muestra `layout_controles_web` ya dibujado.
+        registrar_clase_chip();
+        let chip = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            CLASS_CHIP,
+            w!("Novanner boton configuracion web"),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            10,
+            Some(overlay),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .unwrap_or_default();
+        if !chip.is_invalid() {
+            POPUP_WEB.with(|m| {
+                m.borrow_mut().insert(chip.0 as isize, overlay.0 as isize);
+            });
+            CHIPS.with(|c| {
+                c.borrow_mut()
+                    .insert(chip.0 as isize, EstadoChip::default());
+            });
+        }
         let familia = windows::core::HSTRING::from(fuente.as_str());
         let hacer_fuente = |tamano: f32, peso: i32| {
             CreateFontW(
@@ -4128,9 +4332,7 @@ fn crear_controles_web(
         };
         let controles = ControlesWeb {
             ventana,
-            // Text is only the GDI+ fallback glyph; normally the
-            // gear is drawn (see `dibujar_boton`).
-            config: boton("⚙", ID_WEB_CONFIG),
+            chip,
             cerrar: boton("✕", ID_WEB_CERRAR),
             titulo: control(
                 w!("STATIC"),
@@ -4224,7 +4426,6 @@ fn crear_controles_web(
         }
         // 0.6.4: hover tracking on the owner-drawn buttons.
         for boton_hwnd in [
-            controles.config,
             controles.cerrar,
             controles.ir,
             controles.recargar,
@@ -4277,7 +4478,11 @@ fn layout_controles_web(view: &mut View) {
     // algo lo oculta debiendo verse, la firma cambia y se recoloca
     // una vez, sin ciclo.
     // SAFETY: read-only visibility query on our own popup.
-    let popup_visible = unsafe { IsWindowVisible(b.ventana).as_bool() };
+    // 0.8.0: la ventana relevante es el panel o el chip,
+    // según esté abierto o no.
+    let popup_visible = unsafe {
+        IsWindowVisible(if view.panel_abierto { b.ventana } else { b.chip }).as_bool()
+    };
     // 0.6.8: compare without allocating (the aviso string is only
     // cloned into the stored signature when the layout changes).
     let igual = b.firma_layout.as_ref().is_some_and(|f| {
@@ -4352,7 +4557,6 @@ fn layout_controles_web(view: &mut View) {
         ] {
             mostrar(hwnd, false, 0, 0, 1, 1);
         }
-        mostrar(b.config, true, 0, 0, vw, vh);
         POZO_DIRECCION.with(|p| {
             p.borrow_mut().remove(&(b.ventana.0 as isize));
         });
@@ -4364,7 +4568,6 @@ fn layout_controles_web(view: &mut View) {
         let mut cy = pad;
         // Header: title left, ✕ right.
         let lado_cerrar = px(32.0);
-        mostrar(b.config, false, 0, 0, 1, 1);
         mostrar(
             b.titulo,
             true,
@@ -4508,8 +4711,9 @@ fn layout_controles_web(view: &mut View) {
         cy += alto_zoom + px(6.0);
         mostrar(b.pista, true, pad, cy, ancho_util, px(16.0));
     }
-    // SAFETY: our own popup; just above the overlay (owned, so never
-    // below it), click-through while editing like the overlay.
+    // SAFETY: our own popup/chip; just above the overlay
+    // (owned, so never below it), click-through while editing
+    // like the overlay.
     unsafe {
         let ex = GetWindowLongPtrW(b.ventana, GWL_EXSTYLE);
         let bits = (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as isize;
@@ -4519,54 +4723,78 @@ fn layout_controles_web(view: &mut View) {
         }
         let encima = GetWindow(view.hwnd, GW_HWNDPREV)
             .ok()
-            .filter(|w| *w != b.ventana);
-        let _ = SetWindowPos(
-            b.ventana,
-            Some(encima.unwrap_or(HWND_TOP)),
-            vx,
-            vy,
-            vw,
-            vh,
-            SWP_NOACTIVATE,
-        );
-        // 0.6.5: esquinas redondeadas por DWM con AA (chip y panel),
-        // sin la región dentada de la 0.6.4. Se reafirma en cada
-        // layout por si el tema cambió el color del borde.
-        esquinas_dwm(b.ventana);
-        // 0.7.9: solo el círculo. Con el panel cerrado el popup
-        // es el chip ⚙ y lleva una región elíptica: fuera del
-        // círculo es transparente de verdad (se ve la página, sin
-        // marco cuadrado del tema) y el clic solo entra en el
-        // círculo. Es una máscara binaria (sin alpha por píxel:
-        // el panel lleva controles hijos, que no componen en una
-        // ventana layered de alpha por píxel), pero el borde lo
-        // dibuja GDI+ con AA dentro de la región. Con el panel
-        // abierto se quita la región y quedan las esquinas DWM.
-        // Solo se toca aquí, cuando la firma de layout cambió:
-        // quieto no repinta ni parpadea.
+            .filter(|w| *w != b.ventana && *w != b.chip);
+        let visible = overlay_mostrado(view.visible, view.editando) && mostrado;
         if view.panel_abierto {
+            // Panel: el popup de siempre, con esquinas DWM.
+            // 0.8.0: el chip se oculta (nunca los dos a la vez).
+            CHIPS.with(|c| {
+                if let Some(e) = c.borrow_mut().get_mut(&(b.chip.0 as isize)) {
+                    e.mostrado = false;
+                    e.pressed = false;
+                }
+            });
+            let _ = ShowWindow(b.chip, SW_HIDE);
+            let _ = SetWindowPos(
+                b.ventana,
+                Some(encima.unwrap_or(HWND_TOP)),
+                vx,
+                vy,
+                vw,
+                vh,
+                SWP_NOACTIVATE,
+            );
+            esquinas_dwm(b.ventana);
             let _ = SetWindowRgn(b.ventana, None, true);
-        } else {
-            let region = CreateEllipticRgn(0, 0, vw + 1, vh + 1);
-            if !region.is_invalid() && SetWindowRgn(b.ventana, Some(region), true) == 0 {
-                let _ = DeleteObject(region.into());
+            let _ = ShowWindow(
+                b.ventana,
+                if visible {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
+            );
+            if visible {
+                let _ = InvalidateRect(Some(b.ventana), None, true);
             }
-        }
-        // 0.6.9: the ⚙/panel popup hides while editing too — the
-        // marker is the whole card then, and no widget surface may
-        // sit over the editor layer or its bar.
-        let _ = ShowWindow(
-            b.ventana,
-            if overlay_mostrado(view.visible, view.editando) && mostrado {
-                SW_SHOWNOACTIVATE
+        } else {
+            // 0.8.0: solo el círculo. El panel se oculta y el
+            // chip layered se dibuja atómico en su sitio: fuera
+            // del círculo alpha 0 (se ve la página, sin marco
+            // ni sombra cuadrada de DWM), clic solo en el
+            // círculo, AA en el borde. Solo se toca aquí,
+            // cuando la firma de layout cambió: quieto no
+            // repinta ni parpadea.
+            let _ = ShowWindow(b.ventana, SW_HIDE);
+            let con_badge = view.aviso_hasta.is_some() && !view.aviso.is_empty();
+            CHIPS.with(|c| {
+                if let Some(e) = c.borrow_mut().get_mut(&(b.chip.0 as isize)) {
+                    e.mostrado = visible;
+                    e.x = vx;
+                    e.y = vy;
+                    e.lado = vw.min(vh);
+                    e.badge = con_badge;
+                    if !visible {
+                        e.pressed = false;
+                        e.hover = false;
+                    }
+                }
+            });
+            if visible {
+                let _ = SetWindowPos(
+                    b.chip,
+                    Some(encima.unwrap_or(HWND_TOP)),
+                    vx,
+                    vy,
+                    vw,
+                    vh,
+                    SWP_NOACTIVATE,
+                );
+                dibujar_chip(b.chip);
+                let _ = ShowWindow(b.chip, SW_SHOWNOACTIVATE);
             } else {
-                SW_HIDE
-            },
-        );
-        if overlay_mostrado(view.visible, view.editando) && mostrado {
-            // 0.6.5: único repintado del fondo, y solo cuando la
-            // firma de layout cambió (arriba); quieto, no repinta.
-            let _ = InvalidateRect(Some(b.ventana), None, true);
+                let _ = ShowWindow(b.chip, SW_HIDE);
+            }
         }
     }
     if overlay_mostrado(view.visible, view.editando)
@@ -4654,9 +4882,9 @@ fn refrescar_controles_web(view: &mut View) {
     let cambio_badge = BOTON_BADGE.with(|badge| {
         let mut badge = badge.borrow_mut();
         if con_badge {
-            badge.insert(b.config.0 as isize)
+            badge.insert(b.chip.0 as isize)
         } else {
-            badge.remove(&(b.config.0 as isize))
+            badge.remove(&(b.chip.0 as isize))
         }
     });
     // 0.6.7: mark the current ⚙ size pill as selected; repaint
@@ -4682,10 +4910,14 @@ fn refrescar_controles_web(view: &mut View) {
         }
     }
     if cambio_badge {
-        // SAFETY: repainting our own button, no erase (owner-draw).
-        unsafe {
-            let _ = InvalidateRect(Some(b.config), None, false);
-        }
+        // 0.8.0: el badge vive en el chip layered; se redibuja
+        // atómico si se está mostrando.
+        CHIPS.with(|c| {
+            if let Some(e) = c.borrow_mut().get_mut(&(b.chip.0 as isize)) {
+                e.badge = con_badge;
+            }
+        });
+        dibujar_chip(b.chip);
     }
     layout_controles_web(view);
 }
@@ -5263,7 +5495,6 @@ fn destroy(mut view: View) {
     // with it; just forget the bookkeeping.
     if let Some(b) = &view.controles_web {
         for boton in [
-            b.config,
             b.cerrar,
             b.ir,
             b.recargar,
@@ -5281,7 +5512,10 @@ fn destroy(mut view: View) {
             });
         }
         BOTON_BADGE.with(|badge| {
-            badge.borrow_mut().remove(&(b.config.0 as isize));
+            badge.borrow_mut().remove(&(b.chip.0 as isize));
+        });
+        CHIPS.with(|c| {
+            c.borrow_mut().remove(&(b.chip.0 as isize));
         });
         PROCESOS_EDIT.with(|p| {
             p.borrow_mut().remove(&(b.direccion.0 as isize));
@@ -5293,7 +5527,9 @@ fn destroy(mut view: View) {
             n.borrow_mut().remove(&(b.ventana.0 as isize));
         });
         POPUP_WEB.with(|m| {
-            m.borrow_mut().remove(&(b.ventana.0 as isize));
+            let mut m = m.borrow_mut();
+            m.remove(&(b.ventana.0 as isize));
+            m.remove(&(b.chip.0 as isize));
         });
     }
     let hwnd = view.hwnd;
@@ -5657,5 +5893,42 @@ mod tests {
             Path::new(r"C:\Datos\MiApp\..\secreto.txt")
         ));
         assert!(!allowed(&manifest, Path::new(r"C:\Windows\win.ini")));
+    }
+
+    #[test]
+    fn chip_solo_el_circulo_sin_marco_cuadrado() {
+        // 0.8.0: fuera del círculo alpha 0 de verdad (las
+        // esquinas enseñan la página), borde con AA (alpha
+        // intermedio) y centro opaco, en los tres tamaños.
+        for lado in [32, 40, 52] {
+            let px = pixeles_chip(lado, 0x222222, 0x444444, 0xEEEEEE, None);
+            let en = |x: i32, y: i32| px[(y * lado + x) as usize];
+            assert_eq!(en(0, 0) >> 24, 0, "esquina TL transparente {lado}");
+            assert_eq!(en(lado - 1, 0) >> 24, 0, "esquina TR {lado}");
+            assert_eq!(en(0, lado - 1) >> 24, 0, "esquina BL {lado}");
+            assert_eq!(en(lado - 1, lado - 1) >> 24, 0, "esquina BR {lado}");
+            assert_eq!(en(lado / 2, lado / 2) >> 24, 255, "centro opaco {lado}");
+            assert!(
+                px.iter().any(|p| (1..255).contains(&(p >> 24))),
+                "borde con AA {lado}"
+            );
+            // Premultiplicado: ningún canal pasa del alpha.
+            for p in &px {
+                let a = p >> 24;
+                assert!(((p >> 16) & 0xFF) <= a && ((p >> 8) & 0xFF) <= a && (p & 0xFF) <= a);
+            }
+            // Clic solo en el círculo.
+            assert!(chip_dentro(lado, lado / 2, lado / 2));
+            assert!(!chip_dentro(lado, 0, 0));
+            assert!(!chip_dentro(lado, lado - 1, lado - 1));
+        }
+        // Badge dentro del círculo, en la diagonal superior.
+        let lado = 40;
+        let px = pixeles_chip(lado, 0x222222, 0x444444, 0xEEEEEE, Some((0xFF0000, 0x111111)));
+        let diag = (20.0f32 - 6.0 - 1.0) / std::f32::consts::SQRT_2;
+        let (bx, by) = ((20.0 + diag) as i32, (20.0 - diag) as i32);
+        let badge = px[(by * lado + bx) as usize];
+        assert_eq!(badge >> 24, 255);
+        assert!((badge >> 16) & 0xFF > 200, "badge rojo: {badge:#x}");
     }
 }

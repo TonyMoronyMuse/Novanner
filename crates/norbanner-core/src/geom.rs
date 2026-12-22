@@ -231,15 +231,12 @@ impl FenceExpand {
 ///
 /// La pestaña no se mueve y las demás tampoco: el layout solo
 /// reservó la pestaña y la expandida se dibuja encima (0.7.8,
-/// una sola a la vez). Abajo es el comportamiento de siempre
-/// (mismo x/y/ancho, crece hacia abajo, recortada al límite con
-/// scroll). Arriba crece desde el borde inferior de la pestaña.
-/// Izquierda/derecha la pestaña reservada es más estrecha que la
-/// caja y esta crece hacia ese lado desde su borde; si el borde
-/// de la pantalla lo impide, la caja se desplaza lo justo para
-/// caber entera (y solo se recorta, con scroll, si es más
-/// ancha/alta que la zona útil). Al colapsar vuelve a ser
-/// exactamente `anchor`.
+/// una sola a la vez). 0.8.0: si en el lado elegido no cabe
+/// entera pero sí cabe en la pantalla, la caja se desplaza lo
+/// justo (clamp) para mostrar TODOS los iconos en vez de
+/// recortarse contra el borde; solo se recorta —con scroll
+/// interno visible— si es más ancha/alta que la zona útil.
+/// Al colapsar vuelve a ser exactamente `anchor`.
 #[must_use]
 pub fn fence_overlay_rect_dir(
     anchor: Rect,
@@ -248,55 +245,21 @@ pub fn fence_overlay_rect_dir(
     dir: FenceExpand,
     limits: Rect,
 ) -> Rect {
-    match dir {
-        FenceExpand::Down => {
-            let mut rect = fence_overlay_rect(anchor, full_h, limits.bottom());
-            rect.w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
-            // Sin desplazarla si ya cabía desde su pestaña.
-            rect.x = if anchor.x + rect.w <= limits.right() {
-                anchor.x
-            } else {
-                (limits.right() - rect.w).max(limits.x)
-            };
-            rect
-        }
-        FenceExpand::Up => {
-            let h = full_h
-                .max(anchor.h)
-                .min((anchor.bottom() - limits.y).max(anchor.h));
-            let w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
-            let x = if anchor.x + w <= limits.right() {
-                anchor.x
-            } else {
-                (limits.right() - w).max(limits.x)
-            };
-            Rect::new(x, anchor.bottom() - h, w, h)
-        }
-        FenceExpand::Right => {
-            let w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
-            let x = if anchor.x + w <= limits.right() {
-                anchor.x
-            } else {
-                (limits.right() - w).max(limits.x)
-            };
-            let h = full_h
-                .max(anchor.h)
-                .min((limits.bottom() - anchor.y).max(anchor.h));
-            Rect::new(x, anchor.y, w, h)
-        }
-        FenceExpand::Left => {
-            let w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
-            let x = if anchor.right() - w >= limits.x {
-                anchor.right() - w
-            } else {
-                limits.x
-            };
-            let h = full_h
-                .max(anchor.h)
-                .min((limits.bottom() - anchor.y).max(anchor.h));
-            Rect::new(x, anchor.y, w, h)
-        }
-    }
+    // Tamaño completo, recortado solo a la zona útil (nunca
+    // menor que la pestaña: expandirse no encoge).
+    let w = full_w.max(anchor.w).min(limits.w.max(anchor.w));
+    let h = full_h.max(anchor.h).min(limits.h.max(anchor.h));
+    let (mut x, mut y) = match dir {
+        FenceExpand::Down | FenceExpand::Right => (anchor.x, anchor.y),
+        FenceExpand::Up => (anchor.x, anchor.bottom() - h),
+        FenceExpand::Left => (anchor.right() - w, anchor.y),
+    };
+    // Clamp a la pantalla desplazando, sin recortar el tamaño:
+    // así una pestaña cerca del borde inferior expandiendo
+    // hacia abajo sube lo justo y se ven todos los iconos.
+    x = x.clamp(limits.x, (limits.right() - w).max(limits.x));
+    y = y.clamp(limits.y, (limits.bottom() - h).max(limits.y));
+    Rect::new(x, y, w, h)
 }
 
 /// 0.7.9: la rejilla de una caja de categoría en su orientación.
@@ -308,27 +271,29 @@ pub struct FenceGrid {
     pub cols: u32,
     pub shown_cols: u32,
     pub shown_rows: u32,
-    /// Ancho de la caja (su pestaña colapsada reserva este ancho).
+    /// Ancho de la caja cuando se muestra entera.
     pub w: f32,
     /// Alto cuando se muestra entera (el overlay al expandirse).
     pub full_h: f32,
 }
 
-/// 0.7.9: rejilla de una categoría con `n` iconos.
+/// 0.8.0: rejilla de una categoría con `n` iconos que muestra
+/// TODOS al expandirse siempre que quepan físicamente en la
+/// zona útil (`max_w` x `max_h`).
 ///
-/// Vertical (el layout de siempre, intacto): las columnas salen
-/// de `columns` o de cuántos iconos hay, la caja crece hacia
-/// abajo y lo que no cabe en `rows` filas hace scroll vertical.
+/// Vertical: las columnas preferidas salen de `columns` o de
+/// cuántos iconos hay; si con esas columnas la caja sería más
+/// alta que la pantalla, se añaden columnas (crece a lo ancho)
+/// hasta que entren todos. Horizontal: la transpuesta, se
+/// añaden filas si a lo ancho no caben.
 ///
-/// Horizontal: la transpuesta. Las filas salen de `rows` o de
-/// cuántos iconos hay (pocos: una sola fila que crece a lo
-/// ancho), la caja crece a lo ancho y lo que no cabe en
-/// `columns` columnas — o en `max_w` — hace scroll horizontal.
-///
-/// En ambas, `full_h` se recorta a `max_h` y la pestaña
-/// colapsada es `(w, head)`: expandirse como overlay (0.7.8)
-/// solo crece hacia abajo desde el mismo sitio, así que la
-/// orientación no mueve pestañas ni rompe la exclusión mutua.
+/// `columns`/`rows` guardados (menú o arrastre de la esquina)
+/// son la forma preferida, ya no un recorte: una caja de 17
+/// iconos guardada como 3x4 se expande mostrando los 17
+/// (3 columnas x 6 filas si el alto da, o más columnas si no).
+/// Solo si ni usando toda la zona útil caben todos queda
+/// scroll interno (visible, ver `draw_fence`), nunca un
+/// recorte en silencio.
 #[must_use]
 pub fn fence_grid(
     n: usize,
@@ -343,8 +308,11 @@ pub fn fence_grid(
     max_h: f32,
 ) -> FenceGrid {
     let n = n.max(1);
+    // Cuántas columnas/filas de iconos caben en la zona útil.
+    let fit_cols = ((max_w - pad * 2.0) / cell.0).floor().max(1.0) as u32;
+    let fit_rows = ((max_h - head - pad) / cell.1).floor().max(1.0) as u32;
     if horizontal {
-        let shown_rows = if rows > 0 {
+        let pref_rows = if rows > 0 {
             rows
         } else {
             match n {
@@ -353,20 +321,15 @@ pub fn fence_grid(
                 _ => 3,
             }
         };
+        // Filas necesarias para que a lo ancho quepan todos.
+        let need_rows = n.div_ceil(fit_cols as usize) as u32;
+        let shown_rows = pref_rows.max(need_rows).min(fit_rows).max(1);
         let cols = n.div_ceil(shown_rows as usize) as u32;
-        let mut shown_cols = if columns > 0 {
-            columns.min(cols)
-        } else {
-            cols
-        };
-        // Que no se salga de la pantalla a lo ancho: lo que no
-        // cabe hace scroll horizontal.
-        let fit = ((max_w - pad * 2.0) / cell.0).floor().max(1.0) as u32;
-        shown_cols = shown_cols.min(fit).max(1);
+        let shown_cols = cols.min(fit_cols).max(1);
         let w = (shown_cols as f32 * cell.0 + pad * 2.0)
             .max(min_w)
             .min(max_w.max(min_w));
-        let full_h = (head + shown_rows as f32 * cell.1 + pad).min(max_h);
+        let full_h = (head + shown_rows as f32 * cell.1 + pad).min(max_h.max(head + cell.1));
         FenceGrid {
             cols,
             shown_cols,
@@ -375,7 +338,7 @@ pub fn fence_grid(
             full_h,
         }
     } else {
-        let cols = if columns > 0 {
+        let pref_cols = if columns > 0 {
             columns.max(1)
         } else {
             (match n {
@@ -384,13 +347,15 @@ pub fn fence_grid(
                 _ => 3,
             }) as u32
         };
-        let shown_rows = if rows > 0 {
-            rows
-        } else {
-            n.div_ceil(cols as usize) as u32
-        };
-        let w = (cols as f32 * cell.0 + pad * 2.0).max(min_w);
-        let full_h = (head + shown_rows as f32 * cell.1 + pad).min(max_h);
+        // Columnas necesarias para que a lo alto quepan todos.
+        let need_cols = n.div_ceil(fit_rows as usize) as u32;
+        let cols = pref_cols.max(need_cols).min(fit_cols).max(1);
+        let total_rows = n.div_ceil(cols as usize) as u32;
+        let shown_rows = total_rows.min(fit_rows).max(1);
+        let w = (cols as f32 * cell.0 + pad * 2.0)
+            .max(min_w)
+            .min(max_w.max(min_w));
+        let full_h = (head + shown_rows as f32 * cell.1 + pad).min(max_h.max(head + cell.1));
         FenceGrid {
             cols,
             shown_cols: cols,
@@ -435,11 +400,19 @@ mod fence_grid_tests {
         assert_eq!(g.w, 3.0 * 84.0 + 16.0);
         assert_eq!(g.full_h, 34.0 + 4.0 * 96.0 + 8.0);
         assert_eq!(grid(1, false, 0, 0).w, 150.0);
-        // Columnas/filas a mano mandan; lo que sobra, scroll.
+        // 0.8.0: las columnas a mano son la forma preferida,
+        // no un recorte: las filas guardadas ya no esconden
+        // iconos, se ven los 12 (4 columnas x 3 filas).
         let g = grid(12, false, 4, 2);
-        assert_eq!((g.cols, g.shown_rows), (4, 2));
-        // Alto recortado a la pantalla.
-        assert_eq!(grid(60, false, 0, 0).full_h, 900.0);
+        assert_eq!((g.cols, g.shown_rows), (4, 3));
+        // 0.8.0: 60 iconos ya no se recortan a lo alto: la
+        // caja crece a lo ancho (8 columnas x 8 filas) y
+        // entran todos sin pasar de la pantalla.
+        let g = grid(60, false, 0, 0);
+        assert!(
+            g.shown_cols * g.shown_rows >= 60 && g.full_h <= 900.0,
+            "{g:?}"
+        );
     }
 
     #[test]
@@ -463,15 +436,101 @@ mod fence_grid_tests {
         // Filas a mano: una fila larga con todo.
         let g = grid(12, true, 0, 1);
         assert_eq!((g.shown_rows, g.cols), (1, 12));
-        // Columnas a mano: se ven esas y el resto hace scroll
-        // horizontal (la rejilla completa no cambia).
+        // 0.8.0: las columnas guardadas ya no recortan en
+        // horizontal tampoco: se ven las 4 columnas enteras.
         let g = grid(12, true, 2, 0);
-        assert_eq!((g.cols, g.shown_cols), (4, 2));
-        assert_eq!(g.w, 2.0 * 84.0 + 16.0);
+        assert_eq!((g.cols, g.shown_cols), (4, 4));
+        assert_eq!(g.w, 4.0 * 84.0 + 16.0);
         // Sin salirse de la pantalla a lo ancho.
         let g = fence_grid(60, true, 0, 1, (84.0, 96.0), 34.0, 8.0, 150.0, 500.0, 900.0);
         assert!(g.w <= 500.0, "{}", g.w);
         assert!(g.shown_cols < g.cols);
+    }
+
+    #[test]
+    fn juegos_17_se_ven_todos_en_ambas_orientaciones() {
+        // El caso de Tony: Juegos con 17 iconos enseñaba 12.
+        // Guardada como 3x4 (arrastre de esquina) o en auto,
+        // en vertical y en horizontal entran los 17 sin scroll
+        // en una pantalla amplia.
+        for (horizontal, columns, rows) in
+            [(false, 0, 0), (false, 3, 4), (true, 0, 0), (true, 3, 4)]
+        {
+            let g = grid(17, horizontal, columns, rows);
+            assert!(
+                g.shown_cols * g.shown_rows >= 17,
+                "horizontal={horizontal} cols={} shown={}x{}",
+                g.cols,
+                g.shown_cols,
+                g.shown_rows
+            );
+            assert_eq!(g.shown_cols, g.cols, "sin scroll horizontal");
+        }
+        // Vertical auto: 3 columnas x 6 filas.
+        let g = grid(17, false, 0, 0);
+        assert_eq!((g.cols, g.shown_rows), (3, 6));
+        // Horizontal auto: 3 filas x 6 columnas.
+        let g = grid(17, true, 0, 0);
+        assert_eq!((g.shown_rows, g.cols), (3, 6));
+    }
+
+    #[test]
+    fn si_el_alto_no_da_crece_a_lo_ancho_y_viceversa() {
+        // Pantalla baja (max_h 400: caben 3 filas): en vertical
+        // se añaden columnas hasta que los 17 entran.
+        let g = fence_grid(
+            17,
+            false,
+            0,
+            0,
+            (84.0, 96.0),
+            34.0,
+            8.0,
+            150.0,
+            1800.0,
+            400.0,
+        );
+        assert_eq!(g.shown_rows, 3);
+        assert!(g.cols >= 6 && g.shown_cols * g.shown_rows >= 17, "{g:?}");
+        assert!(g.full_h <= 400.0);
+        // Pantalla estrecha (max_w 400: caben 4 columnas): en
+        // horizontal se añaden filas hasta que entran.
+        let g = fence_grid(17, true, 0, 0, (84.0, 96.0), 34.0, 8.0, 150.0, 400.0, 900.0);
+        assert_eq!(g.shown_cols, 4);
+        assert!(
+            g.shown_rows >= 5 && g.shown_cols * g.shown_rows >= 17,
+            "{g:?}"
+        );
+        assert!(g.w <= 400.0);
+        // Si ni con toda la zona útil caben, queda scroll
+        // (shown < total), nunca un recorte en silencio: el
+        // scroll se dibuja (draw_fence) y la rueda lo mueve.
+        let g = fence_grid(
+            200,
+            false,
+            0,
+            0,
+            (84.0, 96.0),
+            34.0,
+            8.0,
+            150.0,
+            400.0,
+            400.0,
+        );
+        assert!(g.shown_cols * g.shown_rows < 200, "{g:?}");
+        let g = fence_grid(
+            200,
+            true,
+            0,
+            0,
+            (84.0, 96.0),
+            34.0,
+            8.0,
+            150.0,
+            400.0,
+            400.0,
+        );
+        assert!(g.shown_cols * g.shown_rows < 200, "{g:?}");
     }
 
     #[test]
@@ -565,7 +624,9 @@ mod fence_overlay_tests {
                 && r.right() <= limits.right()
                 && r.bottom() <= limits.bottom()
         };
-        // Abajo cerca del borde inferior: recortada (scroll).
+        // 0.8.0: abajo cerca del borde inferior ya no se
+        // recorta: sube lo justo (clamp) y cabe entera, con
+        // todos los iconos; la pestaña no se mueve en el layout.
         let r = fence_overlay_rect_dir(
             Rect::new(100.0, 800.0, 300.0, 38.0),
             300.0,
@@ -573,8 +634,11 @@ mod fence_overlay_tests {
             FenceExpand::Down,
             limits,
         );
-        assert!(dentro(r) && r.bottom() == limits.bottom(), "{r:?}");
-        // Arriba cerca del borde superior: recortada.
+        assert!(
+            dentro(r) && r.h == 420.0 && r.bottom() == limits.bottom(),
+            "{r:?}"
+        );
+        // Arriba cerca del borde superior: baja lo justo.
         let r = fence_overlay_rect_dir(
             Rect::new(100.0, 60.0, 300.0, 38.0),
             300.0,
@@ -582,7 +646,7 @@ mod fence_overlay_tests {
             FenceExpand::Up,
             limits,
         );
-        assert!(dentro(r) && r.y == limits.y, "{r:?}");
+        assert!(dentro(r) && r.h == 420.0 && r.y == limits.y, "{r:?}");
         // Derecha cerca del borde derecho: se desplaza lo justo
         // para caber entera, sin recortar el contenido.
         let r = fence_overlay_rect_dir(
@@ -592,7 +656,10 @@ mod fence_overlay_tests {
             FenceExpand::Right,
             limits,
         );
-        assert!(dentro(r) && r.w == 300.0 && r.right() == limits.right(), "{r:?}");
+        assert!(
+            dentro(r) && r.w == 300.0 && r.right() == limits.right(),
+            "{r:?}"
+        );
         // Izquierda cerca del borde izquierdo: igual.
         let r = fence_overlay_rect_dir(
             Rect::new(40.0, 50.0, 160.0, 38.0),
@@ -612,7 +679,7 @@ mod fence_overlay_tests {
         );
         assert!(dentro(r) && r.w == limits.w, "{r:?}");
         // Cerca de la esquina inferior expandiendo a un lado:
-        // el alto también se recorta.
+        // el alto también se desplaza para caber entero.
         let r = fence_overlay_rect_dir(
             Rect::new(100.0, 800.0, 160.0, 38.0),
             300.0,
@@ -620,7 +687,23 @@ mod fence_overlay_tests {
             FenceExpand::Right,
             limits,
         );
-        assert!(dentro(r) && r.bottom() == limits.bottom(), "{r:?}");
+        assert!(
+            dentro(r) && r.h == 420.0 && r.bottom() == limits.bottom(),
+            "{r:?}"
+        );
+        // Pestaña vertical estrecha (0.8.0) expandiendo a la
+        // derecha: la caja nace en su borde izquierdo y cabe
+        // entera; hacia la izquierda, en su borde derecho.
+        let tab = Rect::new(100.0, 50.0, 34.0, 180.0);
+        assert_eq!(
+            fence_overlay_rect_dir(tab, 300.0, 420.0, FenceExpand::Right, limits),
+            Rect::new(100.0, 50.0, 300.0, 420.0)
+        );
+        let tab = Rect::new(1400.0, 50.0, 34.0, 180.0);
+        assert_eq!(
+            fence_overlay_rect_dir(tab, 300.0, 420.0, FenceExpand::Left, limits),
+            Rect::new(1134.0, 50.0, 300.0, 420.0)
+        );
     }
 }
 
@@ -651,13 +734,27 @@ mod window_row_tests {
     #[test]
     fn thumbnail_close_is_inside_row_and_panel_and_centred() {
         for density in [0.7, 0.85, 1.0] {
-            let panel_w = thumbnail_panel_width(136.0 * density, 44.0 * density * 0.6, 12.0 * density, 8.0 * density, 12.0 * density);
+            let panel_w = thumbnail_panel_width(
+                136.0 * density,
+                44.0 * density * 0.6,
+                12.0 * density,
+                8.0 * density,
+                12.0 * density,
+            );
             let (row, thumb, close, _) = layout(WindowRowMode::Thumbnail, density, panel_w);
-            assert!(close.x >= row.x && close.right() <= row.right(), "density {density}");
+            assert!(
+                close.x >= row.x && close.right() <= row.right(),
+                "density {density}"
+            );
             assert!(close.right() <= panel_w, "density {density}");
             assert!((close.center().1 - row.center().1).abs() < 0.01);
             // No overlap with the thumbnail, with the medium gap between.
-            assert!(close.x >= thumb.right() + 12.0 * density - 0.01, "density {density}: close {} thumb {}", close.x, thumb.right());
+            assert!(
+                close.x >= thumb.right() + 12.0 * density - 0.01,
+                "density {density}: close {} thumb {}",
+                close.x,
+                thumb.right()
+            );
             assert!(thumb.right() <= row.right());
         }
     }
@@ -680,7 +777,10 @@ mod window_row_tests {
         for mode in [WindowRowMode::Both, WindowRowMode::Text] {
             let (row, _thumb, close, title) = layout(mode, 1.0, 380.0 + 24.0);
             assert!(title.right() <= close.x, "{mode:?}");
-            assert!((row.right() - close.right() - 8.0).abs() < 0.01, "{mode:?} close at pad_small from edge");
+            assert!(
+                (row.right() - close.right() - 8.0).abs() < 0.01,
+                "{mode:?} close at pad_small from edge"
+            );
             assert!((close.center().1 - row.center().1).abs() < 0.01);
         }
     }

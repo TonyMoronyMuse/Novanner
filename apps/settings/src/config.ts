@@ -37,6 +37,8 @@ export interface DeskTheme {
 }
 export interface Scale { scale: number }
 
+export type LogoFit = "cover" | "contain";
+
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
   version: number;
@@ -91,8 +93,13 @@ export interface Config {
     customIconSize?: number;
     persistent: boolean;
     scale?: number;
-    /** Image file for the logo; empty uses Norbanner's. */
+    /** Image file for the logo; empty uses the bundled one. */
     logo: string;
+    /** `cover` fills its square, cropping the rest; `contain` shows it
+     * whole (the default in Novanner, as always). Norbanner 0.2.23. */
+    logoFit?: LogoFit;
+    /** 0 (square, the default) to 100 (circle). */
+    logoRounding?: number;
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];
@@ -269,7 +276,7 @@ export interface EntradaExterna { id: string; label: string }
 export const listarMenuEscritorio = () =>
   invoke<EntradaExterna[]>("listar_menu_escritorio");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
-export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
+export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 

@@ -6,6 +6,78 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.0] — Novanner by TonyMorony
+
+### Español
+
+- **Botón ⚙ solo el círculo, de verdad**: el botón de
+  configuración del widget de página web ya no lleva ningún
+  borde cuadrado alrededor. Ahora es un círculo limpio con
+  antialiasing y fuera de él es transparente de verdad (se ve
+  la página), sin marco ni sombra cuadrada, y el clic solo
+  entra en el círculo. Su tamaño (32/40/52), el fijado, el
+  aviso de descargas y el panel quedan como estaban.
+- **Las categorías muestran todos sus iconos al expandirse**:
+  ninguna orientación esconde iconos ya (una categoría de 17
+  enseñaba 12). Al expandirse, la caja crece con las columnas
+  o filas que hagan falta según su orientación y el espacio de
+  la pantalla, por encima de lo demás y sin mover ninguna
+  pestaña, solo una expandida a la vez y hacia el lado
+  elegido; si está cerca de un borde se desplaza lo justo para
+  caber entera. Solo si ni usando toda la pantalla caben
+  todos queda scroll interno, ahora visible con su barra, y
+  la rueda sobre la caja lo mueve. Nunca un recorte en
+  silencio.
+- **La pestaña sigue la orientación**: en vertical, la
+  pestaña misma es vertical, una tira estrecha con el título
+  girado; en horizontal, la pestaña horizontal de siempre.
+- **Norbanner 0.2.23 integrado**: el logo de la barra puede
+  llenar su cuadrado recortando lo que sobre o mostrarse
+  completo, con las esquinas a elegir (cuadrado, redondeado o
+  círculo, con deslizador) en **Barra › Logo** — conservando
+  el aspecto actual por defecto: completo y sin redondear
+  hasta que elijas otra cosa — y la burbuja de fondo lista
+  también las apps recién actualizadas que Windows aún no
+  tiene registradas. El Acerca de ya dice Norbanner 0.2.23
+  (y Bear Performance 0.5.3, sin cambios).
+- **Reinicio completo siempre entero en el dashboard**: el
+  tiempo ya no se trunca ni se esconde tras la etiqueta. Se
+  ve corto y completo, «Reinicio completo: 7 d 3 h».
+
+### English
+
+- **The ⚙ button is just the circle, for real**: the web
+  widget's settings button no longer carries any square edge
+  around it. It is now a clean antialiased circle and outside
+  it is truly transparent (the page shows through), with no
+  square frame or shadow, and clicks only land on the circle.
+  Its size (32/40/52), pin, download badge and panel stay as
+  they were.
+- **Categories show every icon when expanded**: neither
+  orientation hides icons any more (a 17-icon category used
+  to show 12). When it expands, the box grows with as many
+  columns or rows as its orientation and the screen space
+  need, above everything else and without moving any tab,
+  only one expanded at a time and towards the chosen side;
+  near an edge it shifts just enough to fit whole. Only if
+  they do not all fit even using the whole screen is there
+  internal scrolling, now visible with its bar, moved by the
+  wheel over the box. Never a silent crop.
+- **The tab follows the orientation**: in vertical, the tab
+  itself is vertical, a narrow strip with the title rotated;
+  in horizontal, the usual horizontal tab.
+- **Norbanner 0.2.23 integrated**: the bar's logo can fill
+  its square cropping the rest or show whole, with corners to
+  choose (square, rounded or circle, with a slider) under
+  **Bar › Logo** — keeping the current look by default: whole
+  and unrounded until you choose otherwise — and the
+  background bubble also lists freshly updated apps Windows
+  has no entry for yet. About now says Norbanner 0.2.23 (and
+  Bear Performance 0.5.3, unchanged).
+- **Full restart always whole on the dashboard**: the time
+  is no longer truncated or hidden behind its label. It
+  shows short and complete, “Full restart: 7 d 3 h”.
+
 ## [0.7.9] — Novanner by TonyMorony
 
 ### Español

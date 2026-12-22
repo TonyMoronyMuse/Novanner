@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, listarMenuEscritorio, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type EntradaExterna, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type EntradaExterna, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, NovaDialog, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -300,12 +300,16 @@ export function App() {
 
   // A preview of the logo the bar shows, when it is the user's own image.
   const logoPath = config?.bar.logo ?? "";
+  // Norbanner 0.2.23, con el aspecto de siempre por defecto:
+  // completo y sin redondear hasta que se elija otra cosa.
+  const logoFit = config?.bar.logoFit ?? "contain";
+  const logoRounding = config?.bar.logoRounding ?? 0;
   useEffect(() => {
     let alive = true;
     if (!logoPath) { setCustomLogo(null); return; }
-    logoPreview(logoPath).then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
+    logoPreview(logoPath, logoFit === "cover").then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
     return () => { alive = false; };
-  }, [logoPath]);
+  }, [logoPath, logoFit]);
 
   // The window wears the colours the shell will use.
   const theme = config?.theme;
@@ -483,7 +487,7 @@ export function App() {
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
-    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
+    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
@@ -1096,11 +1100,15 @@ export function App() {
       </Card>
       <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
-          <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
-            src={config.bar.logo ? customLogo ?? novannerLogo : novannerLogo} alt="" />
+          {config.bar.logo && customLogo ? (
+            <img className="logo-preview" src={customLogo} alt=""
+              style={{ borderRadius: `${logoRounding / 2}%`, objectFit: logoFit }} />
+          ) : <img className="logo-preview brand-logo" src={novannerLogo} alt="" />}
           <div className="logo-text">
             <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
-            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
+            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>
+              {config.bar.logo ? config.bar.logo.split(/[\\/]/).pop() : t.barLogoHint}
+            </span>
           </div>
           <div className="logo-actions">
             {config.bar.logo ? (
@@ -1112,6 +1120,28 @@ export function App() {
             </button>
           </div>
         </div>
+        {config.bar.logo ? (
+          <>
+            <Row label={t.logoFit} hint={t.logoFitHint}>
+              <Segmented<LogoFit> label={t.logoFit} value={logoFit}
+                options={[{ value: "contain", label: t.logoFitContain }, { value: "cover", label: t.logoFitCover }]}
+                onChange={(next) => change({ bar: { logoFit: next } })} />
+            </Row>
+            <Row label={t.logoShape}>
+              <Segmented label={t.logoShape} value={String(logoRounding)}
+                options={[
+                  { value: "0", label: t.logoShapeSquare },
+                  { value: "30", label: t.logoShapeRounded },
+                  { value: "100", label: t.logoShapeCircle },
+                ]}
+                onChange={(next) => change({ bar: { logoRounding: Number(next) } })} />
+            </Row>
+            <Row label={t.logoRounding}>
+              <Slider label={t.logoRounding} min={0} max={100} unit="%" value={logoRounding}
+                onChange={(next) => change({ bar: { logoRounding: next } })} />
+            </Row>
+          </>
+        ) : null}
       </Card>
 </> },
       { id: "estado", label: t.statusIcons, icon: "M2 9c6-5 14-5 20 0 M5.5 12.5c4-3 9-3 13 0 M9 16c2-1.5 4-1.5 6 0 M12 19.5h.01", content: <>

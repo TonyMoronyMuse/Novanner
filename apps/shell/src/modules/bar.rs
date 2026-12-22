@@ -735,9 +735,18 @@ fn logo(ui: &mut Ui, rect: Rect) {
     let side = rect.w.min(rect.h) * if hovered { 0.92 } else { 0.82 };
     let image = rect.centered(side, side);
     if let Some((n, logo)) = ui.state.logo.clone() {
+        // Norbanner 0.2.23: las esquinas elegidas en
+        // Configuración, solo para la imagen del usuario (el
+        // logo propio va tal cual; defecto 0 = como siempre).
+        let rounding = if logo.own {
+            0.0
+        } else {
+            ui.config.bar.logo_rounding as f32 / 100.0
+        };
         let (i, _) = logo.frame(ui.now);
         if let Some(frame) = logo.frames.get(i) {
-            ui.p.image_fit(image_key(&logo_key(n, i)), frame, image);
+            let key = image_key(&logo_key(n, i));
+            ui.p.image(key, frame, image, side / 2.0 * rounding);
         }
     } else {
         let (cx, cy) = rect.center();

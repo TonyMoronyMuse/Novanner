@@ -70,12 +70,33 @@ pub fn category_hit_scale(size: u32) -> f32 {
 /// order let other things steal the arrow, not the geometry alone.
 #[must_use]
 pub fn fence_arrow_rect(r: Rect, scale: f32, hit_scale: f32) -> Rect {
+    // 0.8.0: en la pestaña vertical la flecha vive abajo del
+    // todo, a todo el ancho de la tira.
+    if fence_es_pestana_vertical(r, scale) {
+        return Rect::new(
+            r.x,
+            r.bottom() - 38.0 * scale.max(hit_scale),
+            r.w,
+            38.0 * scale.max(hit_scale),
+        );
+    }
     Rect::new(
         r.right() - 44.0 * hit_scale,
         r.y,
         44.0 * hit_scale,
         38.0 * scale.max(hit_scale),
     )
+}
+
+/// 0.8.0: ¿es este rect la pestaña vertical de una categoría
+/// en vertical (tira estrecha y alta, solo el título girado)?
+/// La caja expandida en vertical es ancha y la pestaña
+/// horizontal es ancha y baja, así que la forma basta para los
+/// hit-tests que solo tienen el rect; el dibujo usa además el
+/// campo explícito `Fence::vertical_tab`.
+#[must_use]
+pub fn fence_es_pestana_vertical(r: Rect, scale: f32) -> bool {
+    r.w <= 44.0 * scale.max(0.75) && r.h > r.w * 2.0
 }
 
 /// Desktop icon cell size at the selected icon size.
@@ -106,6 +127,15 @@ pub struct Fence {
     /// the widgets (above them and the other boxes), while the
     /// layout only ever reserved the tab, so nothing else moves.
     pub overlay: bool,
+    /// 0.8.0: drawn as a vertical tab (vertical orientation,
+    /// rolled up): a narrow tall strip with the title rotated.
+    /// A horizontal category's tab stays horizontal as always.
+    pub vertical_tab: bool,
+    /// 0.8.0: visible internal scroll when not every icon fits
+    /// physically: `(horizontal, offset, content, view)` in the
+    /// scroll axis. `None` when everything fits (the usual case
+    /// now that the grid grows to show them all).
+    pub scroll: Option<(bool, f32, f32, f32)>,
 }
 
 /// What the desktop draws under its widgets: the items, their category
@@ -824,7 +854,9 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     let r = fence.rect;
     let scale = category_scale(ui.config.desktop.icon_size_px());
     let hit_scale = category_hit_scale(ui.config.desktop.icon_size_px());
-    let radius = 18.0 * scale * ui.config.appearance.rounding.scale;
+    // 0.8.0: la pestaña vertical es estrecha; su radio no
+    // puede pasar de la mitad del ancho o se deforma.
+    let radius = (18.0 * scale * ui.config.appearance.rounding.scale).min(r.w / 2.0);
     match fence.background.as_str() {
         "none" => {}
         // 0.7.6 ligero: superficie sólida, sin cristal ni blur.
@@ -885,20 +917,6 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
             );
         }
     }
-    let head = Rect::new(
-        r.x + 12.0 * scale,
-        r.y + 4.0 * scale,
-        r.w - 24.0 * scale,
-        28.0 * scale,
-    );
-    ui.p.icon(
-        fence.glyph,
-        head.x + 9.0 * scale,
-        head.y + head.h / 2.0,
-        17.0 * scale,
-        1.0,
-        p.primary,
-    );
     let style = TextStyle::new(13.0 * scale).weight(650.0);
     let count = fence.count.to_string();
     let (cw, _) = ui.p.measure(&count, style);
@@ -910,6 +928,12 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     } else {
         (other_p, theme_p)
     };
+    let head = Rect::new(
+        r.x + 12.0 * scale,
+        r.y + 4.0 * scale,
+        r.w - 24.0 * scale,
+        28.0 * scale,
+    );
     let moving = !crate::ui::still_wallpaper(ui.config, ui.state);
     let ink = if moving && fence.background == "none" {
         dark_p.on_surface
@@ -917,13 +941,68 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
         // Over the theme's own colour, whole or as a veil.
         p.on_surface
     } else {
-        match backdrop_luma(ui, bounds, head) {
+        // 0.8.0: en la pestaña vertical la muestra es la tira
+        // entera, no una cabecera horizontal que no existe.
+        let muestra = if fence.vertical_tab { r } else { head };
+        match backdrop_luma(ui, bounds, muestra) {
             Some(l) if l < 0.55 => dark_p.on_surface,
             Some(_) => light_p.on_surface,
             None => p.on_surface,
         }
     };
     let soft = ink.with_alpha(0.75);
+    if fence.vertical_tab {
+        // 0.8.0: pestaña vertical de verdad: glifo arriba,
+        // título + cuenta girados -90° (se lee de abajo a
+        // arriba) en el centro de la tira y flecha abajo. La
+        // horizontal sigue como siempre, abajo.
+        let cx = r.x + r.w / 2.0;
+        ui.p.icon(
+            fence.glyph,
+            cx,
+            r.y + 18.0 * scale,
+            17.0 * scale,
+            1.0,
+            p.primary,
+        );
+        let hovered = ui.hovered(fence_arrow_rect(r, scale, hit_scale));
+        let arrow = (cx, r.bottom() - 18.0 * scale);
+        // Colapsada apunta a la derecha (expandir hacia el
+        // escritorio); el clic sigue siendo el de siempre.
+        ui.p.rotated(90.0, arrow.0, arrow.1, |painter| {
+            painter.icon(
+                icons::EXPAND_LESS,
+                arrow.0,
+                arrow.1,
+                18.0 * scale,
+                0.0,
+                if hovered { p.primary } else { soft },
+            );
+        });
+        // Título y cuenta en una línea girada, centrada entre
+        // el glifo y la flecha; si no cabe, se elipsa como en
+        // la cabecera horizontal.
+        let etiqueta = format!("{}  {}", fence.title, count);
+        let largo = (r.h - 84.0 * scale).max(20.0 * scale);
+        let cy = r.y + r.h / 2.0;
+        ui.p.rotated(-90.0, cx, cy, |painter| {
+            painter.text(
+                &etiqueta,
+                Rect::new(cx - largo / 2.0, cy - 14.0 * scale, largo, 28.0 * scale),
+                style.center(),
+                ink,
+            );
+        });
+        return;
+    }
+    ui.p.icon(
+        fence.glyph,
+        head.x + 9.0 * scale,
+        head.y + head.h / 2.0,
+        17.0 * scale,
+        1.0,
+        p.primary,
+    );
     // The fold arrow at the end of the title; the title is the handle
     // that moves the box.
     let arrow = (head.right() - 8.0 * scale, head.y + head.h / 2.0);
@@ -957,6 +1036,51 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
         style.weight(500.0),
         soft,
     );
+    // 0.8.0: scroll interno VISIBLE cuando no caben todos los
+    // iconos ni usando toda la pantalla: carril + pulgar en el
+    // borde del eje que hace scroll (derecha en vertical,
+    // abajo en horizontal), en el relleno de la caja para no
+    // tapar iconos. La rueda sobre la caja lo mueve
+    // (`desk_scroll`); sin scroll no se dibuja nada.
+    if let Some((horizontal, offset, content, view)) = fence.scroll
+        && content > view
+        && view > 0.0
+    {
+        let head_h = 34.0 * scale;
+        let pad = 8.0 * scale;
+        let grosor = 4.0 * scale;
+        let (track, thumb) = if horizontal {
+            let track = Rect::new(
+                r.x + pad,
+                r.bottom() - pad + 1.0 * scale,
+                (r.w - pad * 2.0).max(1.0),
+                grosor,
+            );
+            let thumb_w = (track.w * view / content).max(24.0 * scale).min(track.w);
+            let recorrido = (track.w - thumb_w).max(0.0);
+            let avance = (offset / (content - view)).clamp(0.0, 1.0);
+            (
+                track,
+                Rect::new(track.x + recorrido * avance, track.y, thumb_w, grosor),
+            )
+        } else {
+            let track = Rect::new(
+                r.right() - pad + 1.0 * scale,
+                r.y + head_h,
+                grosor,
+                (r.h - head_h - pad).max(1.0),
+            );
+            let thumb_h = (track.h * view / content).max(24.0 * scale).min(track.h);
+            let recorrido = (track.h - thumb_h).max(0.0);
+            let avance = (offset / (content - view)).clamp(0.0, 1.0);
+            (
+                track,
+                Rect::new(track.x, track.y + recorrido * avance, grosor, thumb_h),
+            )
+        };
+        ui.p.rect(track, grosor / 2.0, ink.with_alpha(0.18));
+        ui.p.rect(thumb, grosor / 2.0, ink.with_alpha(0.55));
+    }
 }
 
 /// Where dragged items can land: a soft glass slot in every free cell, and

@@ -328,6 +328,14 @@ section!(
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
+        /// How that image sits in its square: `cover` fills it, cropping
+        /// what is left over; `contain` shows it whole. (Norbanner
+        /// 0.2.23; en Novanner el defecto es `contain`, el aspecto
+        /// de siempre, no llenar/recortar.)
+        logo_fit: String = "contain".into(),
+        /// How round its corners are: 0 is a square, 100 a circle.
+        /// (Norbanner 0.2.23; defecto 0 en Novanner, como siempre.)
+        logo_rounding: u32 = 0,
         show_on_hover: bool = true,
         drag_threshold: f32 = 20.0,
         entries: Vec<Entry> = entries(&[
@@ -382,6 +390,12 @@ section!(
 );
 
 impl Bar {
+    /// Whether the logo's image fills its square (else it shows whole).
+    #[must_use]
+    pub fn logo_covers(&self) -> bool {
+        self.logo_fit == "cover"
+    }
+
     /// How large the app icons are, from 20 to 100.
     #[must_use]
     pub fn icon_step(&self) -> u32 {
@@ -1723,6 +1737,7 @@ impl Config {
                 .any(|(known, tabs)| *known == section && tabs.contains(&tab.as_str()))
         });
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        self.bar.logo_rounding = self.bar.logo_rounding.min(100);
         // Settings window memory: sizes are physical pixels; 0 = unset.
         // A minimised window's -32000 parking spot is never a real place.
         let win = &mut self.settings_window;
@@ -2356,6 +2371,21 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn el_logo_se_muestra_completo_por_defecto_y_llena_si_se_pide() {
+        // Norbanner 0.2.23 trae cover+30 por defecto; Novanner
+        // conserva el aspecto de siempre (completo, sin
+        // redondear) hasta que Tony elija otra cosa.
+        let mut config = Config::default();
+        assert!(!config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 0);
+        config.bar.logo_fit = "cover".into();
+        config.bar.logo_rounding = 400;
+        let config = config.sanitized();
+        assert!(config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 100);
     }
 
     #[test]

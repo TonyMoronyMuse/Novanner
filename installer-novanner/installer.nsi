@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.8.0: boton web solo el circulo de verdad (layered, sin marco cuadrado), categorias que muestran todos los iconos al expandirse con pestana vertical/horizontal segun orientacion y scroll visible si no caben, Norbanner 0.2.23 integrado (logo llenar/completo + esquinas, burbuja con apps recien actualizadas) conservando el aspecto actual del logo por defecto, uptime del dashboard siempre entero.
 ; 0.7.9: Submenu Anadir widget uno a uno (propios + plugins), solo una categoria auto-ocultable expandida a la vez, orientacion horizontal/vertical y lado de expansion por categoria, boton de configuracion web solo el circulo.
 ; 0.7.8: Menu contextual (desactivadas abajo + entradas de Windows/otras apps) y categorias auto-ocultables overlay sin saltos.
 ; 0.7.7: menu contextual configurable, subpestanas en secciones largas y tecla Windows sin destello de Inicio.
@@ -45,15 +46,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.7.9"
+!define VERSION "0.8.0"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.7.9_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.8.0_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.7.9.0"
+VIProductVersion "0.8.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"

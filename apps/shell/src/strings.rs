@@ -84,11 +84,19 @@ pub struct Strings {
     pub cpu: &'static str,
     pub memory: &'static str,
     pub storage: &'static str,
+    // Unidades largas del uptime; desde 0.8.0 el dashboard
+    // usa el formato compacto (d/h/min), quedan por si vuelven.
+    #[allow(dead_code)]
     pub day: &'static str,
+    #[allow(dead_code)]
     pub days: &'static str,
+    #[allow(dead_code)]
     pub hour: &'static str,
+    #[allow(dead_code)]
     pub hours: &'static str,
+    #[allow(dead_code)]
     pub minute: &'static str,
+    #[allow(dead_code)]
     pub minutes: &'static str,
 }
 
@@ -160,7 +168,7 @@ const EN: Strings = Strings {
     action_desktop: "Desktop widgets",
     action_desktop_desc: "Add, move and style the widgets on the desktop",
     unknown_artist: "Unknown artist",
-    up_for: "Since the last full restart:",
+    up_for: "Full restart:",
     cpu: "CPU",
     memory: "Memory",
     storage: "Storage",
@@ -240,7 +248,7 @@ const ES: Strings = Strings {
     action_desktop: "Widgets del escritorio",
     action_desktop_desc: "Añade, mueve y personaliza los widgets del escritorio",
     unknown_artist: "Artista desconocido",
-    up_for: "Desde el último reinicio completo:",
+    up_for: "Reinicio completo:",
     cpu: "CPU",
     memory: "Memoria",
     storage: "Disco",
@@ -320,7 +328,7 @@ const FR: Strings = Strings {
     action_desktop: "Widgets du bureau",
     action_desktop_desc: "Ajoutez, déplacez et personnalisez les widgets du bureau",
     unknown_artist: "Artiste inconnu",
-    up_for: "Depuis le dernier redémarrage complet :",
+    up_for: "Redémarrage complet :",
     cpu: "CPU",
     memory: "Mémoire",
     storage: "Disque",
@@ -400,7 +408,7 @@ const PT: Strings = Strings {
     action_desktop: "Widgets da área de trabalho",
     action_desktop_desc: "Adicione, mova e personalize os widgets da área de trabalho",
     unknown_artist: "Artista desconhecido",
-    up_for: "Desde a última reinicialização completa:",
+    up_for: "Reinicialização completa:",
     cpu: "CPU",
     memory: "Memória",
     storage: "Disco",
