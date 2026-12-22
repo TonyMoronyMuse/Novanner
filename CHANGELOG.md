@@ -6,6 +6,69 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.4] — Novanner by TonyMorony
+
+### Español
+
+- **La categoría expandida gana el clic en toda su
+  superficie**: con «Creatividad» auto-ocultable expandida
+  tapando la pestaña colapsada «Google» justo detrás, el
+  clic en el icono ArtCraft Launcher (fila superior,
+  centro) no lo abría: cada búsqueda de hit-testing filtraba
+  por su cuenta (asa/título, flecha, esquina) y en el cuerpo
+  de la expandida ella quedaba fuera del filtro, así que
+  ganaba el elemento tapado detrás. Ahora la expandida es
+  dueña del punto entero sobre todo lo que tapa (pestañas
+  colapsadas, widgets, iconos sueltos y otras cajas): clic
+  y doble clic abren sus iconos, el hover es solo de sus
+  iconos (la pestaña tapada no se expande ni se ilumina lo
+  de detrás, tampoco en los huecos de la caja), la rueda
+  desplaza la expandida o nada, y el menú contextual es el
+  de su título, su icono o ella misma. Su título sigue
+  arrastrándola y su flecha plegándola; al colapsar, todo
+  vuelve a la normalidad. Sin cambios en: una sola
+  expandida a la vez, orientación/dirección, columnas
+  exactas con todos los iconos, pestaña anclada sin
+  desplazamiento, arrastrar sin expandir, panel sin hueco
+  (0.8.3) y Configuración sin destello. Comprobado con un
+  test de hit-testing del caso exacto (icono de la
+  expandida sobre la pestaña tapada, en horizontal y en
+  vertical, con la flecha tapada bajo el icono).
+- Originales revisados sin novedades: Norbanner 0.2.23
+  (a369f39) y Bear Performance 0.5.3 (86b2f1d), sin
+  cambios. SmartScreen seguirá en rojo («Editor
+  desconocido») por la firma autofirmada.
+
+### English
+
+- **The expanded category wins the click over its whole
+  surface**: with the auto-hide "Creativity" box expanded
+  over the collapsed "Google" tab right behind it, clicking
+  the ArtCraft Launcher icon (top row, centre) did not open
+  it: each hit-test search filtered on its own (title
+  handle, fold arrow, corner) and in the expanded box's body
+  the box itself fell outside the filter, so the covered
+  element behind won the point. The expanded box now owns
+  the whole point over everything it covers (collapsed tabs,
+  widgets, loose icons and other boxes): click and double
+  click open its icons, hover belongs to its icons only
+  (the covered tab does not expand and nothing behind lights
+  up, not even in the box's gaps), the wheel scrolls the
+  expanded box or nothing, and the context menu is its
+  title's, its icon's or its own. Its title still drags it
+  and its arrow still folds it; on collapse everything is
+  back to normal. Unchanged: one expanded box at a time,
+  orientation/direction, exact columns with every icon,
+  anchored tab with no shift, dragging without expanding,
+  the gapless panel (0.8.3) and flash-free Settings.
+  Checked with a hit-testing test of the exact case
+  (expanded icon over the covered tab, horizontal and
+  vertical, with the covered arrow under the icon).
+- Upstreams checked with nothing new: Norbanner 0.2.23
+  (a369f39) and Bear Performance 0.5.3 (86b2f1d),
+  unchanged. SmartScreen will still show red ("Unknown
+  publisher") for the self-signed signature.
+
 ## [0.8.3] — Novanner by TonyMorony
 
 ### Español

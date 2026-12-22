@@ -15,7 +15,11 @@ use windows::Win32::{
     },
 };
 
-use super::{App, Work, wake};
+use super::{
+    App, Work,
+    desk_icons::{caja_ganadora, en_overlay, icono_ganador},
+    wake,
+};
 
 use crate::{
     actions::{Action, Desk},
@@ -25,7 +29,7 @@ use crate::{
     screen::BarDrop,
     strings::{self, word},
     tokens::Tokens,
-    ui::{HitKind, Ui},
+    ui::{Hit, HitKind, Ui},
 };
 
 /// Balances a successful COM apartment initialization on this worker thread.
@@ -37,6 +41,23 @@ impl Drop for ComApartment {
         unsafe {
             windows::Win32::System::Com::CoUninitialize();
         }
+    }
+}
+
+/// 0.8.4: las regiones de clic que pueden ganar el punto
+/// `at`: dentro de la categoría expandida overlay, solo las
+/// dibujadas encima de ella (barra e inspector de edición);
+/// los botones de los widgets que tapa quedan fuera. Fuera de
+/// la expandida, todas, como siempre.
+fn hits_visibles(desk: &DesktopLayer, at: (f32, f32)) -> &[Hit] {
+    let overlay = desk
+        .overlay_fence
+        .as_ref()
+        .map(|(key, r)| (key.as_str(), *r));
+    if en_overlay(overlay, at) {
+        &desk.hits[desk.hits_sobre_overlay.min(desk.hits.len())..]
+    } else {
+        &desk.hits
     }
 }
 
@@ -928,6 +949,7 @@ impl App {
             };
             let mut hits = Vec::new();
             let mut placed = Vec::new();
+            let mut hits_sobre_overlay = 0usize;
             let config = &self.config;
             let state = &self.state;
             let view = DeskView {
@@ -961,7 +983,7 @@ impl App {
                     now,
                     layer: palette.surface_container,
                 };
-                placed = widgets::draw(
+                (placed, hits_sobre_overlay) = widgets::draw(
                     &mut ui,
                     bounds,
                     &config.desktop.widgets,
@@ -995,8 +1017,9 @@ impl App {
             });
             desk.icons = icons
                 .iter()
-                .map(|icon| (icon.id.clone(), icon.rect))
+                .map(|icon| (icon.id.clone(), icon.rect, icon.overlay))
                 .collect();
+            desk.hits_sobre_overlay = hits_sobre_overlay;
             desk.fences = fences
                 .iter()
                 .map(|fence| (fence.key.to_string(), fence.rect))
@@ -1209,8 +1232,13 @@ impl App {
                 && desk
                     .icons
                     .iter()
-                    .chain(&desk.fences)
-                    .any(|(_, r)| regions.iter().any(|region| widgets::rects_overlap(r, region)));
+                    .map(|(_, r, _)| r)
+                    .chain(desk.fences.iter().map(|(_, r)| r))
+                    .any(|r| {
+                        regions
+                            .iter()
+                            .any(|region| widgets::rects_overlap(r, region))
+                    });
             (
                 bounds,
                 desk.scale,
@@ -1381,36 +1409,33 @@ impl App {
             let inside =
                 point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom;
             let logical = inside.then(|| desk.to_logical(point.x - r.left, point.y - r.top));
-            let before = desk.pointer.and_then(|(x, y)| {
-                desk.hits
+            // 0.8.4: el hover también es de la expandida en
+            // toda su superficie: ni botones de widget ni
+            // pestañas tapadas detrás cuentan como «bajo el
+            // puntero» (no se iluminan ni se expanden).
+            let overlay = desk
+                .overlay_fence
+                .as_ref()
+                .map(|(key, r)| (key.as_str(), *r));
+            let hit_en = |at: (f32, f32)| {
+                hits_visibles(desk, at)
                     .iter()
                     .rev()
-                    .find(|h| h.rect.contains(x, y))
+                    .find(|h| h.rect.contains(at.0, at.1))
                     .map(|h| h.rect)
-            });
-            let after = logical.and_then(|(x, y)| {
-                desk.hits
-                    .iter()
-                    .rev()
-                    .find(|h| h.rect.contains(x, y))
-                    .map(|h| h.rect)
-            });
+            };
+            let before = desk.pointer.and_then(hit_en);
+            let after = logical.and_then(hit_en);
             // Entering or leaving a box redraws it too: an auto-hidden box
             // expands while the pointer is over it and rolls up when it
             // leaves.
-            let fence_before = desk.pointer.and_then(|(x, y)| {
-                desk.fences
-                    .iter()
-                    .rev()
-                    .find(|(_, r)| r.contains(x, y))
-                    .map(|(key, _)| key.clone())
+            let fence_before = desk.pointer.and_then(|at| {
+                caja_ganadora(&desk.fences, overlay, at, |_, r| r.contains(at.0, at.1))
+                    .map(|(key, _)| key)
             });
-            let fence_after = logical.and_then(|(x, y)| {
-                desk.fences
-                    .iter()
-                    .rev()
-                    .find(|(_, r)| r.contains(x, y))
-                    .map(|(key, _)| key.clone())
+            let fence_after = logical.and_then(|at| {
+                caja_ganadora(&desk.fences, overlay, at, |_, r| r.contains(at.0, at.1))
+                    .map(|(key, _)| key)
             });
             if before != after || fence_before != fence_after {
                 desk.dirty = true;
@@ -1424,18 +1449,19 @@ impl App {
             .then(|| {
                 self.desks.iter().find_map(|desk| {
                     let (x, y) = desk.pointer?;
-                    let in_overlay = desk
+                    let overlay = desk
                         .overlay_fence
                         .as_ref()
-                        .is_some_and(|(_, r)| r.contains(x, y));
-                    if !in_overlay && desk.placed.iter().any(|(_, r)| r.contains(x, y)) {
+                        .map(|(key, r)| (key.as_str(), *r));
+                    if !en_overlay(overlay, (x, y))
+                        && desk.placed.iter().any(|(_, r)| r.contains(x, y))
+                    {
                         return None;
                     }
-                    desk.icons
-                        .iter()
-                        .rev()
-                        .find(|(_, r)| r.contains(x, y))
-                        .map(|(id, _)| id.clone())
+                    // 0.8.4: dentro de la expandida, el hover es
+                    // solo de sus iconos; en un hueco suyo no se
+                    // ilumina el icono tapado detrás.
+                    icono_ganador(&desk.icons, overlay, (x, y), &[]).map(|(id, _)| id)
                 })
             })
             .flatten();
@@ -1447,9 +1473,19 @@ impl App {
         }
     }
 
-    fn desk_action_at(&self, i: usize, x: f32, y: f32) -> Option<Action> {
+    /// 0.8.4: la categoría expandida overlay de la capa `i`,
+    /// si la hay, como la quieren los hit-tests.
+    fn overlay_de(&self, i: usize) -> Option<(&str, Rect)> {
         self.desks[i]
-            .hits
+            .overlay_fence
+            .as_ref()
+            .map(|(key, r)| (key.as_str(), *r))
+    }
+
+    fn desk_action_at(&self, i: usize, x: f32, y: f32) -> Option<Action> {
+        // 0.8.4: un botón de widget tapado por la expandida no
+        // gana ni la pulsación ni la suelta dentro de ella.
+        hits_visibles(&self.desks[i], (x, y))
             .iter()
             .rev()
             .find(|h| h.rect.contains(x, y))
@@ -1461,20 +1497,17 @@ impl App {
 
     pub(super) fn desk_mouse_move(&mut self, i: usize, x: i32, y: i32) {
         let (lx, ly) = self.desks[i].to_logical(x, y);
-        let fence_before = self.desks[i].pointer.and_then(|(px, py)| {
-            self.desks[i]
-                .fences
-                .iter()
-                .rev()
-                .find(|(_, r)| r.contains(px, py))
-                .map(|(key, _)| key.clone())
+        let overlay = self.overlay_de(i);
+        let fence_before = self.desks[i].pointer.and_then(|at| {
+            caja_ganadora(&self.desks[i].fences, overlay, at, |_, r| {
+                r.contains(at.0, at.1)
+            })
+            .map(|(key, _)| key)
         });
-        let fence_after = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly))
-            .map(|(key, _)| key.clone());
+        let fence_after = caja_ganadora(&self.desks[i].fences, overlay, (lx, ly), |_, r| {
+            r.contains(lx, ly)
+        })
+        .map(|(key, _)| key);
         if fence_before != fence_after {
             self.desks[i].dirty = true;
         }
@@ -1641,32 +1674,33 @@ impl App {
         if self.press_fence_arrow(i, (lx, ly)) {
             return;
         }
-        // 0.7.8: la categoría auto-ocultable expandida es overlay
-        // encima de los widgets: el clic dentro es suyo (título,
-        // icono o nada), nunca del widget que tapa.
-        if !self.desk_editing
-            && self.desks[i]
-                .overlay_fence
-                .as_ref()
-                .is_some_and(|(_, r)| r.contains(lx, ly))
-        {
+        // 0.7.8/0.8.4: la categoría auto-ocultable expandida es
+        // overlay encima de todo lo que tapa (widgets, pestañas
+        // colapsadas, iconos sueltos, otras cajas): el clic
+        // dentro es suyo en TODA su superficie (su título, sus
+        // iconos o nada), nunca de lo tapado detrás. El asa y
+        // la flecha ya solo miran la suya (`press_fence` /
+        // `press_fence_arrow`) y el icono sale de
+        // `icono_ganador`, que dentro solo cuenta los suyos:
+        // el caso ArtCraft sobre la pestaña «Google» tapada.
+        // Clonada: `press_fence`/`press_icon` toman `&mut self`.
+        let overlay_owned = self.desks[i].overlay_fence.clone();
+        let overlay = overlay_owned
+            .as_ref()
+            .map(|(key, r)| (key.as_str(), *r));
+        let dentro_overlay = en_overlay(overlay, (lx, ly));
+        if !self.desk_editing && dentro_overlay {
             if self.press_fence(i, (lx, ly)) {
                 return;
             }
-            let icon = self.desks[i]
-                .icons
-                .iter()
-                .rev()
-                .find(|(_, r)| r.contains(lx, ly))
-                .map(|(id, _)| id.clone());
-            if let Some(id) = icon {
+            if let Some((id, _)) = icono_ganador(&self.desks[i].icons, overlay, (lx, ly), &[]) {
                 self.press_icon(i, id, (lx, ly));
             }
             return;
         }
         // On the inspector's colours: picked from the press on.
-        let colour = self.desks[i]
-            .hits
+        // (0.8.4: solo regiones dibujadas sobre la expandida.)
+        let colour = hits_visibles(&self.desks[i], (lx, ly))
             .iter()
             .rev()
             .find(|h| h.rect.contains(lx, ly) && !matches!(h.kind, HitKind::Scroll(_)))
@@ -1695,6 +1729,7 @@ impl App {
             // On a widget, the press may still become a drag that moves it
             // (a click opens the player; dragging the player moves it).
             if !self.desk_editing
+                && !dentro_overlay
                 && let Some((widget, r)) = self.desks[i]
                     .placed
                     .iter()
@@ -1711,6 +1746,13 @@ impl App {
                     moved: false,
                 });
             }
+            return;
+        }
+        // 0.8.4: editando, la expandida también tapa: tras la
+        // barra y el inspector (dibujados encima de ella), el
+        // clic dentro se lo queda ella y no arrastra ni enfoca
+        // el widget tapado detrás.
+        if dentro_overlay {
             return;
         }
         if !self.desk_editing {
@@ -1736,12 +1778,8 @@ impl App {
             if self.press_fence(i, (lx, ly)) {
                 return;
             }
-            let icon = self.desks[i]
-                .icons
-                .iter()
-                .rev()
-                .find(|(_, r)| r.contains(lx, ly))
-                .map(|(id, _)| id.clone());
+            let icon =
+                icono_ganador(&self.desks[i].icons, overlay, (lx, ly), &[]).map(|(id, _)| id);
             match icon {
                 Some(id) => self.press_icon(i, id, (lx, ly)),
                 None => self.press_empty(i, (lx, ly)),
@@ -1860,13 +1898,12 @@ impl App {
     pub(super) fn desk_scroll(&mut self, i: usize, x: i32, y: i32, delta: i32) {
         let rect = self.desks[i].rect;
         let (lx, ly) = self.desks[i].to_logical(x - rect.left, y - rect.top);
-        let Some((key, _)) = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly))
-            .cloned()
-        else {
+        // 0.8.4: la rueda dentro de la expandida es suya (o de
+        // nadie si no desborda); nunca desplaza la caja tapada.
+        let overlay = self.overlay_de(i);
+        let Some((key, _)) = caja_ganadora(&self.desks[i].fences, overlay, (lx, ly), |_, r| {
+            r.contains(lx, ly)
+        }) else {
             return;
         };
         // 0.8.1: la rueda mueve el eje que desborda (ya no la
@@ -1906,12 +1943,13 @@ impl App {
     /// the pointer, or the desktop's own.
     fn desk_menu(&mut self, i: usize, lx: f32, ly: f32, x: i32, y: i32) {
         let at = (self.desks[i].rect.left + x, self.desks[i].rect.top + y);
-        // 0.7.8: la categoría expandida overlay gana el clic
-        // derecho a los widgets que tapa.
-        let in_overlay = self.desks[i]
-            .overlay_fence
-            .as_ref()
-            .is_some_and(|(_, r)| r.contains(lx, ly));
+        // 0.7.8/0.8.4: la categoría expandida overlay gana el
+        // clic derecho a todo lo que tapa en toda su
+        // superficie: widgets, títulos de pestañas tapadas e
+        // iconos de detrás quedan fuera; dentro solo cuentan
+        // su título, sus iconos y ella misma.
+        let overlay = self.overlay_de(i);
+        let in_overlay = en_overlay(overlay, (lx, ly));
         let widget = (!in_overlay)
             .then(|| {
                 self.desks[i]
@@ -1927,21 +1965,14 @@ impl App {
         }
         // Fork ft TonyMorony: a right-click on a box's title is the
         // box's menu (rename lives there), never an icon's.
-        let fence_title = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly) && ly < r.y + 40.0)
-            .map(|(key, _)| key.clone());
+        let fence_title = caja_ganadora(&self.desks[i].fences, overlay, (lx, ly), |_, r| {
+            r.contains(lx, ly) && ly < r.y + 40.0
+        })
+        .map(|(key, _)| key);
         if let Some(key) = fence_title {
             return self.fence_menu(i, &key, at);
         }
-        let icon = self.desks[i]
-            .icons
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly))
-            .map(|(id, _)| id.clone());
+        let icon = icono_ganador(&self.desks[i].icons, overlay, (lx, ly), &[]).map(|(id, _)| id);
         if let Some(id) = icon {
             if !self.desk_selected.contains(&id) {
                 self.desk_selected = vec![id];
@@ -1949,12 +1980,10 @@ impl App {
             }
             return self.icon_menu(i, at);
         }
-        let fence = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(lx, ly))
-            .map(|(key, _)| key.clone());
+        let fence = caja_ganadora(&self.desks[i].fences, overlay, (lx, ly), |_, r| {
+            r.contains(lx, ly)
+        })
+        .map(|(key, _)| key);
         if let Some(key) = fence {
             return self.fence_menu(i, &key, at);
         }
@@ -2963,8 +2992,10 @@ impl App {
         let desk = &self.desks[i];
         // Wheel coordinates are screen coordinates.
         let (lx, ly) = desk.to_logical(x - desk.rect.left, y - desk.rect.top);
-        let target = desk
-            .hits
+        // 0.8.4: la rueda sobre la expandida no desplaza las
+        // notas ni listas tapadas detrás (la suya la mueve
+        // `desk_scroll`); solo cuentan regiones sobre ella.
+        let target = hits_visibles(desk, (lx, ly))
             .iter()
             .rev()
             .find(|h| h.rect.contains(lx, ly) && matches!(h.kind, HitKind::Scroll(_)))

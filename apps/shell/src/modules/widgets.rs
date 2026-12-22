@@ -331,14 +331,17 @@ fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
 }
 
 /// Draws every widget of this screen and, while editing, the grid, the
-/// handles and the toolbar. Returns where each widget went.
+/// handles and the toolbar. Returns where each widget went and, since
+/// 0.8.4, the index into `ui.hits` from which hit regions were drawn
+/// above the expanded overlay category box (editing toolbar and
+/// inspector): inside the overlay, only those may win the point.
 pub fn draw(
     ui: &mut Ui,
     bounds: Rect,
     widgets: &[Widget],
     view: DeskView,
     extras: DeskExtras,
-) -> Vec<(usize, Rect)> {
+) -> (Vec<(usize, Rect)>, usize) {
     let mut placed = Vec::new();
     let safe = safe_area(ui.config, ui.t, bounds);
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
@@ -509,6 +512,10 @@ pub fn draw(
             desk_icon(ui, icon, icon.rect, amount(&icon.id));
         }
     }
+    // 0.8.4: everything hit-tested from here on (editing toolbar
+    // and inspector) is drawn above the overlay box; every hit
+    // before it is under it and must not win a point inside it.
+    let hits_sobre_overlay = ui.hits.len();
     if view.editing {
         let bar = toolbar(ui, bounds, safe, view.screen, extras.plugins);
         if let Some(focus) = view.focus
@@ -520,7 +527,7 @@ pub fn draw(
             super::inspector::draw(ui, bounds, area, focus, widget, at, view);
         }
     }
-    placed
+    (placed, hits_sobre_overlay)
 }
 
 /// Draws one widget in `r`, turned in depth if it is. Returns where its

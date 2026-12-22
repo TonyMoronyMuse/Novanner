@@ -89,14 +89,22 @@ pub struct DesktopLayer {
     pub hits: Vec<Hit>,
     /// Where each widget was drawn: its index and rectangle.
     pub placed: Vec<(usize, Rect)>,
-    /// Where each desktop item was drawn: its id and rectangle.
-    pub icons: Vec<(String, Rect)>,
+    /// Where each desktop item was drawn: its id, rectangle and
+    /// whether it belongs to the expanded overlay box (0.8.4:
+    /// only those icons can win a point inside the overlay;
+    /// loose icons and other boxes' icons under it are covered).
+    pub icons: Vec<(String, Rect, bool)>,
     /// Where each category box was drawn: its category and rectangle.
     pub fences: Vec<(String, Rect)>,
     /// 0.7.8: the auto-hide category box expanded as an overlay
     /// this frame (above the widgets), if any: it wins presses and
     /// right-clicks over whatever it covers.
     pub overlay_fence: Option<(String, Rect)>,
+    /// 0.8.4: index into `hits` from which the hit regions were
+    /// drawn ABOVE the overlay box (the editing toolbar and
+    /// inspector). A point inside the overlay only sees those;
+    /// widget buttons under the overlay never win it.
+    pub hits_sobre_overlay: usize,
     /// 0.8.1: each category box's collapsed tab rectangle
     /// (its anchor in the layout), expanded or not: dragging
     /// an auto-hide box moves it as this tab.
@@ -176,6 +184,7 @@ impl DesktopLayer {
             icons: Vec::new(),
             fences: Vec::new(),
             overlay_fence: None,
+            hits_sobre_overlay: 0,
             fence_tabs: Vec::new(),
             fence_scroll_axes: Vec::new(),
             under_glass: Vec::new(),

@@ -73,6 +73,68 @@ fn ctrl_held() -> bool {
     unsafe { GetKeyState(i32::from(VK_CONTROL.0)) < 0 }
 }
 
+/// 0.8.4: si el punto cae dentro de la categoría expandida
+/// overlay. Todo lo que esa caja tapa (pestañas colapsadas,
+/// widgets, iconos sueltos, otras cajas) pierde el punto
+/// entero: clic, doble clic, hover, rueda y menú contextual
+/// son de la expandida en TODA su superficie, no solo donde
+/// no hay nada detrás. Antes cada búsqueda filtraba por su
+/// cuenta (título, flecha, esquina…) y la expandida quedaba
+/// fuera del filtro en su cuerpo, así que ganaba el elemento
+/// tapado: el icono ArtCraft de «Creatividad» expandida no
+/// abría porque el punto caía sobre la pestaña «Google»
+/// tapada detrás y su asa/flecha se quedaba el clic.
+pub(super) fn en_overlay(overlay: Option<(&str, Rect)>, at: (f32, f32)) -> bool {
+    overlay.is_some_and(|(_, r)| r.contains(at.0, at.1))
+}
+
+/// 0.8.4: la caja que gana el punto `at` entre las dibujadas
+/// (`fences`, en orden de dibujo: la overlay va la última) que
+/// además cumplen `acepta` (contener el punto y ser título,
+/// flecha, esquina…; la flecha puede sobresalir unos píxeles
+/// de su pestaña, por eso contener lo decide `acepta`).
+/// Dentro de la expandida solo puede ganar ella misma, aunque
+/// el filtro la excluya y una tapada sí lo cumpla.
+pub(super) fn caja_ganadora(
+    fences: &[(String, Rect)],
+    overlay: Option<(&str, Rect)>,
+    at: (f32, f32),
+    acepta: impl Fn(&str, Rect) -> bool,
+) -> Option<(String, Rect)> {
+    let dentro = en_overlay(overlay, at);
+    fences
+        .iter()
+        .rev()
+        .find(|(key, r)| {
+            (!dentro || overlay.map(|(k, _)| k) == Some(key.as_str())) && acepta(key, *r)
+        })
+        .cloned()
+}
+
+/// 0.8.4: el icono que gana el punto `at` entre los dibujados
+/// (`icons`: id, rect y si es de la caja expandida overlay).
+/// Dentro de la expandida solo cuentan sus iconos: un icono
+/// suelto u otra caja tapados detrás no reciben clic, hover ni
+/// menú aunque el punto caiga en un hueco de la expandida.
+/// Fuera, el último dibujado que contiene el punto, como
+/// siempre. `excluir` son los iconos arrastrados (nunca son
+/// su propio destino).
+pub(super) fn icono_ganador(
+    icons: &[(String, Rect, bool)],
+    overlay: Option<(&str, Rect)>,
+    at: (f32, f32),
+    excluir: &[String],
+) -> Option<(String, Rect)> {
+    let dentro = en_overlay(overlay, at);
+    icons
+        .iter()
+        .rev()
+        .find(|(id, r, es_overlay)| {
+            r.contains(at.0, at.1) && (!dentro || *es_overlay) && !excluir.contains(id)
+        })
+        .map(|(id, r, _)| (id.clone(), *r))
+}
+
 impl App {
     fn grouped(&self) -> bool {
         self.config.desktop.arrange == "categories"
@@ -550,13 +612,16 @@ impl App {
         let size = self.config.desktop.icon_size_px();
         let scale = widgets::category_scale(size);
         let hit_scale = widgets::category_hit_scale(size);
-        let Some((key, _)) = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| widgets::fence_arrow_rect(*r, scale, hit_scale).contains(at.0, at.1))
-            .cloned()
-        else {
+        // 0.8.4: dentro de la expandida solo su flecha cuenta;
+        // la flecha de una pestaña tapada detrás no roba el clic
+        // de un icono de la expandida que cae sobre ella.
+        let overlay = self.desks[i]
+            .overlay_fence
+            .as_ref()
+            .map(|(key, r)| (key.as_str(), *r));
+        let Some((key, _)) = caja_ganadora(&self.desks[i].fences, overlay, at, |_, r| {
+            widgets::fence_arrow_rect(r, scale, hit_scale).contains(at.0, at.1)
+        }) else {
             return false;
         };
         self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
@@ -570,21 +635,23 @@ impl App {
         let scale = widgets::category_scale(size);
         let hit_scale = widgets::category_hit_scale(size);
         let fence_head = FENCE_HEAD * scale;
-        let Some((key, rect)) = self.desks[i]
-            .fences
-            .iter()
-            .rev()
-            .find(|(_, r)| {
-                r.contains(at.0, at.1)
-                    && (at.1 < r.y + fence_head
-                        // 0.8.0: toda la pestaña vertical es el
-                        // asa que mueve la caja.
-                        || widgets::fence_es_pestana_vertical(*r, scale)
-                        || (at.0 > r.right() - 22.0 * hit_scale
-                            && at.1 > r.bottom() - 22.0 * hit_scale))
-            })
-            .cloned()
-        else {
+        // 0.8.4: dentro de la expandida, el asa es solo la suya
+        // (su título); el título o la tira vertical de una
+        // pestaña tapada detrás ya no agarran el clic que cae
+        // en el cuerpo de la expandida (el caso ArtCraft/Google).
+        let overlay = self.desks[i]
+            .overlay_fence
+            .as_ref()
+            .map(|(key, r)| (key.as_str(), *r));
+        let Some((key, rect)) = caja_ganadora(&self.desks[i].fences, overlay, at, |_, r| {
+            r.contains(at.0, at.1)
+                && (at.1 < r.y + fence_head
+                    // 0.8.0: toda la pestaña vertical es el
+                    // asa que mueve la caja.
+                    || widgets::fence_es_pestana_vertical(r, scale)
+                    || (at.0 > r.right() - 22.0 * hit_scale
+                        && at.1 > r.bottom() - 22.0 * hit_scale))
+        }) else {
             return false;
         };
         // The corner sizes it; the arrow of the title folds it.
@@ -744,12 +811,16 @@ impl App {
             return (Vec::new(), vec![r], None, fade);
         }
         if self.grouped() {
-            let fence = self.desks[i]
-                .fences
-                .iter()
-                .rev()
-                .find(|(_, r)| r.contains(pointer.0, pointer.1))
-                .map(|(key, _)| key.clone());
+            // 0.8.4: soltar sobre la expandida es soltar en
+            // ella, nunca en la pestaña tapada detrás.
+            let overlay = self.desks[i]
+                .overlay_fence
+                .as_ref()
+                .map(|(key, r)| (key.as_str(), *r));
+            let fence = caja_ganadora(&self.desks[i].fences, overlay, pointer, |_, r| {
+                r.contains(pointer.0, pointer.1)
+            })
+            .map(|(key, _)| key);
             return (Vec::new(), Vec::new(), fence, fade);
         }
         let work = self.icon_area(&self.desks[i]);
@@ -762,7 +833,7 @@ impl App {
             .map(|b| !b)
             .collect();
         let icons = &self.desks[i].icons;
-        for (id, r) in icons {
+        for (id, r, _) in icons {
             let (c, row) = cell_of_rect(work, cell, r);
             if !drag.ids.contains(id) && c < i64::from(cols) && row < i64::from(rows) {
                 free[(c as u32 * rows + row as u32) as usize] = false;
@@ -774,13 +845,13 @@ impl App {
             .collect();
         let anchor = icons
             .iter()
-            .find(|(id, _)| *id == drag.anchor)
-            .map(|(_, r)| cell_of_rect(work, cell, r));
+            .find(|(id, _, _)| *id == drag.anchor)
+            .map(|(_, r, _)| cell_of_rect(work, cell, r));
         let mut targets = Vec::new();
         if let Some(anchor) = anchor {
             let at = cell_at_point(work, cell, pointer, cols, rows);
             let delta = (at.0 - anchor.0, at.1 - anchor.1);
-            for (id, r) in icons {
+            for (id, r, _) in icons {
                 if drag.ids.contains(id) {
                     let (c, row) = cell_of_rect(work, cell, r);
                     let c = (c + delta.0).clamp(0, i64::from(cols) - 1) as u32;
@@ -997,8 +1068,13 @@ impl App {
         self.desk_band = Some((layer, from, at, before.clone()));
         let band = band_rect(from, at);
         let mut chosen = before;
-        for (id, r) in &self.desks[i].icons {
-            let touches = r.x < band.right()
+        // 0.8.4: el rectángulo no selecciona iconos tapados por
+        // la categoría expandida (no se ven); los suyos sí.
+        let overlay_rect = self.desks[i].overlay_fence.as_ref().map(|(_, r)| *r);
+        for (id, r, es_overlay) in &self.desks[i].icons {
+            let tapado = !es_overlay && overlay_rect.is_some_and(|o| widgets::rects_overlap(r, &o));
+            let touches = !tapado
+                && r.x < band.right()
                 && r.right() > band.x
                 && r.y < band.bottom()
                 && r.bottom() > band.y;
@@ -1046,17 +1122,19 @@ impl App {
     /// The folder at `at` on layer `i` that the dragged items `ids` can go
     /// into: where it is drawn and its path. Never one of them.
     fn under(&self, i: usize, ids: &[String], at: (f32, f32)) -> Option<(Rect, DropInto)> {
-        let (id, r) = self.desks[i]
-            .icons
-            .iter()
-            .rev()
-            .find(|(id, r)| r.contains(at.0, at.1) && !ids.contains(id))?;
-        let item = self.desk_items.iter().find(|item| item.id == *id)?;
+        // 0.8.4: dentro de la expandida solo sus iconos son
+        // destino; una carpeta tapada detrás no recibe el drop.
+        let overlay = self.desks[i]
+            .overlay_fence
+            .as_ref()
+            .map(|(key, r)| (key.as_str(), *r));
+        let (id, r) = icono_ganador(&self.desks[i].icons, overlay, at, ids)?;
+        let item = self.desk_items.iter().find(|item| item.id == id)?;
         if self.files_of(ids).is_empty() {
             return None;
         }
         if item.id == desktop_items::RECYCLE_BIN {
-            return Some((*r, DropInto::Bin));
+            return Some((r, DropInto::Bin));
         }
         if item.kind != desktop_items::Kind::Folder {
             return None;
@@ -1067,7 +1145,7 @@ impl App {
         } else {
             PathBuf::from(&item.target)
         };
-        Some((*r, DropInto::Folder(folder)))
+        Some((r, DropInto::Folder(folder)))
     }
 
     /// The files and folders among these items (the Recycle Bin is none).
@@ -1161,12 +1239,15 @@ impl App {
             return self.put_into(&drag.ids, place);
         }
         if self.grouped() {
-            let fence = self.desks[i]
-                .fences
-                .iter()
-                .rev()
-                .find(|(_, r)| r.contains(at.0, at.1))
-                .map(|(key, _)| key.clone());
+            // 0.8.4: como en drop_places, la expandida gana.
+            let overlay = self.desks[i]
+                .overlay_fence
+                .as_ref()
+                .map(|(key, r)| (key.as_str(), *r));
+            let fence = caja_ganadora(&self.desks[i].fences, overlay, at, |_, r| {
+                r.contains(at.0, at.1)
+            })
+            .map(|(key, _)| key);
             if let Some(key) = fence {
                 self.set_category(&drag.ids, Some(&key));
             }
@@ -1176,11 +1257,11 @@ impl App {
         let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
         let cols = (work.w / cell.0).floor().max(1.0) as u32;
         let rows = (work.h / cell.1).floor().max(1.0) as u32;
-        let current: Vec<(String, Rect)> = self.desks[i].icons.clone();
+        let current: Vec<(String, Rect, bool)> = self.desks[i].icons.clone();
         let Some(anchor) = current
             .iter()
-            .find(|(id, _)| *id == drag.anchor)
-            .map(|(_, r)| cell_of_rect(work, cell, r))
+            .find(|(id, _, _)| *id == drag.anchor)
+            .map(|(_, r, _)| cell_of_rect(work, cell, r))
         else {
             return;
         };
@@ -1193,7 +1274,7 @@ impl App {
             .map(|b| !b)
             .collect();
         let index = |c: i64, r: i64| (c as u32 * rows + r as u32) as usize;
-        for (id, r) in &current {
+        for (id, r, _) in &current {
             if !drag.ids.contains(id) {
                 let (c, r) = cell_of_rect(work, cell, r);
                 if c < i64::from(cols) && r < i64::from(rows) {
@@ -1203,11 +1284,11 @@ impl App {
         }
         let mut moving: Vec<(String, (i64, i64))> = current
             .iter()
-            .filter(|(id, _)| drag.ids.contains(id))
-            .map(|(id, r)| (id.clone(), cell_of_rect(work, cell, r)))
+            .filter(|(id, _, _)| drag.ids.contains(id))
+            .map(|(id, r, _)| (id.clone(), cell_of_rect(work, cell, r)))
             .collect();
         moving.sort_by_key(|(_, (c, r))| (*c, *r));
-        for (id, r) in &current {
+        for (id, r, _) in &current {
             let (c, row) = cell_of_rect(work, cell, r);
             self.config
                 .desktop
@@ -1702,6 +1783,123 @@ mod tests {
         assert_eq!(
             fence_rolled_overlay(false, false, true, true),
             (false, false)
+        );
+    }
+
+    #[test]
+    fn expandida_overlay_gana_todo_el_punto_que_tapa() {
+        // 0.8.4, el caso exacto de Tony (capturas 2026-12-22):
+        // «Creatividad» auto-ocultable expandida (10 iconos)
+        // dibujada encima tapando la pestaña colapsada «Google»
+        // justo detrás; el clic en ArtCraft Launcher (fila
+        // superior, centro) no lo abría porque el hit-testing
+        // lo ganaba la pestaña tapada. Todas las rutas (clic y
+        // doble clic vía icono, asa/flecha, hover, rueda y menú
+        // vía caja/icono) resuelven con estas dos funciones.
+        let creatividad = Rect::new(100.0, 50.0, 360.0, 320.0);
+        let overlay = Some(("creativity", creatividad));
+        // Pestaña horizontal de Google detrás: su franja de
+        // título (asa) pasa justo bajo ArtCraft.
+        let google_tab = Rect::new(100.0, 104.0, 560.0, 38.0);
+        let fences = vec![
+            ("google".to_string(), google_tab),
+            ("creativity".to_string(), creatividad),
+        ];
+        let artcraft = Rect::new(220.0, 96.0, 80.0, 92.0);
+        let icons = vec![
+            // Icono suelto y de otra caja, tapados tras ArtCraft.
+            ("suelto".to_string(), artcraft, false),
+            ("de-otra-caja".to_string(), artcraft, false),
+            ("artcraft".to_string(), artcraft, true),
+            // Hueco de la expandida con un suelto tapado detrás.
+            (
+                "suelto-en-hueco".to_string(),
+                Rect::new(120.0, 300.0, 80.0, 92.0),
+                false,
+            ),
+        ];
+        let punto = (260.0, 130.0);
+        // El icono de la expandida gana el clic (y el doble
+        // clic, que abre el ancla de ese mismo press).
+        assert_eq!(
+            icono_ganador(&icons, overlay, punto, &[]).map(|(id, _)| id),
+            Some("artcraft".to_string())
+        );
+        // El asa de la pestaña tapada NO agarra el punto: en el
+        // cuerpo de la expandida no hay asa que gane y el press
+        // cae al icono. (Acepta = el de `press_fence`.)
+        let asa = |_: &str, r: Rect| {
+            r.contains(punto.0, punto.1)
+                && (punto.1 < r.y + 38.0 || widgets::fence_es_pestana_vertical(r, 1.0))
+        };
+        assert_eq!(caja_ganadora(&fences, overlay, punto, asa), None);
+        // Igual con Google como pestaña vertical (toda la tira
+        // es asa) tapada tras el icono.
+        let fences_vertical = vec![
+            ("google".to_string(), Rect::new(241.0, 50.0, 38.0, 240.0)),
+            ("creativity".to_string(), creatividad),
+        ];
+        assert_eq!(caja_ganadora(&fences_vertical, overlay, punto, asa), None);
+        // Y con la flecha de la tapada justo bajo el icono: no
+        // se pliega Google, gana ArtCraft.
+        let fences_flecha = vec![
+            ("google".to_string(), Rect::new(60.0, 104.0, 244.0, 38.0)),
+            ("creativity".to_string(), creatividad),
+        ];
+        let flecha =
+            |_: &str, r: Rect| widgets::fence_arrow_rect(r, 1.0, 1.0).contains(punto.0, punto.1);
+        assert_eq!(caja_ganadora(&fences_flecha, overlay, punto, flecha), None);
+        // Hueco de la expandida sobre un suelto tapado: ni
+        // icono ni asa de detrás; la caja ganadora (rueda,
+        // menú, drop) es la expandida en toda su superficie.
+        let hueco = (150.0, 330.0);
+        assert_eq!(icono_ganador(&icons, overlay, hueco, &[]), None);
+        assert_eq!(
+            caja_ganadora(&fences, overlay, hueco, |_, r| r.contains(hueco.0, hueco.1))
+                .map(|(key, _)| key),
+            Some("creativity".to_string())
+        );
+        // Su propio título y su flecha siguen siendo suyos:
+        // arrastrarla y plegarla no se rompen.
+        let titulo = (200.0, 65.0);
+        assert_eq!(
+            caja_ganadora(&fences, overlay, titulo, |_, r| {
+                r.contains(titulo.0, titulo.1) && titulo.1 < r.y + 38.0
+            })
+            .map(|(key, _)| key),
+            Some("creativity".to_string())
+        );
+        let su_flecha = (430.0, 65.0);
+        assert_eq!(
+            caja_ganadora(&fences, overlay, su_flecha, |_, r| {
+                widgets::fence_arrow_rect(r, 1.0, 1.0).contains(su_flecha.0, su_flecha.1)
+            })
+            .map(|(key, _)| key),
+            Some("creativity".to_string())
+        );
+        // Fuera de la expandida, la parte visible de Google
+        // vuelve a ganar su punto (hover no la expande desde
+        // dentro, pero su pestaña visible sí responde).
+        let visible = (550.0, 120.0);
+        assert_eq!(
+            caja_ganadora(&fences, overlay, visible, |_, r| {
+                r.contains(visible.0, visible.1) && visible.1 < r.y + 38.0
+            })
+            .map(|(key, _)| key),
+            Some("google".to_string())
+        );
+        // Al colapsar (sin overlay) todo vuelve a la
+        // normalidad: el mismo punto es otra vez de Google.
+        let colapsadas = vec![
+            (
+                "creativity".to_string(),
+                Rect::new(100.0, 50.0, 360.0, 38.0),
+            ),
+            ("google".to_string(), google_tab),
+        ];
+        assert_eq!(
+            caja_ganadora(&colapsadas, None, punto, asa).map(|(key, _)| key),
+            Some("google".to_string())
         );
     }
 
