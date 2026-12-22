@@ -6,6 +6,69 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.6] — Novanner by TonyMorony
+
+### Español
+
+- **Modo ligero para PCs sin tarjeta gráfica dedicada o poco
+  potentes**: en **Rendimiento › General**, **Auto / Ligero /
+  Completo** (buscable como «ligero»). En Auto se activa el ligero
+  si no hay GPU dedicada, si la RAM es menor de 12 GiB o si la CPU
+  tiene 4 hilos o menos; una PC con GPU dedicada, 16 GB o más y
+  más de 4 hilos queda en Completo. El modo elegido y el motivo
+  quedan escritos en `novanner.log`.
+- **Qué apaga el ligero**: cristal líquido y blur (superficies
+  sólidas del tema activo), animaciones, mascota, espectro de
+  música y neón quietos, widgets web que se suspenden antes al
+  taparse el escritorio (siempre tras su primera carga) y sin
+  aceleración GPU, y sondeos y miniaturas más espaciados/pequeñas.
+  No se pierde ninguna función ni ajuste: al volver a Completo
+  todo regresa tal cual estaba. Casi todo se aplica al instante;
+  solo dejar de usar la GPU en widgets web ya abiertos llega al
+  reiniciar Novanner, y la propia tarjeta lo avisa.
+- **Exportar e importar toda la configuración**: en **General**,
+  un solo archivo JSON con tema/apariencia, barra, escritorio y
+  widgets con sus instancias de plugins, Gaming (mira, presets y
+  FPS), Rendimiento y modo ligero. Sin sesiones ni cookies de los
+  widgets web, sin contraseñas, sin el historial SQLite de tweaks
+  y sin código de plugins. Importar valida el archivo antes de
+  tocar nada (si es inválido, error claro y ni un byte cambiado),
+  pide confirmación y guarda antes un respaldo con fecha de tu
+  configuración actual en `%APPDATA%\Novanner\respaldos-config`.
+  Casi todo se aplica al instante; los widgets web toman su
+  configuración al reiniciar Novanner, y la tarjeta lo avisa.
+
+### English
+
+- **Light mode for PCs without a dedicated graphics card, or
+  low-powered ones**: under **Performance › General**, **Auto /
+  Light / Full** (searchable as "light"). In Auto, light mode
+  turns on when there is no dedicated GPU, when RAM is under
+  12 GiB, or when the CPU has 4 threads or fewer; a PC with a
+  dedicated GPU, 16 GB or more and more than 4 threads stays in
+  Full. The chosen mode and the reason are written to
+  `novanner.log`.
+- **What light mode turns off**: liquid glass and blur (solid
+  surfaces in the active theme), animations, mascot, music
+  spectrum and neon held still, web widgets that suspend sooner
+  when the desktop is covered (always after their first load) and
+  without GPU acceleration, and spaced-out polling with smaller
+  thumbnails. No feature or setting is lost: switching back to
+  Full brings everything back as it was. Almost everything applies
+  instantly; only dropping GPU use in already-open web widgets
+  arrives when Novanner restarts, and the card itself says so.
+- **Export and import all your settings**: under **General**, one
+  JSON file with theme/appearance, bar, desktop and widgets with
+  their plugin instances, Gaming (crosshair, presets and FPS),
+  Performance and light mode. No web-widget sessions or cookies,
+  no passwords, no SQLite tweak history and no plugin code.
+  Importing validates the file before touching anything (if it is
+  invalid, a clear error and not one byte changed), asks for
+  confirmation and first saves a dated backup of your current
+  settings in `%APPDATA%\Novanner\respaldos-config`. Almost
+  everything applies instantly; web widgets pick up their config
+  when Novanner restarts, and the card says so.
+
 ## [0.7.5] — Novanner by TonyMorony
 
 ### Español

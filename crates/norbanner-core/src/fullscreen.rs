@@ -89,6 +89,9 @@ pub struct WidgetSuspension {
 }
 
 pub const SUSPEND_DELAY_MS: u64 = 1_500;
+/// 0.7.6 modo ligero: los widgets web se suspenden antes al taparse
+/// el escritorio (sigue siendo solo tras la primera carga).
+pub const SUSPEND_DELAY_LIGERO_MS: u64 = 300;
 
 impl WidgetSuspension {
     /// Feeds one visibility sample; returns whether the widget's
@@ -97,12 +100,24 @@ impl WidgetSuspension {
     /// however long the desktop is covered, and the cover delay
     /// only starts counting once suspension is allowed.
     pub fn update(&mut self, visible: bool, puede_suspender: bool, now_ms: u64) -> bool {
+        self.update_con_espera(visible, puede_suspender, now_ms, SUSPEND_DELAY_MS)
+    }
+
+    /// Como `update`, con la espera de tapado que toque (en modo
+    /// ligero, `SUSPEND_DELAY_LIGERO_MS`).
+    pub fn update_con_espera(
+        &mut self,
+        visible: bool,
+        puede_suspender: bool,
+        now_ms: u64,
+        espera_ms: u64,
+    ) -> bool {
         if visible || !puede_suspender {
             self.suspended = false;
             self.covered_since_ms = None;
         } else if !self.suspended {
             let since = *self.covered_since_ms.get_or_insert(now_ms);
-            if now_ms.saturating_sub(since) >= SUSPEND_DELAY_MS {
+            if now_ms.saturating_sub(since) >= espera_ms {
                 self.suspended = true;
                 self.covered_since_ms = None;
             }
@@ -188,6 +203,20 @@ mod tests {
         assert!(gate.update(false, true, 61_600));
         // Losing the load flag (reload) wakes it again.
         assert!(!gate.update(false, false, 62_000));
+    }
+
+    #[test]
+    fn widget_en_ligero_se_suspende_antes_pero_tras_la_primera_carga() {
+        let mut gate = WidgetSuspension::default();
+        // Antes de la primera carga, ni con la espera corta.
+        assert!(!gate.update_con_espera(false, false, 0, SUSPEND_DELAY_LIGERO_MS));
+        assert!(!gate.update_con_espera(false, false, 60_000, SUSPEND_DELAY_LIGERO_MS));
+        // Cargada y tapada: a los 300 ms, no a los 1 500.
+        assert!(!gate.update_con_espera(false, true, 60_100, SUSPEND_DELAY_LIGERO_MS));
+        assert!(!gate.update_con_espera(false, true, 60_399, SUSPEND_DELAY_LIGERO_MS));
+        assert!(gate.update_con_espera(false, true, 60_400, SUSPEND_DELAY_LIGERO_MS));
+        // Y despierta al momento al verse el escritorio.
+        assert!(!gate.update_con_espera(true, true, 60_500, SUSPEND_DELAY_LIGERO_MS));
     }
 
     #[test]

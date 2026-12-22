@@ -20,9 +20,18 @@ use windows::Win32::{
 /// Thumbnails are at most this wide and tall, in pixels.
 const MAX_W: i32 = 360;
 const MAX_H: i32 = 220;
+/// 0.7.6 modo ligero: miniaturas más pequeñas, menos trabajo al
+/// abrir el panel de ventanas en una PC justa.
+const MAX_W_LIGERO: i32 = 240;
+const MAX_H_LIGERO: i32 = 147;
 
 /// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.
-pub fn capture(hwnd: isize) -> Option<IconImage> {
+pub fn capture(hwnd: isize, ligero: bool) -> Option<IconImage> {
+    let (max_w, max_h) = if ligero {
+        (MAX_W_LIGERO, MAX_H_LIGERO)
+    } else {
+        (MAX_W, MAX_H)
+    };
     let window = HWND(hwnd as *mut _);
     // SAFETY: Plain GDI on objects created and released here; `bits` points
     // into the DIB section, which lives until it is deleted below.
@@ -36,8 +45,8 @@ pub fn capture(hwnd: isize) -> Option<IconImage> {
         if w < 8 || h < 8 || w > 16_384 || h > 16_384 {
             return None;
         }
-        let scale = (MAX_W as f32 / w as f32)
-            .min(MAX_H as f32 / h as f32)
+        let scale = (max_w as f32 / w as f32)
+            .min(max_h as f32 / h as f32)
             .min(1.0);
         let (tw, th) = (
             ((w as f32 * scale) as i32).max(1),

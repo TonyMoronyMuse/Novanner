@@ -62,7 +62,9 @@ pub struct Ctx<'a> {
 /// Liquid glass as the configuration asks for it, in logical pixels;
 /// `None` while the theme is off.
 pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
-    if !config.theme.liquid_glass {
+    // 0.7.6: en modo ligero no hay cristal líquido; superficies
+    // sólidas del tema activo.
+    if !config.liquid_glass_activo() {
         return None;
     }
     let colour = palette.surface;

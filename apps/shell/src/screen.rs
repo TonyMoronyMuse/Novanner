@@ -1270,7 +1270,8 @@ impl Screen {
         }
 
         let transparency = &config.appearance.transparency;
-        let surface_alpha = if transparency.enabled {
+        // 0.7.6: en ligero la superficie es sólida del tema.
+        let surface_alpha = if config.appearance.transparencia_activa() {
             transparency.base
         } else {
             1.0
@@ -1742,7 +1743,7 @@ fn card_layer(config: &Config, palette: &Palette, backdrop: bool, glass: bool) -
     let transparency = &config.appearance.transparency;
     if glass {
         palette.surface_container_high
-    } else if transparency.enabled {
+    } else if config.appearance.transparencia_activa() {
         let card = if backdrop {
             palette.surface_container_highest
         } else {

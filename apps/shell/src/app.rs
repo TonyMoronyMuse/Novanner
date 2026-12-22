@@ -1110,6 +1110,49 @@ fn copy_to_clipboard(owner: HWND, text: &str) {
     }
 }
 
+/// 0.7.6: fija el modo ligero efectivo en la configuración en
+/// memoria (nunca en el archivo) según el ajuste y el equipo, y
+/// devuelve la línea para `novanner.log`: modo elegido, modo
+/// efectivo, motivo y el hardware que decidió, sin datos
+/// personales.
+fn aplicar_modo_ligero(
+    config: &mut Config,
+    hardware: &norbanner_shell::hardware::Detectado,
+) -> String {
+    use norbanner_config::modo_ligero::ligero_efectivo;
+    let elegido = config.appearance.light_mode();
+    let (ligero, motivos) = ligero_efectivo(elegido, &hardware.hardware);
+    config.appearance.ligero_efectivo = ligero;
+    let gib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let gpu = if hardware.gpu_nombre.is_empty() {
+        "GPU no detectada".to_string()
+    } else {
+        format!(
+            "GPU {} ({:.1} GiB dedicados, {})",
+            hardware.gpu_nombre,
+            gib(hardware.gpu_vram_bytes),
+            match hardware.hardware.dedicated_gpu {
+                Some(true) => "dedicada",
+                Some(false) => "sin dedicada",
+                None => "sin clasificar",
+            }
+        )
+    };
+    let motivo = match elegido {
+        norbanner_config::LightMode::Auto => motivos.texto(),
+        _ => "forzado en Configuración".to_string(),
+    };
+    format!(
+        "modo ligero 0.7.6: elegido={} efectivo={} ({}); {}; RAM {:.1} GiB; hilos {}",
+        elegido.as_str(),
+        if ligero { "ligero" } else { "completo" },
+        motivo,
+        gpu,
+        gib(hardware.hardware.ram_bytes),
+        hardware.hardware.cpu_threads,
+    )
+}
+
 pub struct App {
     gpu: Gpu,
     control: HWND,
@@ -1339,6 +1382,15 @@ pub struct App {
     /// 0.7.0 arranque en dos tiempos: 0 sin pintar, 1 barra pintada,
     /// 2 primer bloque diferido hecho, 3 segundo bloque hecho,
     /// 4 arranque terminado (resumen en el log).
+    /// 0.7.6: el equipo detectado al arrancar, para el modo
+    /// ligero en Auto (criterio en `norbanner_config::modo_ligero`).
+    hardware: norbanner_shell::hardware::Detectado,
+    /// La última línea de modo ligero escrita en el log, para no
+    /// repetirla en cada recarga de configuración.
+    modo_ligero_log: String,
+    /// Cada cuánto corre el sondeo rápido ahora (33 ms; 66 en
+    /// ligero), para rearmarlo al cambiar de modo.
+    poll_ms: u32,
     arranque_paso: u8,
     /// Cuándo fue la primera pintura (reloj de los diferidos).
     arranque_pintura_en: Option<Instant>,
@@ -1351,7 +1403,13 @@ impl App {
     /// quietly, without the intro over what the user was doing.
     pub fn new(recovered: bool) -> Result<Self> {
         let config_path = norbanner_config::default_path();
-        let (config, error) = norbanner_config::load_or_default(&config_path);
+        let (mut config, error) = norbanner_config::load_or_default(&config_path);
+        // 0.7.6: el modo ligero efectivo se decide aquí, antes de
+        // la primera pintura y de que nazca ningún widget web, y
+        // queda escrito en el log con su motivo.
+        let hardware = norbanner_shell::hardware::detectar();
+        let modo_ligero_log = aplicar_modo_ligero(&mut config, &hardware);
+        norbanner_shell::log::line(&modo_ligero_log);
         crate::arranque::config();
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
@@ -1537,10 +1595,14 @@ impl App {
                 .ok(),
             config_path,
             config,
+            hardware,
+            modo_ligero_log,
+            poll_ms: 33,
             arranque_paso: 0,
             arranque_pintura_en: None,
             arranque_despierto: false,
         };
+        app.plugins.set_ligero(app.config.appearance.ligero());
         app.state.started = Some(Instant::now());
         app.state.user_name = norbanner_shell::user::display_name();
         app.state.icons.start(control);
@@ -1579,7 +1641,10 @@ impl App {
         // mirada a Wallpaper Engine esperan a los diferidos: ninguno
         // se ve en la primera pintura.
         // The intro covers the screens while everything else settles.
-        if app.config.appearance.startup_animation && !recovered {
+        if app.config.appearance.startup_animation
+            && !app.config.appearance.ligero()
+            && !recovered
+        {
             app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
             crate::hotkeys::set_star_play(true);
         }
@@ -1912,7 +1977,7 @@ impl App {
         // The desktop shows the wallpaper itself, at the largest screen's
         // size - and the liquid glass lens needs it sharp even when a
         // wallpaper program draws its own.
-        let needed = self.config.desktop.enabled || self.config.theme.liquid_glass;
+        let needed = self.config.desktop.enabled || self.config.liquid_glass_activo();
         let full_side = needed.then(|| {
             self.screens
                 .iter()
@@ -2028,14 +2093,14 @@ impl App {
         self.theme = Theme::from_source(source, dark, variant).customized(&custom);
         self.theme_other =
             Theme::from_source(source, !self.theme.dark, variant).customized(&accents);
-        if self.config.theme.liquid_glass {
+        if self.config.liquid_glass_activo() {
             self.theme = self.theme.liquid(&custom);
             self.theme_other = self.theme_other.liquid(&accents);
         }
         // The glass bends the sharp wallpaper, which is otherwise loaded
         // only for Norbanner's own desktop.
-        if self.config.theme.liquid_glass != self.liquid {
-            self.liquid = self.config.theme.liquid_glass;
+        if self.config.liquid_glass_activo() != self.liquid {
+            self.liquid = self.config.liquid_glass_activo();
             if self.liquid && self.state.wallpaper.is_none() {
                 self.load_backdrop(self.wallpaper_generation);
             }
@@ -2392,13 +2457,18 @@ impl App {
         let now = Instant::now();
         let open = self.screens.iter().any(|s| s.mixer.wanted);
         let shown = self.screens.iter().any(|s| s.osd.wanted);
-        let every = Duration::from_millis(if open {
-            1000
-        } else if shown {
-            2500
-        } else {
-            6000
-        });
+        // 0.7.6: en ligero el mezclador se sondea la mitad de veces.
+        let factor = if self.config.appearance.ligero() { 2 } else { 1 };
+        let every = Duration::from_millis(
+            factor
+                * if open {
+                    1000
+                } else if shown {
+                    2500
+                } else {
+                    6000
+                },
+        );
         if self
             .mixer_asked
             .is_some_and(|asked| now.duration_since(asked) < every)
@@ -2444,12 +2514,13 @@ impl App {
     fn request_previews(&self, windows: Vec<isize>) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
+        let ligero = self.config.appearance.ligero();
         let _ = thread::Builder::new()
             .name("previews".into())
             .spawn(move || {
                 let pictures = windows
                     .into_iter()
-                    .map(|hwnd| (hwnd, crate::previews::capture(hwnd)))
+                    .map(|hwnd| (hwnd, crate::previews::capture(hwnd, ligero)))
                     .collect();
                 let _ = tx.send(Work::Previews(pictures));
                 // SAFETY: As in `start_workers`.
@@ -2590,11 +2661,22 @@ impl App {
     }
 
     fn reload_config(&mut self) {
-        let (config, error) = norbanner_config::load_or_default(&self.config_path);
+        let (mut config, error) = norbanner_config::load_or_default(&self.config_path);
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; keeping the previous configuration"));
             return;
         }
+        // 0.7.6: el ligero efectivo se recalcula con el equipo ya
+        // detectado y se aplica en vivo (cristal, neón, animaciones,
+        // espectro, suspensión web). Solo la parte WebView2 sin GPU
+        // puede pedir reinicio si el entorno ya nació.
+        let ligero_antes = self.config.appearance.ligero();
+        let linea = aplicar_modo_ligero(&mut config, &self.hardware);
+        if linea != self.modo_ligero_log {
+            norbanner_shell::log::line(&linea);
+            self.modo_ligero_log = linea;
+        }
+        let ligero_cambio = config.appearance.ligero() != ligero_antes;
         let theme_changed = config.theme != self.config.theme;
         let mascot_changed = config.dashboard.mascot != self.config.dashboard.mascot;
         if config.bar.logo != self.config.bar.logo {
@@ -2636,6 +2718,16 @@ impl App {
         };
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
+        if ligero_cambio {
+            if self.plugins.set_ligero(self.config.appearance.ligero()) {
+                norbanner_shell::log::line(
+                    "modo ligero: los widgets web ya creados conservan su aceleración GPU                      hasta reiniciar Novanner; el resto del modo ya está aplicado",
+                );
+            }
+            // La paleta cristal/sólida y el espectro siguen al modo.
+            self.recompute_theme();
+            self.keep_spectrum();
+        }
         if mascot_changed {
             self.load_dashboard_mascot(self.config.dashboard.mascot.clone());
         }
@@ -5012,6 +5104,7 @@ impl App {
                 };
                 if let Some(farewell) = farewell
                     && self.config.appearance.shutdown_animation
+                    && !self.config.appearance.ligero()
                     && self.after_overlay.is_none()
                 {
                     self.after_overlay = Some(action);
@@ -6273,8 +6366,14 @@ impl App {
                         && !screen.is_fullscreen
                         && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
                 });
+                let dashboard_cada = if self.config.appearance.ligero() {
+                    500
+                } else {
+                    100
+                };
                 if dashboard_visible
-                    && now.duration_since(self.dashboard_tick) >= Duration::from_millis(100)
+                    && now.duration_since(self.dashboard_tick)
+                        >= Duration::from_millis(dashboard_cada)
                 {
                     self.dashboard_tick = now;
                     for screen in &mut self.screens {
@@ -6293,6 +6392,7 @@ impl App {
                         && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
                 });
                 if dashboard_visible
+                    && !self.config.appearance.ligero()
                     && now.duration_since(self.dashboard_cat_tick) >= Duration::from_millis(100)
                 {
                     self.dashboard_cat_tick = now;
@@ -6913,7 +7013,7 @@ impl App {
                     self.wall_reading = None;
                     self.sync_live();
                     self.mark_desks_dirty();
-                    if self.config.theme.liquid_glass {
+                    if self.config.liquid_glass_activo() {
                         self.mark_all_dirty();
                     }
                 }
@@ -7243,7 +7343,9 @@ impl App {
                     .widgets
                     .iter()
                     .any(|w| w.kind == "visualizer"));
-        let wanted = playing && shown;
+        // 0.7.6: en ligero el espectro se queda quieto y su hilo
+        // de captura ni arranca.
+        let wanted = playing && shown && !self.config.appearance.ligero();
         if wanted == self.spectrum.is_some() {
             return;
         }
@@ -8325,14 +8427,30 @@ impl App {
             .as_ref()
             .is_some_and(|(_, logo)| logo.frames.len() > 1)
             && self.screens.iter().any(|s| shows_logo(s, border));
+        // 0.7.6: en ligero el sondeo rápido va a la mitad de ritmo.
+        let poll_cada = if self.config.appearance.ligero() {
+            66
+        } else {
+            33
+        };
+        if poll && self.poll_running && poll_cada != self.poll_ms {
+            self.poll_ms = poll_cada;
+            // SAFETY: Rearma el temporizador en nuestra ventana.
+            unsafe {
+                SetTimer(Some(self.control), TIMER_POLL, poll_cada, None);
+            }
+        }
         for (timer, want, running, every) in [
-            (TIMER_POLL, poll, &mut self.poll_running, 33),
+            (TIMER_POLL, poll, &mut self.poll_running, poll_cada),
             (TIMER_LOGO, logo, &mut self.logo_running, LOGO_EVERY),
         ] {
             if want == *running {
                 continue;
             }
             *running = want;
+            if timer == TIMER_POLL {
+                self.poll_ms = every;
+            }
             // SAFETY: Starts or stops a timer on our own window.
             unsafe {
                 if want {

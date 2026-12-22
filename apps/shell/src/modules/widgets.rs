@@ -766,6 +766,8 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     let radius = 18.0 * scale * ui.config.appearance.rounding.scale;
     match fence.background.as_str() {
         "none" => {}
+        // 0.7.6 ligero: superficie sólida, sin cristal ni blur.
+        _ if ui.config.appearance.ligero() => ui.p.rect(r, radius, p.surface_container.fade(0.92)),
         _ if ui.p.glass.is_some() => liquid_glass(ui, r, radius, bounds),
         "liquid" => liquid_glass(ui, r, radius, bounds),
         "frosted" => {
@@ -1222,6 +1224,8 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let p = *ui.pal;
     match widget.background.as_str() {
         "none" => {}
+        // 0.7.6 ligero: superficie sólida, sin cristal ni blur.
+        _ if ui.config.appearance.ligero() => ui.p.rect(r, radius, p.surface_container.fade(0.92)),
         // The theme's own glass takes every card.
         _ if ui.p.glass.is_some() => liquid_glass(ui, r, radius, bounds),
         "liquid" => liquid_glass(ui, r, radius, bounds),
@@ -1253,6 +1257,13 @@ fn still_backdrop(ui: &Ui) -> Option<(u32, std::sync::Arc<norbanner_shell::icons
 /// as through a lens, a little frost, light caught along the top edge and
 /// rim, a shade at the bottom and a shadow under it.
 pub(super) fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
+    // 0.7.6 modo ligero: sin lente ni blur, la superficie sólida
+    // del tema activo (el estilo elegido se respeta al volver a
+    // Completo; aquí solo no se dibuja el cristal).
+    if ui.config.appearance.ligero() {
+        ui.p.rect(r, radius, ui.pal.surface_container.fade(0.92));
+        return;
+    }
     if ui.p.lens(r, radius) {
         return;
     }

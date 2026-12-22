@@ -22,7 +22,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod exportar;
+pub mod modo_ligero;
 pub mod quota;
+
+pub use modo_ligero::LightMode;
 
 pub const CURRENT_VERSION: u32 = 4;
 
@@ -237,6 +241,17 @@ section!(
         /// first), `balanced` or `visual` (looks first). See
         /// `Appearance::performance`.
         performance: String = "balanced".into(),
+        /// Novanner 0.7.6: modo ligero para PCs sin GPU dedicada o
+        /// poco potentes: `auto` (según el hardware, ver
+        /// `modo_ligero`), `ligero` o `completo`. Una configuración
+        /// vieja sin el campo queda en `auto`.
+        light_mode: String = "auto".into(),
+        /// Si el modo ligero está activo de verdad ahora mismo. Lo
+        /// calcula la shell al arrancar y al cambiar la
+        /// configuración; nunca se guarda en el archivo, así que
+        /// volver a Completo restaura los efectos tal cual estaban.
+        #[serde(skip)]
+        ligero_efectivo: bool = false,
         transparency: Transparency = Transparency::default(),
     }
 );
@@ -565,8 +580,28 @@ pub enum Performance {
 }
 
 impl Appearance {
+    /// El modo ligero elegido (`auto` / `ligero` / `completo`);
+    /// un valor desconocido cuenta como `auto`.
+    #[must_use]
+    pub fn light_mode(&self) -> LightMode {
+        LightMode::parse(&self.light_mode)
+    }
+
+    /// Si el modo ligero está activo ahora (lo fijó la shell tras
+    /// detectar el hardware; ver `modo_ligero`). En ligero no hay
+    /// cristal ni blur, ni neón, ni animaciones: superficies
+    /// sólidas del tema y fotogramas espaciados, sin tocar los
+    /// ajustes guardados del usuario.
+    #[must_use]
+    pub const fn ligero(&self) -> bool {
+        self.ligero_efectivo
+    }
+
     #[must_use]
     pub fn performance(&self) -> Performance {
+        if self.ligero_efectivo {
+            return Performance::Max;
+        }
         match self.performance.as_str() {
             "max" => Performance::Max,
             "visual" => Performance::Visual,
@@ -575,9 +610,13 @@ impl Appearance {
     }
 
     /// The animation durations' multiplier, the profile's included: the
-    /// performance profile shortens them.
+    /// performance profile shortens them. En ligero no hay
+    /// animaciones: todo aparece en su sitio, sin moverse.
     #[must_use]
     pub fn anim(&self) -> f32 {
+        if self.ligero_efectivo {
+            return 0.0;
+        }
         match self.performance() {
             Performance::Max => self.anim_scale * 0.6,
             _ => self.anim_scale,
@@ -586,8 +625,13 @@ impl Appearance {
 
     /// Milliseconds between frames of the desktop's moving widgets;
     /// `smooth` for the ones that move every frame (Beautiful lyrics).
+    /// En ligero, 10 fotogramas por segundo bastan para lo que aún
+    /// se mueve (un reloj, un progreso).
     #[must_use]
     pub fn frame_ms(&self, smooth: bool) -> u32 {
+        if self.ligero_efectivo {
+            return 100;
+        }
         match (self.performance(), smooth) {
             (Performance::Max, true) => 33,
             (Performance::Max, false) => 50,
@@ -608,6 +652,13 @@ impl Appearance {
     #[must_use]
     pub fn glass(&self) -> bool {
         self.performance() != Performance::Max
+    }
+
+    /// Si la transparencia de paneles se aplica: en ligero las
+    /// superficies son sólidas del tema activo.
+    #[must_use]
+    pub const fn transparencia_activa(&self) -> bool {
+        self.transparency.enabled && !self.ligero_efectivo
     }
 }
 
@@ -1444,6 +1495,14 @@ fn legacy_crosshair_layers(cross: &Crosshair) -> Vec<CrosshairLayer> {
 }
 
 impl Config {
+    /// Si el cristal líquido se dibuja de verdad: encendido en el
+    /// tema y fuera del modo ligero (en ligero, superficies
+    /// sólidas; el ajuste del tema no se toca).
+    #[must_use]
+    pub const fn liquid_glass_activo(&self) -> bool {
+        self.theme.liquid_glass && !self.appearance.ligero()
+    }
+
     /// Whether the bar shows the keyboard language, and so the shell (not
     /// Windows) answers Win+Space.
     #[must_use]
@@ -1496,6 +1555,11 @@ impl Config {
         }
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
+        // 0.7.6: el modo ligero solo admite sus tres valores; lo
+        // demás (o un campo ausente en config vieja) es Auto. El
+        // efectivo nunca viene del archivo.
+        a.light_mode = a.light_mode().as_str().to_string();
+        a.ligero_efectivo = false;
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         if !matches!(
             self.bar.window_preview.as_str(),
@@ -2730,6 +2794,61 @@ mod tests {
         let config: Config = serde_json::from_str(r#"{"rendimientoLastTab":"inventada"}"#)?;
         assert_eq!(config.sanitized().rendimiento_last_tab, "general");
         Ok(())
+    }
+
+    #[test]
+    fn light_mode_defaults_to_auto_persists_and_sanitizes()
+    -> Result<(), serde_json::Error> {
+        // Config vieja sin el campo: Auto, y sin ligero efectivo.
+        let config: Config = serde_json::from_str("{}")?;
+        assert_eq!(config.appearance.light_mode(), LightMode::Auto);
+        assert!(!config.appearance.ligero());
+        // Cada valor válido sobrevive al viaje JSON.
+        for value in ["auto", "ligero", "completo"] {
+            let config: Config = serde_json::from_str(&format!(
+                r#"{{"appearance":{{"lightMode":"{value}"}}}}"#
+            ))?;
+            let config = config.sanitized();
+            assert_eq!(config.appearance.light_mode.as_str(), value);
+            assert!(
+                serde_json::to_string(&config)?
+                    .contains(&format!(r#""lightMode":"{value}""#))
+            );
+        }
+        // Basura: Auto. Y el efectivo nunca se escribe en el archivo.
+        let mut config: Config =
+            serde_json::from_str(r#"{"appearance":{"lightMode":"turbo"}}"#)?;
+        config.appearance.ligero_efectivo = true;
+        let config = config.sanitized();
+        assert_eq!(config.appearance.light_mode(), LightMode::Auto);
+        assert!(!config.appearance.ligero());
+        assert!(!serde_json::to_string(&config)?.contains("ligeroEfectivo"));
+        Ok(())
+    }
+
+    #[test]
+    fn ligero_apaga_cristal_neon_y_animaciones_sin_tocar_ajustes() {
+        let mut config = Config::default();
+        config.theme.liquid_glass = true;
+        config.appearance.transparency.enabled = true;
+        config.appearance.performance = "visual".into();
+        assert!(config.liquid_glass_activo());
+        assert!(config.appearance.glass());
+        assert!(config.appearance.neon());
+        assert!(config.appearance.anim() > 0.0);
+        // La shell marca el efectivo: todo se apaga en vivo…
+        config.appearance.ligero_efectivo = true;
+        assert!(!config.liquid_glass_activo());
+        assert!(!config.appearance.glass());
+        assert!(!config.appearance.neon());
+        assert!(!config.appearance.transparencia_activa());
+        assert_eq!(config.appearance.anim(), 0.0);
+        assert_eq!(config.appearance.frame_ms(true), 100);
+        assert_eq!(config.appearance.performance(), Performance::Max);
+        // …y los ajustes guardados siguen como estaban.
+        assert!(config.theme.liquid_glass);
+        assert!(config.appearance.transparency.enabled);
+        assert_eq!(config.appearance.performance, "visual");
     }
 
     #[test]

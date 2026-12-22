@@ -478,8 +478,11 @@ impl App {
             .live
             .as_ref()
             .is_some_and(|l| matches!(l, crate::live_wallpaper::Live::Video(_)) && l.moving());
-        let every = if video {
+        let every = if video && !self.config.appearance.ligero() {
             16
+        } else if video {
+            // 0.7.6: el fondo animado sigue, a ritmo espaciado.
+            50
         } else {
             self.config.appearance.frame_ms(smooth)
         };

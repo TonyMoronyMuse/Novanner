@@ -56,6 +56,9 @@ export interface Config {
     neonExpand?: number;
     neonIntensity?: number;
     performance?: "max" | "balanced" | "visual";
+    /** Novanner 0.7.6: modo ligero para PCs sin GPU dedicada o
+     *  poco potentes. Ausente en config vieja = "auto". */
+    lightMode?: "auto" | "ligero" | "completo";
     transparency: { enabled: boolean; base: number; layers: number };
   };
   theme: {
@@ -212,6 +215,18 @@ export type Palette = Record<string, string>;
 export const loadConfig = () => invoke<Config>("get_config");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
+/** 0.7.6: exporta toda la configuración a un JSON (diálogo guardar);
+ *  la ruta elegida, o null si se canceló. */
+export const exportarConfiguracion = () => invoke<string | null>("exportar_configuracion");
+/** Un archivo de configuración validado, listo para confirmar. */
+export interface ResumenImportacion {
+  ruta: string; versionApp: string; exportado: string; plugins: number; instancias: number;
+}
+/** Elige un archivo y lo valida sin tocar nada; null si se canceló. */
+export const validarImportacion = () => invoke<ResumenImportacion | null>("validar_importacion");
+/** Importa el archivo confirmado (respaldo previo automático);
+ *  devuelve la carpeta del respaldo. */
+export const importarConfiguracion = (ruta: string) => invoke<string>("importar_configuracion", { ruta });
 /** `live`: the animated wallpaper, whose colours count while it plays. */
 export const schemePreview = (theme: Config["theme"], live: string) => invoke<Palette>("scheme_preview", { theme, live });
 /** Windows' open dialog for an image; the path, or null when cancelled. */

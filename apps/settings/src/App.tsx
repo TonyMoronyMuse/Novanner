@@ -4,8 +4,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, NovaDialog, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -228,6 +228,10 @@ export function App() {
   const [pluginPackage, setPluginPackage] = useState<PluginPackage | null>(null);
   const [pluginMessage, setPluginMessage] = useState<string | null>(null);
   const [pluginQuitando, setPluginQuitando] = useState<PluginInfo | null>(null);
+  // 0.7.6: exportar/importar configuración (General).
+  const [configMessage, setConfigMessage] = useState<string | null>(null);
+  const [importando, setImportando] = useState<ResumenImportacion | null>(null);
+  const [configBusy, setConfigBusy] = useState(false);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const [claudeCommand, setClaudeCommand] = useState("");
   const pending = useRef<Patch<Config>>({});
@@ -520,6 +524,9 @@ export function App() {
     { section: "performance", label: t.performanceMax, target: "rendimiento-tab-general", keywords: "maximum max maximo rendimiento" },
     { section: "performance", label: t.performanceBalanced, target: "rendimiento-tab-general", keywords: "balanced equilibrado" },
     { section: "performance", label: t.performanceVisual, target: "rendimiento-tab-general", keywords: "visual visual" },
+    { section: "performance", label: t.lightMode, hint: t.lightModeIntro, target: "rendimiento-tab-general", keywords: "ligero light mode modo auto completo gpu integrada dedicada ram cpu pc debil lento sin grafica" },
+    { section: "performance", label: t.lightModeLight, target: "rendimiento-tab-general", keywords: "ligero light forzar" },
+    { section: "performance", label: t.lightModeFull, target: "rendimiento-tab-general", keywords: "completo full efectos cristal" },
     { section: "look", label: t.animations, target: "animations", keywords: "animations animaciones animacion" },
     { section: "look", label: t.startupAnimation, target: "animations", keywords: "startup inicio animacion" },
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
@@ -569,6 +576,9 @@ export function App() {
     { section: "general", label: t.checkUpdates, target: "updates", keywords: "check updates buscar actualizaciones" },
     { section: "general", label: t.autoUpdate, target: "updates", keywords: "auto update actualizar automatico" },
     { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
+    { section: "general", label: t.configBackupTitle, hint: t.configBackupHint, target: "config-backup", keywords: "exportar importar configuracion backup respaldo copia json guardar cargar" },
+    { section: "general", label: t.configExport, target: "config-backup", keywords: "exportar export configuracion" },
+    { section: "general", label: t.configImport, target: "config-backup", keywords: "importar import configuracion respaldo" },
     { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
     { section: "bar", label: t.hideInFullscreen, hint: t.hideInFullscreenHint, target: "bar-workspaces", keywords: "fullscreen pantalla completa video marco barra ocultar hide frame bar monitor" },
     { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina" },
@@ -1197,6 +1207,20 @@ export function App() {
       lastTab={config.rendimientoLastTab}
       onTab={(id) => change({ rendimientoLastTab: id })}
       general={<>
+      <Card id="light-mode" title={t.lightMode} hint={t.lightModeIntro}>
+        <div className="performance-choices">
+          <VisualChoices label={t.lightMode} hideLabel value={config.appearance.lightMode ?? "auto"}
+            columns={3}
+            options={[
+              { value: "auto", label: t.lightModeAuto, preview: <Glyph name="speed" size={22} /> },
+              { value: "ligero", label: t.lightModeLight, preview: <Glyph name="bolt" size={22} /> },
+              { value: "completo", label: t.lightModeFull, preview: <Glyph name="sparkles" size={22} /> },
+            ]}
+            onChange={(lightMode) => change({ appearance: { lightMode } })} />
+          <p className="card-note">{t.lightModeHint}</p>
+          <p className="card-note">{t.lightModeRestart}</p>
+        </div>
+      </Card>
       <Card id="performance-profile" title={t.performance} hint={t.performanceIntro}>
         <div className="performance-choices">
           <VisualChoices label={t.performance} hideLabel value={config.appearance.performance ?? "balanced"}
@@ -1241,6 +1265,56 @@ export function App() {
             }} />
         </Row>
       </Card>
+      <Card id="config-backup" title={t.configBackupTitle} hint={t.configBackupHint}>
+        <Row label={t.configBackupTitle} stacked>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="tonal-button" disabled={configBusy}
+                onClick={() => {
+                  setConfigBusy(true);
+                  exportarConfiguracion().then((ruta) => {
+                    if (ruta) setConfigMessage(t.configExportDone.replace("{path}", ruta));
+                  }).catch((e) => setConfigMessage(String(e)))
+                    .finally(() => setConfigBusy(false));
+                }}>{t.configExport}</button>
+              <button type="button" className="tonal-button" disabled={configBusy}
+                onClick={() => {
+                  setConfigBusy(true);
+                  validarImportacion().then((resumen) => {
+                    if (resumen) setImportando(resumen);
+                  }).catch((e) => setConfigMessage(String(e)))
+                    .finally(() => setConfigBusy(false));
+                }}>{t.configImport}</button>
+            </div>
+            {configMessage && <span>{configMessage}</span>}
+          </div>
+        </Row>
+      </Card>
+      {importando && (
+        <NovaDialog danger disabled={configBusy}
+          title={t.configImportConfirmTitle}
+          cancelLabel={t.configCancel} confirmLabel={t.configImportConfirm}
+          onCancel={() => setImportando(null)}
+          onConfirm={() => {
+            const resumen = importando;
+            setConfigBusy(true);
+            importarConfiguracion(resumen.ruta).then(async (respaldo) => {
+              setImportando(null);
+              setConfigMessage(t.configImportDone.replace("{path}", respaldo));
+              // La ventana muestra ya la configuración importada.
+              setConfigState(await loadConfig().catch(() => config));
+            }).catch((e) => {
+              setImportando(null);
+              setConfigMessage(String(e));
+            }).finally(() => setConfigBusy(false));
+          }}>
+          {t.configImportConfirmBody
+            .replace("{version}", importando.versionApp || "?")
+            .replace("{date}", importando.exportado || "?")
+            .replace("{plugins}", String(importando.plugins))
+            .replace("{instancias}", String(importando.instancias))}
+        </NovaDialog>
+      )}
       <Card id="updates" title={t.updates}>
         <Row label={t.checkUpdates}>
           <Toggle label={t.checkUpdates} checked={config.general.checkUpdates}

@@ -170,6 +170,25 @@ fn overlay_mostrado(visible: bool, editando: bool) -> bool {
 const BROWSER_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion";
 
+/// 0.7.6 modo ligero: los mismos argumentos y sin aceleración GPU
+/// en los widgets web (en una PC sin GPU dedicada el proceso GPU
+/// de WebView2 solo compite por la integrada y su RAM compartida).
+/// El entorno compartido nace con unos argumentos u otros: cambiar
+/// de modo con widgets web ya creados aplica todo lo demás en
+/// vivo, pero esta parte llega al reiniciar la shell — la UI de
+/// Configuración lo dice, y el log lo deja escrito.
+const BROWSER_ARGS_LIGERO: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-gpu";
+
+/// Los argumentos del entorno compartido según el modo efectivo.
+fn browser_args(ligero: bool) -> &'static str {
+    if ligero {
+        BROWSER_ARGS_LIGERO
+    } else {
+        BROWSER_ARGS
+    }
+}
+
 /// Height of a hidden native app bar's hover strip (logical pixels,
 /// ft.16, `tipo: "app"` only).
 pub const BARRA_OCULTA: f32 = 14.0;
@@ -1790,6 +1809,12 @@ pub struct PluginHost {
     arranque_ultimo_creado_ms: Option<u64>,
     arranque_pendiente: bool,
     arranque_completo: bool,
+    /// 0.7.6: modo ligero efectivo (suspensión antes y, si el
+    /// entorno WebView2 nace ahora, sin aceleración GPU).
+    ligero: bool,
+    /// Con qué modo nació el entorno WebView2 compartido, si ya
+    /// nació: cambiarlo exige reiniciar la shell.
+    entorno_ligero: Option<bool>,
 }
 
 impl Default for PluginHost {
@@ -1822,7 +1847,18 @@ impl PluginHost {
             arranque_ultimo_creado_ms: None,
             arranque_pendiente: false,
             arranque_completo: false,
+            ligero: false,
+            entorno_ligero: None,
         }
+    }
+
+    /// 0.7.6: fija el modo ligero efectivo. Devuelve `true` si la
+    /// parte WebView2 (sin GPU) necesita reiniciar la shell porque
+    /// el entorno compartido ya nació con los otros argumentos;
+    /// la suspensión anticipada aplica en vivo igualmente.
+    pub fn set_ligero(&mut self, ligero: bool) -> bool {
+        self.ligero = ligero;
+        self.entorno_ligero.is_some_and(|nacio| nacio != ligero)
     }
 
     /// Installed plugins, rescanned every couple of seconds so dropping a
@@ -2422,9 +2458,19 @@ impl PluginHost {
             let ahora_ms = self.inicio.elapsed().as_millis() as u64;
             let puede_suspender = (view.webview.is_none() || view.cara_cargada)
                 && (view.page.is_none() || view.pagina_cargada);
-            let suspender = view
-                .suspension
-                .update(want.visible, puede_suspender, ahora_ms);
+            // 0.7.6: en ligero se suspende antes (300 ms de tapado
+            // en vez de 1 500), siempre tras la primera carga.
+            let espera = if self.ligero {
+                norbanner_core::fullscreen::SUSPEND_DELAY_LIGERO_MS
+            } else {
+                norbanner_core::fullscreen::SUSPEND_DELAY_MS
+            };
+            let suspender = view.suspension.update_con_espera(
+                want.visible,
+                puede_suspender,
+                ahora_ms,
+                espera,
+            );
             if suspender != view.suspension_aplicada {
                 fijar_suspension(view, suspender);
                 if !suspender {
@@ -2848,6 +2894,10 @@ impl PluginHost {
     /// is the profile web pages already used before 0.6.1, so their
     /// logins/sessions are preserved exactly where they were.
     fn shared_context(&mut self) -> &mut WebContext {
+        if self.context.is_none() {
+            // El entorno nace con los argumentos del modo de ahora.
+            self.entorno_ligero = Some(self.ligero);
+        }
         self.context.get_or_insert_with(|| {
             let profile = norbanner_config::data_dir()
                 .join("webview")
@@ -2932,8 +2982,9 @@ impl PluginHost {
             // the ONE WebView2 environment (see `shared_context`), so
             // Windows runs a single browser/GPU/network/storage set
             // instead of one per profile folder.
+            let args = browser_args(self.ligero);
             let builder = WebViewBuilder::new_with_web_context(self.shared_context())
-                .with_additional_browser_args(BROWSER_ARGS);
+                .with_additional_browser_args(args);
             let built = builder
                 .with_transparent(true)
                 .with_html(html)
@@ -3024,8 +3075,9 @@ impl PluginHost {
             let instancia_fin = instancia.clone();
             // Born visible (see the control bar above): loading
             // first, suspension only after this load finishes.
+            let args = browser_args(self.ligero);
             let built = WebViewBuilder::new_with_web_context(self.shared_context())
-                .with_additional_browser_args(BROWSER_ARGS)
+                .with_additional_browser_args(args)
                 .with_url(&url)
                 .with_hotkeys_zoom(true)
                 .with_navigation_handler(navegacion)
@@ -5485,6 +5537,12 @@ mod tests {
         assert!(BROWSER_ARGS.contains("CalculateNativeWinOcclusion"));
         assert!(BROWSER_ARGS.contains("msWebOOUI"));
         assert!(!BROWSER_ARGS.contains("msSmartScreenProtection"));
+        // 0.7.6: en ligero, lo mismo y sin GPU; en completo, sin
+        // tocar la aceleración.
+        assert!(browser_args(true).contains("--disable-gpu"));
+        assert!(browser_args(true).contains("CalculateNativeWinOcclusion"));
+        assert!(!browser_args(false).contains("--disable-gpu"));
+        assert!(!browser_args(true).contains("msSmartScreenProtection"));
     }
 
     #[test]

@@ -393,7 +393,11 @@ fn draw_card(ui: &mut Ui, card: Rect, d: f32, gallery: &Gallery, item: &Item, se
     let style = ui.config.launcher.gallery_style;
     let hovered = ui.hovered(card);
     let (scale, lift) = if selected {
-        gallery.emphasis(ui.now, style, ui.config.launcher.gallery_animation)
+        gallery.emphasis(
+            ui.now,
+            style,
+            ui.config.launcher.gallery_animation && !ui.config.appearance.ligero(),
+        )
     } else {
         (1.0, 0.0)
     };

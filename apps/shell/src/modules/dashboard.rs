@@ -396,7 +396,12 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     if !frames.is_empty() && mascot.x > avatar.right() + t.spacing.large + 120.0 {
         static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let start = *START.get_or_init(Instant::now);
-        let index = (ui.now.duration_since(start).as_millis() / 100) as usize % frames.len();
+        // 0.7.6: en ligero la mascota se queda quieta.
+        let index = if ui.config.appearance.ligero() {
+            0
+        } else {
+            (ui.now.duration_since(start).as_millis() / 100) as usize % frames.len()
+        };
         let key = state::image_key(&format!(
             "dashboard-mascot:{}:{index}",
             ui.state.dashboard_mascot_version

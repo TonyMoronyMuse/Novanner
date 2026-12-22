@@ -434,6 +434,168 @@ async fn pick_plugin_folder(window: tauri::WebviewWindow) -> Option<String> {
         .flatten()
 }
 
+/// 0.7.6: fecha/hora local para nombres de archivo y respaldos:
+/// (`2026-12-22T10:05:00`, `20261222-100500`).
+fn fecha_local() -> (String, String) {
+    // SAFETY: GetLocalTime solo rellena la estructura local.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    (
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        ),
+        format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        ),
+    )
+}
+
+/// 0.7.6: exporta toda la configuración a un solo JSON elegido
+/// con el diálogo guardar de Windows. Devuelve la ruta elegida, o
+/// `None` si se canceló. Sin sesiones WebView2, sin credenciales
+/// y sin el historial SQLite (ver `norbanner_config::exportar`).
+#[tauri::command]
+async fn exportar_configuracion(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (iso, sello) = fecha_local();
+        let nombre = format!(
+            "novanner-config-{}-{}.json",
+            env!("CARGO_PKG_VERSION"),
+            &sello[..8]
+        );
+        let Some(ruta) = save_file_path(owner, &nombre) else {
+            return Ok(None);
+        };
+        let texto = norbanner_config::exportar::exportar(
+            &norbanner_config::data_dir(),
+            env!("CARGO_PKG_VERSION"),
+            &iso,
+        )?;
+        std::fs::write(&ruta, texto)
+            .map_err(|error| format!("No se pudo guardar el archivo: {error}"))?;
+        Ok(Some(ruta))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Lo que trae un archivo de configuración válido, para el
+/// diálogo de confirmación antes de importar.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResumenImportacion {
+    ruta: String,
+    version_app: String,
+    exportado: String,
+    plugins: usize,
+    instancias: usize,
+}
+
+/// 0.7.6: elige un archivo y lo valida entero sin tocar nada.
+/// Si es inválido, error claro y la configuración queda igual.
+#[tauri::command]
+async fn validar_importacion(
+    window: tauri::WebviewWindow,
+) -> Result<Option<ResumenImportacion>, String> {
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(ruta) = pick_file(owner, "Configuración de Novanner", "*.json") else {
+            return Ok(None);
+        };
+        let bytes = std::fs::read(&ruta)
+            .map_err(|error| format!("No se pudo leer el archivo: {error}"))?;
+        let importacion = norbanner_config::exportar::validar(&bytes)?;
+        Ok(Some(ResumenImportacion {
+            ruta,
+            version_app: importacion.version_app.clone(),
+            exportado: importacion.exportado.clone(),
+            plugins: importacion.plugins.len(),
+            instancias: importacion.instancias(),
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 0.7.6: importa el archivo ya confirmado en el diálogo: se
+/// revalida, se respalda la configuración actual con fecha en
+/// `%APPDATA%\Novanner\respaldos-config\` y se reemplaza. La
+/// shell recarga `shell.json` en vivo; la config de los widgets
+/// web se toma al reiniciar Novanner (la UI lo avisa).
+#[tauri::command]
+async fn importar_configuracion(ruta: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&ruta)
+            .map_err(|error| format!("No se pudo leer el archivo: {error}"))?;
+        let importacion = norbanner_config::exportar::validar(&bytes)?;
+        let (_, sello) = fecha_local();
+        let respaldo = norbanner_config::exportar::importar(
+            &norbanner_config::data_dir(),
+            &importacion,
+            &sello,
+        )?;
+        shell_link::notify_config_changed();
+        Ok(respaldo.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Windows' save dialog for one JSON file with a default name.
+fn save_file_path(owner: isize, nombre: &str) -> Option<String> {
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
+            UI::Shell::{
+                Common::COMDLG_FILTERSPEC, FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+            },
+        },
+        core::{HSTRING, PCWSTR},
+    };
+    let filtro = (
+        HSTRING::from("Configuración de Novanner"),
+        HSTRING::from("*.json"),
+    );
+    let nombre = HSTRING::from(nombre);
+    let extension = HSTRING::from("json");
+    // SAFETY: COM on this worker thread only, balanced by
+    // CoUninitialize; the strings outlive the dialog.
+    unsafe {
+        let initialized =
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let picked = (|| {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let types = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(filtro.0.as_ptr()),
+                pszSpec: PCWSTR(filtro.1.as_ptr()),
+            }];
+            dialog.SetFileTypes(&types).ok()?;
+            dialog.SetFileName(PCWSTR(nombre.as_ptr())).ok()?;
+            dialog.SetDefaultExtension(PCWSTR(extension.as_ptr())).ok()?;
+            dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+            let path = dialog
+                .GetResult()
+                .ok()?
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0 as *const _));
+            text
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        picked
+    }
+}
+
 /// Windows' open dialog choosing a folder instead of a file.
 fn pick_folder_path(owner: isize) -> Option<String> {
     use windows::Win32::{
@@ -995,6 +1157,9 @@ fn main() {
             plugins::open_plugin_page,
             pick_plugin_package,
             pick_plugin_folder,
+            exportar_configuracion,
+            validar_importacion,
+            importar_configuracion,
             plugins_ft::inspect_plugin_ft,
             plugins_ft::install_plugin_ft,
             plugins_ft::export_plugin_ft,
