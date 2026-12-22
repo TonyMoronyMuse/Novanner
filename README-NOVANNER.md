@@ -86,6 +86,20 @@ nueva. Nada de reconfigurar.
 No corras Novanner y el Norbanner original a la vez: se pelean por la
 barra de tareas. Cierra uno antes de abrir el otro.
 
+## Inicio automático con Windows (0.8.5)
+
+Si «Iniciar con Windows» está encendido en Configuración › General,
+Novanner arranca con **dos** registros: una tarea programada de inicio
+de sesión (prioridad normal, sin retraso) y una entrada Run de
+respaldo, ambas apuntando a
+`%LOCALAPPDATA%\Programs\Novanner\novanner.exe`. Al abrir Novanner,
+al abrir Configuración y al instalar encima, ambos se verifican y se
+reparan si faltan, están deshabilitados, apuntan a otra ruta o tienen
+prioridad baja (por ejemplo tras una cuarentena de Defender). El
+estado y la última reparación se ven en Configuración › General, y el
+diagnóstico queda en `%LOCALAPPDATA%\Novanner\novanner.log`. Si lo
+apagas en Configuración, no se reactiva solo: ese ajuste manda.
+
 ## Si Windows Defender pone Novanner en cuarentena
 
 Pasó el 2026-12-22: Defender se llevó `novanner.exe`, su acceso

@@ -305,31 +305,62 @@ fn theme_init_script(roles: &std::collections::BTreeMap<String, String>) -> Stri
     )
 }
 
+/// Autostart status for General (0.8.5): the user's choice plus
+/// whether the logon task and the Run backup are actually correct,
+/// and what the last automatic repair fixed.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutostartStatus {
+    enabled: bool,
+    explicit_off: bool,
+    task_ok: bool,
+    run_ok: bool,
+    repaired: Vec<String>,
+    last_repair: Option<String>,
+}
+
+impl From<autostart::Status> for AutostartStatus {
+    fn from(status: autostart::Status) -> Self {
+        Self {
+            enabled: status.enabled,
+            explicit_off: status.explicit_off,
+            task_ok: status.task_ok,
+            run_ok: status.run_ok,
+            repaired: status.repaired,
+            last_repair: status.last_repair,
+        }
+    }
+}
+
+/// Opening Settings also verifies (and repairs, when the choice is
+/// on) the autostart registrations, so General never shows a stale
+/// "on" while the task is missing or disabled.
 #[tauri::command]
-async fn get_autostart() -> Result<bool, String> {
+async fn get_autostart_status() -> Result<AutostartStatus, String> {
     let shell = shell_exe().map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(
-            autostart::enabled_for(&shell.to_string_lossy()).unwrap_or_else(|error| {
+        autostart::verify_and_repair(&shell.to_string_lossy())
+            .map(AutostartStatus::from)
+            .map_err(|error| {
                 norbanner_shell::log::line(&format!(
-                    "no se pudo consultar el inicio automático: {error}"
+                    "no se pudo verificar el inicio automático: {error}"
                 ));
-                // The cached choice still lets Settings open if the scheduler
-                // service is unavailable. An explicit change reports its error.
-                autostart::is_enabled()
-            }),
-        )
+                error.to_string()
+            })
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn set_autostart(enabled: bool) -> Result<(), String> {
+async fn set_autostart(enabled: bool) -> Result<AutostartStatus, String> {
     let shell = shell_exe().map_err(|error| error.to_string())?;
-    let target = enabled.then(|| shell.to_string_lossy().into_owned());
     tauri::async_runtime::spawn_blocking(move || {
-        autostart::set(target.as_deref()).map_err(|error| error.to_string())
+        let target = enabled.then(|| shell.to_string_lossy().into_owned());
+        autostart::set(target.as_deref()).map_err(|error| error.to_string())?;
+        autostart::verify_and_repair(&shell.to_string_lossy())
+            .map(AutostartStatus::from)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1370,7 +1401,7 @@ fn main() {
             get_config,
             default_config,
             set_config,
-            get_autostart,
+            get_autostart_status,
             set_autostart,
             windows_preferences,
             open_animation_settings,

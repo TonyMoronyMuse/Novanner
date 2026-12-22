@@ -286,8 +286,20 @@ export const listarMenuEscritorio = () =>
   invoke<EntradaExterna[]>("listar_menu_escritorio");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
 export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
-export const getAutostart = () => invoke<boolean>("get_autostart");
-export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
+/** 0.8.5: choice + real state of the logon task and the Run backup,
+ * plus what the last automatic repair fixed. Opening Settings
+ * verifies and repairs the registrations when the choice is on. */
+export interface AutostartStatus {
+  enabled: boolean;
+  explicitOff: boolean;
+  taskOk: boolean;
+  runOk: boolean;
+  repaired: string[];
+  lastRepair: string | null;
+}
+export const getAutostartStatus = () => invoke<AutostartStatus>("get_autostart_status");
+export const setAutostart = (enabled: boolean) =>
+  invoke<AutostartStatus>("set_autostart", { enabled });
 
 export interface UpdateInfo {
   version: string;

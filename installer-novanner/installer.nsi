@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.8.5: autostart robusto (tarea de inicio de sesion + respaldo Run verificados y reparados al abrir Novanner, al abrir Configuracion y al instalar encima, respetando el apagado en Configuracion; estado visible en General; log en novanner.log).
 ; 0.8.4: la categoria auto-ocultable expandida gana clic/doble clic/hover/rueda/menu en toda su superficie sobre lo que tapa (pestanas colapsadas, widgets, iconos sueltos, otras cajas); el icono sobre la pestana tapada ya abre.
 ; 0.8.3: panel sin hueco al apagar tarjetas (encoge a lo visible, filas rellenan exacto, musica encoge o baja debajo).
 ; 0.8.2: panel reacomodado por tarjetas sin deformar ninguna al apagar otra, Configuracion oculta hasta pintar con el tema (sin destello), categoria expandida crece a las columnas elegidas mostrando todos los iconos.
@@ -50,22 +51,22 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.8.4"
+!define VERSION "0.8.5"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.8.4_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.8.5_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.8.4.0"
+VIProductVersion "0.8.5.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "Instalador de ${PRODUCT}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 TonyMorony"
 VIAddVersionKey "InternalName" "Novanner-by-TonyMorony-setup"
-VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.4_x64-setup.exe"
+VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.5_x64-setup.exe"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -87,6 +88,7 @@ VIAddVersionKey "OriginalFilename" "Novanner-by-TonyMorony_0.8.4_x64-setup.exe"
 
 Var OldInstallDir
 Var OldAutostart
+Var NovannerAutostart
 Var MigrateResult
 
 Section "Instalar"
@@ -107,6 +109,12 @@ Section "Instalar"
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-from-ft.ps1" -Phase DetectAutostart'
   Pop $OldAutostart
   ; 0 = estaba activado; 3 = no. Cualquier otro valor se trata como no.
+
+  ; 0.8.5: ajuste de autostart propio de Novanner, ANTES de tocar
+  ; nada: 0 = encendido, 4 = apagado a proposito en Configuracion
+  ; (no se reactiva), 3 = sin ajuste previo.
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-from-ft.ps1" -Phase DetectNovannerAutostart'
+  Pop $NovannerAutostart
 
   ; Cerrar solo el ft (y un Novanner previo si es reinstalacion).
   ; NUNCA norbanner.exe: ese es el original de Tony.
@@ -199,11 +207,29 @@ Section "Instalar"
   CreateShortcut "$SMPROGRAMS\${PRODUCT}\Configuración.lnk" "$INSTDIR\novanner-settings.exe" "" "$INSTDIR\novanner-settings.exe" 0
   CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar.lnk" "$INSTDIR\uninstall.exe"
 
-  ; Autostart: si el ft lo tenia, Novanner lo hereda (entrada Run +
-  ; marcador; al primer arranque la app lo pasa a tarea programada).
-  ${If} $OldAutostart == 0
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony" '"$INSTDIR\novanner.exe"'
-    WriteRegDWORD HKCU "Software\NovannerByTonyMorony" "Autostart" 1
+  ; 0.8.5 autostart robusto al instalar encima: el propio exe deja
+  ; tarea de inicio de sesion + respaldo Run correctos (ruta de
+  ; $INSTDIR, prioridad normal, sin retraso) si el ajuste estaba
+  ; encendido o se hereda del ft. Si Tony lo apago en Configuracion
+  ; (codigo 4) se respeta y solo se retiran registros residuales.
+  ; Sin ajuste previo ni ft no se activa solo. Instalar encima no
+  ; borra config/plugins/historial/presets/instancias/sesiones.
+  ${If} $NovannerAutostart == 4
+    ExecWait '"$INSTDIR\novanner.exe" --autostart off' $0
+    ${If} $0 != 0
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony"
+      WriteRegDWORD HKCU "Software\NovannerByTonyMorony" "Autostart" 0
+    ${EndIf}
+  ${Else}
+    ${If} $NovannerAutostart == 0
+    ${OrIf} $OldAutostart == 0
+      ExecWait '"$INSTDIR\novanner.exe" --autostart on' $0
+      ${If} $0 != 0
+        DetailPrint "No se pudo registrar la tarea de inicio; queda el respaldo Run."
+        WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony" '"$INSTDIR\novanner.exe" --inicio-automatico'
+        WriteRegDWORD HKCU "Software\NovannerByTonyMorony" "Autostart" 1
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 
   ; 3) SOLO AHORA, con la migracion verificada, se reemplaza el ft.
@@ -241,6 +267,7 @@ Section "Uninstall"
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tools\migrate-from-ft.ps1" -Phase RemoveNovannerTasks'
   Pop $0
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Novanner by TonyMorony"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Novanner by TonyMorony"
   RMDir /r "$INSTDIR"
   RMDir /r "$SMPROGRAMS\${PRODUCT}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NovannerByTonyMorony"

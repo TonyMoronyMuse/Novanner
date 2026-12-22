@@ -1,5 +1,5 @@
 # Novanner by TonyMorony: migracion desde Norbanner ft TonyMorony.
-# Fases: DetectAutostart | Migrate | RemoveFt | RemoveNovannerTasks
+# Fases: DetectAutostart | DetectNovannerAutostart | Migrate | RemoveFt | RemoveNovannerTasks
 # Regla de oro: Migrate copia y verifica ANTES de que el instalador borre
 # nada del ft. Si algo falla, sale con codigo 1 y el ft queda intacto.
 # Nunca toca el Norbanner original (carpetas, registro y tareas suyas
@@ -44,6 +44,22 @@ switch ($Phase) {
             if ($task.State -ne "Disabled") { $enabled = $true }
         }
         if ($enabled) { exit 0 } else { exit 3 }
+    }
+    "DetectNovannerAutostart" {
+        # 0.8.5: ajuste propio de Novanner antes de instalar encima.
+        # 0 = encendido (marcador 1, o sin marcador pero con tarea/Run
+        #     existentes, aunque un tercero los haya deshabilitado);
+        # 4 = apagado a proposito en Configuracion (marcador 0): el
+        #     instalador NO lo reactiva; 3 = sin ajuste previo.
+        $marker = $null
+        try {
+            $marker = (Get-ItemProperty -Path "HKCU:\Software\NovannerByTonyMorony" -Name "Autostart" -ErrorAction Stop).Autostart
+        } catch { }
+        if ($marker -eq 0) { exit 4 }
+        if ($marker -eq 1) { exit 0 }
+        if (Get-RunValue "Novanner by TonyMorony") { exit 0 }
+        foreach ($task in (Get-TasksLike "Novanner by TonyMorony")) { exit 0 }
+        exit 3
     }
     "RemoveFt" {
         foreach ($task in (Get-TasksLike "Norbanner ft TonyMorony")) {

@@ -3,7 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  type AutostartStatus,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostartStatus, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, exportarConfiguracion, importarConfiguracion, listPlugins, listarMenuEscritorio, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt, validarImportacion, ventanaLista,
   BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type EntradaExterna, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type ResumenImportacion, type UpdateInfo,
 } from "./config";
@@ -214,7 +215,9 @@ const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
 export function App() {
   const [config, setConfigState] = useState<Config | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
-  const [autostart, setAutostartState] = useState<boolean | undefined>(undefined);
+  // 0.8.5: estado real del inicio automático (tarea + respaldo Run
+  // y última reparación), no solo el interruptor.
+  const [autostartStatus, setAutostartStatus] = useState<AutostartStatus | null>(null);
   const [section, setSection] = useState<Section>("wallpaper");
   const [error, setError] = useState<string | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
@@ -265,7 +268,7 @@ export function App() {
       setError(String(e));
       void ventanaLista();
     });
-    getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
+    getAutostartStatus().then(setAutostartStatus).catch(() => setAutostartStatus(null));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
     listPlugins().then(setPlugins).catch(() => setPlugins([]));
@@ -1460,11 +1463,20 @@ export function App() {
             options={[{ value: "system", label: t.languageSystem }, ...LANGUAGE_OPTIONS]}
             onChange={(language) => change({ general: { language } })} />
         </Row>
-        <Row label={t.autostart}>
-          <Toggle label={t.autostart} checked={autostart}
+        <Row label={t.autostart} hint={autostartStatus ? [
+          autostartStatus.enabled
+            ? (autostartStatus.taskOk && autostartStatus.runOk ? t.autostartOkHint : t.autostartProblemHint)
+            : t.autostartOffHint,
+          ...(autostartStatus.repaired.length
+            ? [`${t.autostartRepaired}: ${autostartStatus.repaired.join("; ")}`]
+            : autostartStatus.lastRepair
+              ? [`${t.autostartRepaired}: ${autostartStatus.lastRepair}`]
+              : []),
+        ].join(" ") : undefined}>
+          <Toggle label={t.autostart} checked={autostartStatus?.enabled}
             onChange={(enabled) => {
-              setAutostartState(enabled);
-              setAutostart(enabled).catch((e) => { setAutostartState(!enabled); setError(String(e)); });
+              setAutostart(enabled).then(setAutostartStatus)
+                .catch((e) => { setError(String(e)); getAutostartStatus().then(setAutostartStatus).catch(() => {}); });
             }} />
         </Row>
       </Card>

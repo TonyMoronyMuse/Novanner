@@ -6,6 +6,67 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.5] — Novanner by TonyMorony
+
+### Español
+
+- **Inicio automático robusto**: Tony reinició su PC y Novanner no
+  inició con Windows. Causa: la cuarentena de Defender del
+  2026-12-22 también se llevó la tarea de autostart, el diseño
+  anterior borraba la entrada Run de respaldo en cuanto la tarea se
+  registraba, y al abrir Novanner nada recreaba una tarea ausente o
+  deshabilitada por terceros. Ahora, si «Iniciar con Windows» está
+  encendido, hay **dos** registros (tarea de inicio de sesión +
+  respaldo Run, ruta correcta a
+  `%LOCALAPPDATA%\Programs\Novanner\novanner.exe`, prioridad
+  normal, sin retraso) y se verifican y reparan al abrir Novanner,
+  al abrir Configuración y al instalar encima. Si Tony lo apagó a
+  propósito en Configuración, no se reactiva nada. La segunda copia
+  que lanzan los dos registros al iniciar sesión sale en silencio
+  (argumento `--inicio-automatico`), sin abrir el lanzador. Estado
+  visible en Configuración › General (si inicia con Windows y qué se
+  reparó) y diagnóstico en
+  `%LOCALAPPDATA%\Novanner\novanner.log`, sin datos personales.
+  Instalar encima no borra configuración, plugins, historial,
+  presets, instancias ni sesiones; casilla «Ejecutar» marcada.
+  Sin cambios en: categoría expandida que gana el clic (0.8.4),
+  panel sin hueco (0.8.3), Configuración sin destello y columnas
+  exactas (0.8.2), arranque en dos tiempos (0.7.0).
+- Originales revisados sin novedades: Norbanner 0.2.23
+  (a369f39) y Bear Performance 0.5.3 (86b2f1d), sin
+  cambios. SmartScreen seguirá en rojo («Editor
+  desconocido») por la firma autofirmada, y Defender podría repetir
+  la cuarentena: no se promete lo contrario.
+
+### English
+
+- **Robust autostart**: Tony rebooted his PC and Novanner did not
+  start with Windows. Cause: the 2026-12-22 Defender quarantine also
+  took the autostart task, the previous design deleted the Run
+  backup entry as soon as the task registered, and opening Novanner
+  never recreated a task a third party had removed or disabled.
+  Now, when "Start with Windows" is on, there are **two**
+  registrations (logon task + Run backup, correct path to
+  `%LOCALAPPDATA%\Programs\Novanner\novanner.exe`, normal
+  priority, no delay), verified and repaired when Novanner opens,
+  when Settings opens, and when installing over. If Tony turned it
+  off on purpose in Settings, nothing is reactivated. The second
+  copy both registrations launch at sign-in exits silently
+  (`--inicio-automatico` argument) instead of opening the launcher.
+  Visible status in Settings › General (whether it starts with
+  Windows and what was repaired) and diagnostics in
+  `%LOCALAPPDATA%\Novanner\novanner.log`, with no personal data.
+  Installing over keeps configuration, plugins, history, presets,
+  instances and sessions; the "Run" checkbox stays checked.
+  Unchanged: expanded category wins the click (0.8.4), gapless
+  panel (0.8.3), flash-free Settings and exact columns (0.8.2),
+  two-stage startup (0.7.0).
+- Originals checked, no news: Norbanner 0.2.23
+  (a369f39) and Bear Performance 0.5.3 (86b2f1d),
+  unchanged. SmartScreen will stay red ("Unknown publisher") due
+  to the self-signed signature, and Defender could quarantine it
+  again: no promise otherwise.
+
 ## [0.8.4] — Novanner by TonyMorony
 
 ### Español

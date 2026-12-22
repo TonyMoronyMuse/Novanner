@@ -14,6 +14,8 @@
 //! - `norbanner --restore`            restores the Windows taskbar and work area
 //! - `norbanner --recover`            replaces a stuck shell with a fresh one
 //! - `norbanner --autostart on|off`   starts the shell with Windows, or not
+//! - `novanner --inicio-automatico`   autostart launch (task + Run backup);
+//!   a second copy exits silently instead of opening the launcher
 //! - `norbanner --guard <pid>`        internal watchdog process
 //! - `novanner --claude-status [--tee]` saves the Claude Code plan quota from
 //!   the status-line input; `--tee` passes the input through unchanged
@@ -175,11 +177,17 @@ fn main() -> Result<()> {
             // A graphics driver that restarted needs a moment: without it the
             // shell would go on drawing with the processor, slowly.
             render::wait_for_hardware();
-            return run(Some(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0)));
+            return run(
+                Some(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0)),
+                false,
+            );
         }
         _ => {}
     }
-    run(None)
+    // 0.8.5: both autostart registrations (logon task + Run backup)
+    // launch with this argument; whichever arrives second must exit
+    // silently, not open the launcher like a manual second launch.
+    run(None, args.iter().any(|arg| arg == autostart::LAUNCH_ARG))
 }
 
 /// One turn of the shell, from inside the message loop Windows runs while
@@ -199,7 +207,7 @@ unsafe fn step(shell: *mut ()) {
 
 /// `recovered`: brought back by the guard, after this many short-lived shells
 /// in a row.
-fn run(recovered: Option<u32>) -> Result<()> {
+fn run(recovered: Option<u32>, autostart_launch: bool) -> Result<()> {
     // SAFETY: Process-wide setup before any window exists.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -220,6 +228,12 @@ fn run(recovered: Option<u32>) -> Result<()> {
     };
     // SAFETY: Reads the error of the call just made.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        if autostart_launch {
+            norbanner_shell::log::line(
+                "inicio automático: ya estaba abierto; la segunda copia sale sin abrir el lanzador",
+            );
+            return Ok(());
+        }
         // Already running: a second launch opens the launcher, like a dock
         // click would.
         shell_link::send("drawers toggle launcher");

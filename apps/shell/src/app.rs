@@ -1691,8 +1691,9 @@ impl App {
 
     /// 0.7.0 segundo bloque diferido: lo que nadie mira al arrancar
     /// (brillo DDC/CI, mezclador, miniaturas, actualización,
-    /// Wallpaper Engine y la migración del inicio automático, que
-    /// además sube la prioridad de la tarea a normal).
+    /// Wallpaper Engine y la verificación del inicio automático
+    /// 0.8.5: tarea + respaldo Run se reparan si un tercero los
+    /// deshabilitó/borró, respetando el apagado en Configuración).
     fn arranque_diferidos_2(&mut self) {
         self.start_workers_lentos();
         self.request_shelf_thumbs();
@@ -1703,7 +1704,7 @@ impl App {
         }
         // Task Scheduler COM, fuera del hilo de la interfaz.
         let _ = thread::Builder::new()
-            .name("autostart-migrate".into())
+            .name("autostart-verify".into())
             .spawn(norbanner_shell::autostart::migrate);
     }
 
