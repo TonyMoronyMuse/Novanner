@@ -448,6 +448,90 @@ pub mod service {
     }
 }
 
+// --- scheduled tasks (0.8.6 RAM: inicio oculto) -----------------------------------------------
+
+/// Tareas programadas conocidas (lista cerrada del catálogo RAM):
+/// deshabilitar/habilitar con schtasks.exe y leer el estado desde el
+/// XML de la tarea (`<Enabled>`), que no depende del idioma de
+/// Windows. Nunca se borra una tarea: deshabilitada sigue existiendo
+/// y Restaurar la devuelve a su estado anterior exacto.
+pub mod task {
+    use super::*;
+
+    /// Ruta de tarea válida: carpeta/nombre con caracteres seguros,
+    /// sin comillas ni trucos de shell (schtasks recibe argv, no shell).
+    pub fn valid_path(path: &str) -> bool {
+        !path.is_empty()
+            && path.len() <= 260
+            && !path.starts_with('\\')
+            && !path.ends_with('\\')
+            && !path.contains("..")
+            && path.chars().all(|c| {
+                c.is_alphanumeric() || matches!(c, '\\' | ' ' | '.' | '_' | '-' | '(' | ')' | '$')
+            })
+    }
+
+    /// `<Enabled>` del XML de schtasks; ausente = habilitada (defecto
+    /// de Windows). Función pura, testeada.
+    pub fn parse_enabled_xml(xml: &str) -> Option<bool> {
+        if !xml.contains("<Task") {
+            return None;
+        }
+        match xml.split("<Enabled>").nth(1) {
+            Some(rest) => {
+                let value = rest.split('<').next().unwrap_or("").trim();
+                match value {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                }
+            }
+            None => Some(true),
+        }
+    }
+
+    /// Estado real de la tarea, o None si no existe en esta PC.
+    pub fn enabled(path: &str) -> Option<bool> {
+        if !valid_path(path) {
+            return None;
+        }
+        let out = exec(
+            &system32().join("schtasks.exe"),
+            &["/Query", "/TN", path, "/XML"],
+            Duration::from_secs(15),
+        );
+        if out.code != 0 {
+            return None;
+        }
+        parse_enabled_xml(&out.stdout)
+    }
+
+    pub fn set_enabled(path: &str, enabled: bool) -> Res<()> {
+        if !valid_path(path) {
+            return Err("invalid-task".into());
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = enabled;
+            return Err("windows-only".into());
+        }
+        #[cfg(windows)]
+        {
+            let flag = if enabled { "/Enable" } else { "/Disable" };
+            let out = exec(
+                &system32().join("schtasks.exe"),
+                &["/Change", "/TN", path, flag],
+                Duration::from_secs(15),
+            );
+            if out.code == 0 {
+                Ok(())
+            } else {
+                Err(format!("schtasks {path}: exit {}", out.code))
+            }
+        }
+    }
+}
+
 // --- power plans ----------------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -586,6 +670,19 @@ mod tests {
         assert_eq!(service::start_word(2, false), Some("auto"));
         assert_eq!(service::start_word(2, true), Some("delayed-auto"));
         assert_eq!(service::start_word(9, false), None);
+    }
+
+    #[test]
+    fn task_paths_and_enabled_xml() {
+        assert!(task::valid_path("AdobeGCInvoker-1.0"));
+        assert!(task::valid_path("PowerToys\\Autorun for Tony"));
+        assert!(!task::valid_path(""));
+        assert!(!task::valid_path("..\\evil"));
+        assert!(!task::valid_path("x\" /Delete"));
+        assert_eq!(task::parse_enabled_xml("<Task><Settings><Enabled>false</Enabled></Settings></Task>"), Some(false));
+        assert_eq!(task::parse_enabled_xml("<Task><Settings><Enabled>true</Enabled></Settings></Task>"), Some(true));
+        assert_eq!(task::parse_enabled_xml("<Task><Settings/></Task>"), Some(true));
+        assert_eq!(task::parse_enabled_xml("ERROR: no existe"), None);
     }
 
     #[test]

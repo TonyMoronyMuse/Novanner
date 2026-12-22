@@ -149,12 +149,90 @@ export const NOVA_SERVICIOS: RendimientoItem[] = [
   },
 ];
 
+
+/** 0.8.6: «Optimización de RAM» — el inicio oculto que no sale en
+ * Administrador de tareas › Aplicaciones de arranque: servicios en
+ * automático de apps conocidas, entradas Run/RunOnce y tareas de
+ * inicio de sesión, solo de esta lista curada. Detección real: si no
+ * está instalado sale «no existe en esta PC» y no se puede aplicar.
+ * Nada nace aplicado ni se aplica solo; cada interruptor pide
+ * confirmación, lo delicado lleva candado 🔒, y Restaurar devuelve
+ * el tipo de inicio / entrada / tarea anterior exacto. Nunca
+ * Defender, drivers, red, Windows Update, audio, Bluetooth,
+ * VBS/HVCI ni la cola de impresión. */
+export const RAM_ITEMS: RendimientoItem[] = [
+  { id: "sql-server-manual",
+    es: "RAM aprox.: unos 400 MB en reposo en tu PC, el mayor de la lista. Pasa a Manual, nunca deshabilitado; si tu trabajo usa SQL Server, ábrelo a mano o restaura.",
+    en: "Approx. RAM: about 400 MB at idle on your PC, the biggest on the list. Goes to Manual, never disabled; if your work uses SQL Server, start it by hand or restore." },
+  { id: "nvidia-app-manual",
+    es: "RAM aprox.: parte de los ~224 MB de NVIDIA Container en tu PC. Es la app/overlay, NO el driver ni el contenedor de pantalla: tu RTX no se toca. Si grabas con NVIDIA (Alt+Z), no lo actives.",
+    en: "Approx. RAM: part of NVIDIA Container's ~224 MB on your PC. It is the app/overlay, NOT the driver nor the display container: your RTX is untouched. If you record with NVIDIA (Alt+Z), do not enable it." },
+  { id: "nvidia-telemetria-manual",
+    es: "RAM aprox.: decenas de MB y despertares de red. Solo telemetría/red de la app; el driver gráfico y NVDisplay quedan intactos.",
+    en: "Approx. RAM: tens of MB and network wake-ups. Only app telemetry/network; the graphics driver and NVDisplay stay intact." },
+  { id: "powertoys-inicio-off",
+    es: "RAM aprox.: ~207 MB entre sus procesos en tu PC. Su arranque es una tarea programada (por eso no sale en Aplicaciones de arranque); atajos y módulos esperan a que abras PowerToys.",
+    en: "Approx. RAM: ~207 MB across its processes on your PC. Its startup is a scheduled task (why it hides from Startup apps); shortcuts and modules wait until you open PowerToys." },
+  { id: "search-indexer", reused: true,
+    es: "RAM aprox.: Buscar rondaba los 129 MB en tu PC. Ya existía: el indexador WSearch en manual, mismo ajuste que en Recomendado por Nova y Gaming, sin duplicar. La búsqueda de archivos de Windows será más lenta; tu launcher no lo necesita.",
+    en: "Approx. RAM: Search sat around 129 MB on your PC. Already existed: the WSearch indexer on demand, same tweak as in Recommended by Nova and Gaming, not duplicated. Windows file search gets slower; your launcher does not need it." },
+  { id: "adobe-inicio-off",
+    es: "RAM aprox.: 100-300 MB entre procesos de Creative Cloud. Run + tareas guardados exactos; Acrobat deja de buscar actualizaciones solo (ojo, seguridad).",
+    en: "Approx. RAM: 100-300 MB across Creative Cloud processes. Run + tasks saved exactly; Acrobat stops checking for updates by itself (mind security)." },
+  { id: "adobe-servicios-manual",
+    es: "RAM aprox.: decenas de MB. Vigilantes de actualización/genuinidad de Adobe a Manual; tu sesión no se toca.",
+    en: "Approx. RAM: tens of MB. Adobe update/genuineness watchers to Manual; your session is untouched." },
+  { id: "lenovo-vantage-manual",
+    es: "RAM aprox.: decenas de MB entre Vantage e ImController. Las teclas Fn son otro servicio y no se tocan; Vantage puede tardar al abrir.",
+    en: "Approx. RAM: tens of MB across Vantage and ImController. Fn keys are a different service, untouched; Vantage may be slow to open." },
+  { id: "lenovo-udc-manual",
+    es: "RAM aprox.: decenas de MB. Nube/telemetría de Lenovo (UDCService) a Manual; no es un driver de tu hardware.",
+    en: "Approx. RAM: tens of MB. Lenovo cloud/telemetry (UDCService) to Manual; it is not a driver for your hardware." },
+  { id: "google-play-games-manual",
+    es: "RAM aprox.: decenas de MB en reposo. Juegos Android en PC solo cuando los abres.",
+    en: "Approx. RAM: tens of MB at idle. Android games on PC only when you open them." },
+  { id: "solidworks-visualize-manual",
+    es: "RAM aprox.: decenas de MB esperando renders. SOLIDWORKS abre igual; la cola puede pedir el servicio al renderizar.",
+    en: "Approx. RAM: tens of MB waiting for renders. SOLIDWORKS opens the same; the queue may ask for the service when rendering." },
+  { id: "onedrive-inicio-off",
+    es: "RAM aprox.: decenas de MB. Sin sincronización automática hasta abrir OneDrive a mano.",
+    en: "Approx. RAM: tens of MB. No automatic sync until you open OneDrive by hand." },
+  { id: "google-drive-inicio-off",
+    es: "RAM aprox.: decenas de MB. Drive no monta ni sincroniza hasta abrirlo a mano.",
+    en: "Approx. RAM: tens of MB. Drive does not mount or sync until opened by hand." },
+  { id: "teams-inicio-off",
+    es: "RAM aprox.: 100 MB o más residente. Llamadas y mensajes solo con Teams abierto.",
+    en: "Approx. RAM: 100 MB or more resident. Calls and messages only while Teams is open." },
+  { id: "actualizadores-manual",
+    es: "RAM aprox.: poco en reposo, pero despiertan disco/red. Chrome/Edge se actualizarán menos puntualmente solos: actualiza a mano. Windows Update no se toca.",
+    en: "Approx. RAM: little at idle, but they wake disk/network. Chrome/Edge update less promptly by themselves: update by hand. Windows Update is untouched." },
+  { id: "office-clicktorun-manual",
+    es: "RAM aprox.: decenas de MB. Word/Excel arrancan el servicio a demanda; actualizaciones de Office pueden esperar.",
+    en: "Approx. RAM: tens of MB. Word/Excel start the service on demand; Office updates may wait." },
+  { id: "docker-manual",
+    es: "RAM aprox.: de lo que más come en reposo si está instalado. Docker Desktop tardará más en arrancar.",
+    en: "Approx. RAM: among the biggest idle users if installed. Docker Desktop takes longer to start." },
+  { id: "steam-servicio-manual",
+    es: "RAM aprox.: poco; un residente menos sin jugar. Steam lo arranca al instalar/actualizar.",
+    en: "Approx. RAM: little; one less resident while not playing. Steam starts it when installing/updating." },
+  { id: "epic-servicio-manual",
+    es: "RAM aprox.: poco en reposo; un proceso residente menos mientras no juegas a nada de Epic.",
+    en: "Approx. RAM: little at idle; one less resident process while you play nothing from Epic." },
+  { id: "apple-servicios-manual",
+    es: "RAM aprox.: decenas de MB. La sincronización con iPhone por cable puede necesitar restaurar.",
+    en: "Approx. RAM: tens of MB. Wired iPhone sync may need this restored." },
+  { id: "logitech-inicio-off",
+    es: "RAM aprox.: poco; un comprobador de descargas menos al iniciar sesión. Periféricos intactos.",
+    en: "Approx. RAM: little; one less download checker at sign-in. Peripherals untouched." },
+];
+
 /** 0.7.5: subpestañas de Rendimiento, mismo estilo que Gaming
  * (barra fija, scroll corto por panel) para no scrollear tanto. */
 export const RENDIMIENTO_TABS = [
   { id: "general", es: "General", en: "General", icon: "M5 8h9m4 0h1M5 16h3m4 0h7M16 5v6M10 13v6" },
   { id: "reemplaza", es: "Lo que Novanner reemplaza", en: "What Novanner replaces", icon: "M4 10a8 8 0 1 1-1 6M4 4v6h6" },
   { id: "nova", es: "Recomendado por Nova", en: "Recommended by Nova", icon: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" },
+  { id: "ram", es: "RAM", en: "RAM", icon: "M6 7h12v10H6zM9 7V4m6 3V4M9 20v-3m6 3v-3M6 11H3m18 0h-3M6 15H3m18 0h-3" },
   { id: "debloat", es: "Debloat", en: "Debloat", icon: "M5 21h14M7 21l1.5-9M17 21l-1.5-9M9 12V5h6v7M12 5V3" },
 ] as const;
 export type RendimientoTab = typeof RENDIMIENTO_TABS[number]["id"];
@@ -599,6 +677,14 @@ export function RendimientoExtra({ t, es, tab }: {
       </Card>
       <Card id="performance-excluded" title={t.performanceExcludedTitle}>
         <Row label={L("Sin tocar", "Left alone")} hint={t.performanceExcludedHint}><span /></Row>
+      </Card>
+    </> : null}
+    {tab === "ram" ? <>
+      <Card id="performance-ram"
+        title={L("Optimización de RAM (inicio oculto)", "RAM optimization (hidden startup)")}
+        hint={L("Lo que no sale en Administrador de tareas › Aplicaciones de arranque: servicios en automático de apps conocidas, entradas Run/RunOnce y tareas de inicio de sesión, solo de esta lista curada con nombre y explicación. Si algo no está instalado sale «no existe en esta PC» y no se puede aplicar. Nada nace aplicado ni se aplica solo: cada interruptor pide tu confirmación (lo delicado, candado 🔒 con doble confirmación), el estado anterior exacto se guarda en el historial antes de escribir y Restaurar lo devuelve tal cual. Los servicios pasan a Manual, no se deshabilitan, y ningún proceso se mata: el efecto completo llega al reiniciar o volver a iniciar sesión. Nunca se tocan Defender, drivers (incluido el contenedor de pantalla de NVIDIA), red, Windows Update, audio, Bluetooth, VBS/HVCI ni la cola de impresión.",
+          "What does not show in Task Manager › Startup apps: automatic services from known apps, Run/RunOnce entries and logon tasks, only from this curated list with names and explanations. If something is not installed it shows as not on this PC and cannot be applied. Nothing starts applied or applies itself: each switch asks your confirmation (delicate ones are gated 🔒 with double confirmation), the exact previous state is saved to history before writing and Restore returns it as it was. Services go to Manual, not disabled, and no process is killed: the full effect arrives on restart or sign-in. Defender, drivers (including NVIDIA's display container), network, Windows Update, audio, Bluetooth, VBS/HVCI and the print spooler are never touched.")}>
+        {listBody(RAM_ITEMS)}
       </Card>
     </> : null}
     {tab === "debloat" ? debloatCard : null}

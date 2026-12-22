@@ -32,6 +32,8 @@ pub const GROUPS: &[(&str, &str, &str)] = &[
     // tal cual desde Rendimiento, sin duplicarlos aquí.
     ("reemplaza", "Lo que Novanner ya reemplaza", "What Novanner already replaces"),
     ("nova-servicios", "Recomendado por Nova (procesos y servicios)", "Recommended by Nova (processes and services)"),
+    // 0.8.6: «Optimización de RAM» (inicio oculto), solo Rendimiento.
+    ("ram", "Optimización de RAM (inicio oculto)", "RAM optimization (hidden startup)"),
 ];
 
 pub fn tweaks() -> Vec<Tweak> {
@@ -465,6 +467,153 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Error reporting service off 🔒", "Disables WerSvc, which collects and sends app crash reports to Microsoft. You lose automatic crash reporting; crashing apps still crash, they just do not report."],
             ops: vec![json!({"kind":"service","name":"WerSvc","start":4})],
         },
+        // --- 0.8.6: «Optimización de RAM» (inicio oculto). Lo que no
+        // sale en Administrador de tareas > Aplicaciones de arranque:
+        // servicios en automático de apps conocidas, entradas Run/
+        // RunOnce y tareas de inicio de sesión, siempre de una lista
+        // curada con nombre y explicación. Detección real: si no está
+        // instalado, el motor no expande ninguna operación y la UI lo
+        // muestra «no existe en esta PC» sin poder aplicar. Todo pasa
+        // a Manual (nunca deshabilitar un servicio de app salvo que el
+        // texto lo diga), nada se mata en caliente y Restaurar
+        // devuelve el tipo de inicio / entrada / tarea anterior exacto
+        // desde el historial guardado antes de escribir. Nunca:
+        // Defender, drivers (incl. el contenedor de pantalla NVIDIA),
+        // red, Windows Update, audio, Bluetooth, VBS/HVCI ni spooler
+        // (lista PROTECTED_SERVICES, con test). Ninguna clave
+        // Policies. Nada recomendado por defecto ni en presets.
+        Tweak {
+            id: "sql-server-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["SQL Server en manual 🔒", "El motor de bases de datos de SQL Server (y su Agent, Browser, Writer y telemetría) deja de arrancar solo con Windows y pasa a Manual: no se deshabilita. En tu PC rondaba los 400 MB de RAM en reposo. Si algo tuyo usa SQL Server (una app de trabajo, SSMS, un proyecto), no arrancará solo tras reiniciar: ábrelo/inícialo a mano o restaura esto. El servicio que ya corre no se detiene: el efecto llega al reiniciar."],
+            en: ["SQL Server on demand 🔒", "The SQL Server database engine (plus its Agent, Browser, Writer and telemetry) stops starting with Windows and goes to Manual: it is not disabled. On your PC it sat around 400 MB of RAM at idle. If something of yours uses SQL Server (a work app, SSMS, a project), it will not start by itself after a restart: start it by hand or restore this. The running service is not stopped: the effect arrives on restart."],
+            ops: vec![json!({"kind":"servicePattern","names":["MSSQLSERVER","SQLSERVERAGENT","SQLBrowser","SQLWriter","SQLTELEMETRY","MSSQLLaunchpad","MSSQLServerOLAPService"],"prefixes":["MSSQL$","SQLAgent$","SQLTELEMETRY$"],"start":3})],
+        },
+        Tweak {
+            id: "nvidia-telemetria-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Telemetría de NVIDIA en manual 🔒", "Los contenedores de telemetría y red de NVIDIA (NvTelemetryContainer y NvContainerNetworkService) pasan a Manual y dejan de despertar solos para enviar datos de uso. Esto NO es el driver gráfico ni el contenedor de pantalla (NVDisplay), que no se tocan: tu RTX seguirá funcionando igual. Pierdes: el envío de telemetría de NVIDIA y funciones de red de la app que dependan de ese contenedor hasta que arranque a demanda."],
+            en: ["NVIDIA telemetry on demand 🔒", "NVIDIA's telemetry and network containers (NvTelemetryContainer and NvContainerNetworkService) go to Manual and stop waking on their own to send usage data. This is NOT the graphics driver nor the display container (NVDisplay), which stay untouched: your RTX keeps working the same. You lose: NVIDIA telemetry sending and app network features that depend on that container until it starts on demand."],
+            ops: vec![json!({"kind":"servicePattern","names":["NvTelemetryContainer","NvContainerNetworkService"],"start":3})],
+        },
+        Tweak {
+            id: "nvidia-app-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["App de NVIDIA en segundo plano en manual 🔒", "El contenedor local de la app de NVIDIA (NvContainerLocalSystem), el que mantiene la app/overlay residente (en tu PC, NVIDIA Container rondaba los 224 MB entre sus procesos), pasa a Manual. No es el driver ni el contenedor de pantalla: la gráfica, el panel de control y los juegos no dependen de esto. Pierdes: el overlay de NVIDIA (Alt+Z), la grabación y la app pueden no estar listos hasta abrir la app de NVIDIA o restaurar; si grabas con NVIDIA, no lo actives."],
+            en: ["NVIDIA app background on demand 🔒", "The NVIDIA app local container (NvContainerLocalSystem), which keeps the app/overlay resident (on your PC, NVIDIA Container sat around 224 MB across its processes), goes to Manual. It is not the driver nor the display container: the GPU, control panel and games do not depend on it. You lose: the NVIDIA overlay (Alt+Z), recording and the app may not be ready until you open the NVIDIA app or restore; if you record with NVIDIA, do not enable this."],
+            ops: vec![json!({"kind":"servicePattern","names":["NvContainerLocalSystem"],"start":3})],
+        },
+        Tweak {
+            id: "lenovo-vantage-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Lenovo Vantage en manual 🔒", "Los servicios de Lenovo Vantage y System Interface Foundation (LenovoVantageService e ImControllerService) pasan a Manual: dejan de estar residentes para avisos, garantía y ajustes de Lenovo. Las teclas Fn y el driver de hotkeys son otro servicio y no se tocan. Pierdes: Vantage puede tardar o pedir que su servicio arranque al abrirla, y sus avisos automáticos dejan de llegar hasta restaurar."],
+            en: ["Lenovo Vantage on demand 🔒", "The Lenovo Vantage and System Interface Foundation services (LenovoVantageService and ImControllerService) go to Manual: they stop staying resident for Lenovo notices, warranty and settings. Fn keys and the hotkey driver are a different service and stay untouched. You lose: Vantage may be slow or ask for its service to start when opened, and its automatic notices stop until you restore."],
+            ops: vec![json!({"kind":"servicePattern","names":["LenovoVantageService","ImControllerService"],"start":3})],
+        },
+        Tweak {
+            id: "lenovo-udc-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Lenovo UDC (Universal Device Client) en manual", "El servicio UDCService de Lenovo, que empareja tu laptop con la nube de Lenovo y envía telemetría de salud/uso, pasa a Manual. No es un driver de tu hardware: el dispositivo UDC del Administrador de dispositivos no se toca. Pierdes: la gestión remota/nube de Lenovo (Device Intelligence/ThinkSmart) hasta restaurar; en una laptop personal no se usa."],
+            en: ["Lenovo UDC (Universal Device Client) on demand", "Lenovo's UDCService, which pairs your laptop with Lenovo's cloud and sends health/usage telemetry, goes to Manual. It is not a driver for your hardware: the UDC device in Device Manager stays untouched. You lose: Lenovo cloud/remote management (Device Intelligence/ThinkSmart) until you restore; on a personal laptop it goes unused."],
+            ops: vec![json!({"kind":"servicePattern","names":["UDCService"],"start":3})],
+        },
+        Tweak {
+            id: "google-play-games-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Google Play Games Services en manual", "El servicio de Google Play Games en PC (juegos Android en Windows) pasa a Manual y deja de estar residente cuando no juegas. Al abrir Google Play Games puede arrancarlo a demanda; si un juego se queja, restaura. Libera la RAM de su servicio y su host en reposo (decenas de MB, según la versión)."],
+            en: ["Google Play Games Services on demand", "The Google Play Games on PC service (Android games on Windows) goes to Manual and stops staying resident when you are not playing. Opening Google Play Games may start it on demand; if a game complains, restore. Frees its service and host RAM at idle (tens of MB, depending on version)."],
+            ops: vec![json!({"kind":"servicePattern","prefixes":["Google Play Games Services"],"start":3})],
+        },
+        Tweak {
+            id: "solidworks-visualize-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["SOLIDWORKS Visualize Queue/Boost en manual", "Los servicios de cola de render de SOLIDWORKS Visualize (SWVisualize<versión>.Queue.Server y Boost, si está) pasan a Manual: dejan de esperar trabajos de render en segundo plano. SOLIDWORKS y Visualize siguen abriendo igual; la cola local puede necesitar que el servicio arranque al enviar un render, o restaurar esto si la usas a diario."],
+            en: ["SOLIDWORKS Visualize Queue/Boost on demand", "The SOLIDWORKS Visualize render queue services (SWVisualize<version>.Queue.Server and Boost, if present) go to Manual: they stop waiting for render jobs in the background. SOLIDWORKS and Visualize still open the same; the local queue may need the service started when you send a render, or restore this if you use it daily."],
+            ops: vec![json!({"kind":"servicePattern","prefixes":["SWVisualize"],"suffixes":[".Queue.Server",".QueueServer",".Boost.Service",".BoostService"],"start":3})],
+        },
+        Tweak {
+            id: "adobe-servicios-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Servicios de Adobe en manual", "Los servicios de Adobe que vigilan actualizaciones y genuinidad (AdobeARMservice, AGMService y AGSService) pasan a Manual. Las apps de Adobe siguen abriendo y tu sesión no se toca; las actualizaciones automáticas de Acrobat/Creative Cloud pueden esperar a que abras la app. Si Adobe se queja de genuinidad, restaura."],
+            en: ["Adobe services on demand", "Adobe's update and genuineness watcher services (AdobeARMservice, AGMService and AGSService) go to Manual. Adobe apps still open and your session is untouched; automatic Acrobat/Creative Cloud updates may wait until you open the app. If Adobe complains about genuineness, restore."],
+            ops: vec![json!({"kind":"servicePattern","names":["AdobeARMservice","AGMService","AGSService"],"start":3})],
+        },
+        Tweak {
+            id: "adobe-inicio-off", group: "ram", risk: "advanced", recommended: false, reboot: "relogin",
+            es: ["Adobe sin arranque oculto (Run + tareas) 🔒", "Quita las entradas Run conocidas de Adobe (Creative Cloud, CCXProcess, AdobeAAMUpdater-1.0 y AdobeGCInvoker-1.0, en HKCU/HKLM y RunOnce si existen) y deshabilita sus tareas de inicio (AdobeGCInvoker y la de actualización de Acrobat). La entrada exacta se guarda en el historial y Restaurar la recrea tal cual; las tareas no se borran, solo se deshabilitan. Creative Cloud dejará de abrirse solo al iniciar sesión (suele liberar 100-300 MB entre sus procesos): ábrela a mano cuando la necesites. Ojo: las actualizaciones de seguridad de Acrobat dejarán de buscarse solas."],
+            en: ["Adobe without hidden startup (Run + tasks) 🔒", "Removes Adobe's known Run entries (Creative Cloud, CCXProcess, AdobeAAMUpdater-1.0 and AdobeGCInvoker-1.0, in HKCU/HKLM and RunOnce if present) and disables its logon tasks (AdobeGCInvoker and the Acrobat update task). The exact entry is saved in history and Restore recreates it as it was; tasks are not deleted, only disabled. Creative Cloud stops opening by itself at sign-in (usually frees 100-300 MB across its processes): open it by hand when needed. Note: Acrobat security updates stop checking on their own."],
+            ops: vec![
+                json!({"kind":"runEntry","names":["Adobe Creative Cloud","Adobe CCXProcess","AdobeAAMUpdater-1.0","AdobeGCInvoker-1.0"]}),
+                json!({"kind":"task","paths":["AdobeGCInvoker-1.0","AdobeGCInvokerLogon","Adobe Acrobat Update Task"]}),
+            ],
+        },
+        Tweak {
+            id: "powertoys-inicio-off", group: "ram", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["PowerToys sin arranque automático", "Deshabilita la tarea de inicio de sesión de PowerToys (Autorun, en su carpeta del Programador de tareas; por eso no sale en Aplicaciones de arranque) y su entrada Run si existe. PowerToys y sus módulos (en tu PC rondaban los 207 MB entre procesos) dejarán de cargar al iniciar sesión: atajos y módulos no funcionarán hasta abrir PowerToys a mano. Su configuración no se toca y Restaurar rehabilita la tarea."],
+            en: ["PowerToys without automatic startup", "Disables PowerToys' logon task (Autorun, in its Task Scheduler folder; that is why it does not show in Startup apps) and its Run entry if present. PowerToys and its modules (around 207 MB across processes on your PC) stop loading at sign-in: shortcuts and modules will not work until you open PowerToys by hand. Its settings stay untouched and Restore re-enables the task."],
+            ops: vec![
+                json!({"kind":"taskPattern","folder":"PowerToys","prefixes":["Autorun"]}),
+                json!({"kind":"runEntry","names":["PowerToys","Microsoft PowerToys"]}),
+            ],
+        },
+        Tweak {
+            id: "onedrive-inicio-off", group: "ram", risk: "advanced", recommended: false, reboot: "relogin",
+            es: ["OneDrive sin arranque automático 🔒", "Quita la entrada Run de OneDrive (guardada exacta en el historial; Restaurar la recrea). OneDrive dejará de sincronizar al iniciar sesión hasta que lo abras a mano: si dependes de que tus archivos suban solos, no lo actives. Libera su proceso residente (decenas de MB)."],
+            en: ["OneDrive without automatic startup 🔒", "Removes OneDrive's Run entry (saved exactly in history; Restore recreates it). OneDrive stops syncing at sign-in until you open it by hand: if you rely on files uploading by themselves, do not enable this. Frees its resident process (tens of MB)."],
+            ops: vec![json!({"kind":"runEntry","names":["OneDrive"]})],
+        },
+        Tweak {
+            id: "teams-inicio-off", group: "ram", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Teams sin arranque automático", "Quita las entradas Run conocidas de Microsoft Teams (guardadas exactas; Restaurar las recrea). Teams dejará de abrirse solo y de quedarse residente al iniciar sesión; ábrelo a mano cuando lo necesites y las llamadas/mensajes llegarán solo con Teams abierto."],
+            en: ["Teams without automatic startup", "Removes Microsoft Teams' known Run entries (saved exactly; Restore recreates them). Teams stops opening by itself and staying resident at sign-in; open it by hand when needed, and calls/messages only arrive while Teams is open."],
+            ops: vec![json!({"kind":"runEntry","names":["Teams","com.squirrel.Teams.Teams","Microsoft Teams"]})],
+        },
+        Tweak {
+            id: "google-drive-inicio-off", group: "ram", risk: "advanced", recommended: false, reboot: "relogin",
+            es: ["Google Drive sin arranque automático 🔒", "Quita la entrada Run de Google Drive para escritorio (guardada exacta; Restaurar la recrea). Drive dejará de montar tu unidad y sincronizar al iniciar sesión hasta abrirlo a mano: si trabajas sobre archivos de Drive, no lo actives."],
+            en: ["Google Drive without automatic startup 🔒", "Removes the Google Drive for desktop Run entry (saved exactly; Restore recreates it). Drive stops mounting your drive and syncing at sign-in until opened by hand: if you work on Drive files, do not enable this."],
+            ops: vec![json!({"kind":"runEntry","names":["GoogleDriveFS","Google Drive"]})],
+        },
+        Tweak {
+            id: "actualizadores-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Actualizadores de Google/Edge en manual 🔒", "Los servicios y tareas de actualización de Google y Microsoft Edge (gupdate, gupdatem, GoogleUpdaterService, edgeupdate, edgeupdatem y sus tareas) pasan a Manual/deshabilitadas: dejan de despertar en segundo plano. Ojo: Chrome y Edge dejarán de actualizarse solos con la misma puntualidad (seguridad): actualiza a mano desde el navegador o restaura. No toca Windows Update."],
+            en: ["Google/Edge updaters on demand 🔒", "Google and Microsoft Edge update services and tasks (gupdate, gupdatem, GoogleUpdaterService, edgeupdate, edgeupdatem and their tasks) go to Manual/disabled: they stop waking in the background. Note: Chrome and Edge stop updating by themselves as promptly (security): update by hand from the browser or restore. Windows Update is untouched."],
+            ops: vec![
+                json!({"kind":"servicePattern","names":["gupdate","gupdatem","edgeupdate","edgeupdatem"],"prefixes":["GoogleUpdaterService"],"start":3}),
+                json!({"kind":"taskPattern","folder":"","prefixes":["GoogleUpdateTaskMachine","MicrosoftEdgeUpdateTaskMachine"]}),
+            ],
+        },
+        Tweak {
+            id: "steam-servicio-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Servicio de Steam en manual", "El Steam Client Service pasa a Manual: Steam lo arranca cuando lo necesita (instalar/actualizar juegos) y deja de estar residente sin jugar. Si Steam se queja al instalar, restaura."],
+            en: ["Steam service on demand", "The Steam Client Service goes to Manual: Steam starts it when needed (installing/updating games) and it stops staying resident while you are not playing. If Steam complains when installing, restore."],
+            ops: vec![json!({"kind":"servicePattern","names":["Steam Client Service"],"start":3})],
+        },
+        Tweak {
+            id: "epic-servicio-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Epic Online Services en manual", "El servicio de Epic Online Services pasa a Manual y deja de estar residente sin jugar a nada de Epic. El launcher y los juegos pueden arrancarlo a demanda; si un juego de Epic se queja, restaura."],
+            en: ["Epic Online Services on demand", "The Epic Online Services service goes to Manual and stops staying resident while you play nothing from Epic. The launcher and games may start it on demand; if an Epic game complains, restore."],
+            ops: vec![json!({"kind":"servicePattern","names":["EpicOnlineServices"],"start":3})],
+        },
+        Tweak {
+            id: "docker-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Docker Desktop en manual 🔒", "El servicio de Docker Desktop (com.docker.service) pasa a Manual: el motor de contenedores deja de estar residente (suele ser de lo que más RAM come en reposo). Docker Desktop puede tardar más en arrancar o pedir el servicio al abrirse; si trabajas con contenedores a diario, no lo actives."],
+            en: ["Docker Desktop on demand 🔒", "The Docker Desktop service (com.docker.service) goes to Manual: the container engine stops staying resident (often one of the biggest idle RAM users). Docker Desktop may take longer to start or ask for the service when opened; if you work with containers daily, do not enable this."],
+            ops: vec![json!({"kind":"servicePattern","names":["com.docker.service"],"start":3})],
+        },
+        Tweak {
+            id: "office-clicktorun-manual", group: "ram", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Office Click-to-Run en manual 🔒", "El servicio Microsoft Office Click-to-Run pasa a Manual: deja de estar residente buscando actualizaciones de Office. Word/Excel siguen abriendo (el servicio arranca a demanda), pero las actualizaciones de Office pueden esperar a que abras una app. Si Office se comporta raro, restaura."],
+            en: ["Office Click-to-Run on demand 🔒", "The Microsoft Office Click-to-Run service goes to Manual: it stops staying resident checking for Office updates. Word/Excel still open (the service starts on demand), but Office updates may wait until you open an app. If Office behaves oddly, restore."],
+            ops: vec![json!({"kind":"servicePattern","names":["ClickToRunSvc"],"start":3})],
+        },
+        Tweak {
+            id: "apple-servicios-manual", group: "ram", risk: "safe", recommended: false, reboot: "restart",
+            es: ["Servicios de Apple/iTunes en manual", "Apple Mobile Device Service y Bonjour pasan a Manual, y se quita la entrada Run de iTunesHelper si existe (guardada exacta). iTunes/Apple Music y la sincronización con iPhone por cable pueden necesitar arrancar el servicio o restaurar esto."],
+            en: ["Apple/iTunes services on demand", "Apple Mobile Device Service and Bonjour go to Manual, and the iTunesHelper Run entry is removed if present (saved exactly). iTunes/Apple Music and wired iPhone sync may need the service started or this restored."],
+            ops: vec![
+                json!({"kind":"servicePattern","names":["Apple Mobile Device Service","Bonjour Service"],"start":3}),
+                json!({"kind":"runEntry","names":["iTunesHelper"]}),
+            ],
+        },
+        Tweak {
+            id: "logitech-inicio-off", group: "ram", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Logitech Download Assistant sin arranque", "Quita la entrada Run «Logitech Download Assistant» (guardada exacta; Restaurar la recrea): es el comprobador de descargas de Logitech que se lanza al iniciar sesión. Tus periféricos y Logi Options+ no dependen de esta entrada."],
+            en: ["Logitech Download Assistant without startup", "Removes the \"Logitech Download Assistant\" Run entry (saved exactly; Restore recreates it): it is Logitech's download checker launched at sign-in. Your peripherals and Logi Options+ do not depend on this entry."],
+            ops: vec![json!({"kind":"runEntry","names":["Logitech Download Assistant"]})],
+        },
     ]
 }
 
@@ -663,6 +812,57 @@ mod catalog_tests {
     }
 
     #[test]
+    fn ram_086_curado_protegidos_fuera_y_sin_presets() {
+        // 0.8.6: grupo RAM curado, nada recomendado, fuera de presets,
+        // sin claves Policies, servicios solo a Manual (start 3) y
+        // ningún protegido nombrado ni alcanzable por patrón.
+        let all = tweaks();
+        let ram: Vec<&Tweak> = all.iter().filter(|t| t.group == "ram").collect();
+        assert_eq!(ram.len(), 20);
+        for t in &ram {
+            assert!(!t.recommended, "{} recomendado por defecto", t.id);
+            assert!(t.es[0].len() > 10 && t.es[1].len() > 120, "{} sin explicación", t.id);
+            for preset in ["seguro", "equilibrado", "extremo"] {
+                assert!(!preset_ids(preset).contains(&t.id), "{preset} incluye {}", t.id);
+            }
+            for op in &t.ops {
+                let kind = op["kind"].as_str().unwrap_or("");
+                assert!(["servicePattern", "runEntry", "task", "taskPattern"].contains(&kind),
+                    "{} op inesperada {kind}", t.id);
+                if kind == "servicePattern" {
+                    assert_eq!(op["start"], 3, "{} no va a Manual", t.id);
+                }
+                let texto = op.to_string().to_ascii_lowercase();
+                assert!(!texto.contains("policies"), "{} escribe Policies", t.id);
+                for protegido in PROTECTED_SERVICES {
+                    assert!(!service_matches(op, protegido),
+                        "{} alcanzaría el protegido {protegido}", t.id);
+                }
+            }
+        }
+        // Candados donde puede afectar trabajo/actualizaciones.
+        for id in ["sql-server-manual", "nvidia-app-manual", "adobe-inicio-off",
+                   "onedrive-inicio-off", "actualizadores-manual", "docker-manual"] {
+            assert!(is_gated(id), "{id} sin candado");
+        }
+        // Patrones reales: instancias y versiones casan, vecinos no.
+        let sql = &ram.iter().find(|t| t.id == "sql-server-manual").unwrap().ops[0];
+        assert!(service_matches(sql, "MSSQLSERVER"));
+        assert!(service_matches(sql, "MSSQL$SQLEXPRESS"));
+        assert!(service_matches(sql, "SQLAgent$SQLEXPRESS"));
+        assert!(!service_matches(sql, "MSSQLLaunchpadX"));
+        let sw = &ram.iter().find(|t| t.id == "solidworks-visualize-manual").unwrap().ops[0];
+        assert!(service_matches(sw, "SWVisualize2024.Queue.Server"));
+        assert!(service_matches(sw, "SWVisualize2025.Boost.Service"));
+        assert!(!service_matches(sw, "SWVisualize2024.OtraCosa"));
+        let gpg = &ram.iter().find(|t| t.id == "google-play-games-manual").unwrap().ops[0];
+        assert!(service_matches(gpg, "Google Play Games Services (26.11.114.0)"));
+        let nv = &ram.iter().find(|t| t.id == "nvidia-app-manual").unwrap().ops[0];
+        assert!(service_matches(nv, "NvContainerLocalSystem"));
+        assert!(!service_matches(nv, "NVDisplay.ContainerLocalSystem"));
+    }
+
+    #[test]
     fn ids_are_unique_and_risky_ones_are_not_recommended() {
         let all = tweaks();
         let mut ids: Vec<&str> = all.iter().map(|t| t.id).collect();
@@ -673,6 +873,43 @@ mod catalog_tests {
             assert!(!all.iter().find(|t| t.id == id).unwrap().recommended, "{id}");
         }
     }
+}
+
+/// 0.8.6: servicios que NINGÚN tweak RAM puede tocar, ni por patrón:
+/// Defender, drivers esenciales (incl. contenedor de pantalla NVIDIA),
+/// red, Windows Update, audio, Bluetooth, VBS/HVCI y spooler. El motor
+/// filtra estos nombres al expandir patrones (defensa en profundidad)
+/// y un test garantiza que el catálogo no los nombra.
+pub const PROTECTED_SERVICES: &[&str] = &[
+    "WinDefend", "WdNisSvc", "WdNisDrv", "WdBoot", "wuauserv", "UsoSvc",
+    "Spooler", "PrintNotify", "BthServ", "Audiosrv", "AudioEndpointBuilder",
+    "Dhcp", "Dnscache", "WlanSvc", "netprofm", "NlaSvc", "NVDisplay.ContainerLocalSystem",
+    "nvlddmkm", "HvHost", "vmcompute", "LSM", "RpcSs", "DcomLaunch",
+];
+
+pub fn is_protected_service(name: &str) -> bool {
+    PROTECTED_SERVICES.iter().any(|p| p.eq_ignore_ascii_case(name))
+}
+
+/// ¿Un servicio concreto casa con un patrón del catálogo RAM?
+/// Exacto, o prefijo + sufijo (sufijos vacíos = cualquier resto).
+/// Los protegidos nunca casan. Función pura, testeada.
+pub fn service_matches(op: &Value, name: &str) -> bool {
+    if is_protected_service(name) {
+        return false;
+    }
+    let list = |field: &str| -> Vec<&str> {
+        op[field].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default()
+    };
+    if list("names").iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    list("prefixes").iter().any(|prefix| {
+        lower.starts_with(&prefix.to_ascii_lowercase())
+            && (list("suffixes").is_empty()
+                || list("suffixes").iter().any(|s| lower.ends_with(&s.to_ascii_lowercase())))
+    })
 }
 
 /// Tweaks con candado: fuera de presets normales, advertencia específica y
@@ -687,6 +924,11 @@ pub const GATED: &[&str] = &[
     "copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off",
     // 0.7.4: voz/escritura e informes de errores llevan candado.
     "escritura-voz-telemetria-off", "informes-errores-off",
+    // 0.8.6 RAM: lo que puede afectar trabajo/actualizaciones, con candado.
+    "sql-server-manual", "nvidia-telemetria-manual", "nvidia-app-manual",
+    "lenovo-vantage-manual", "adobe-inicio-off", "onedrive-inicio-off",
+    "google-drive-inicio-off", "actualizadores-manual", "docker-manual",
+    "office-clicktorun-manual",
 ];
 
 pub fn is_gated(id: &str) -> bool {
@@ -730,7 +972,12 @@ pub fn note_es(id: &str) -> Option<&'static str> {
         "mpo-off" => "Solo si tienes parpadeos o pantallazos negros con varios monitores; si no, no aporta FPS.",
         "hags" => "Con la RTX 3050 puede bajar latencia o causar tirones según el driver: mide antes y después, y restaura si empeora.",
         "telemetry" | "xbox-services" | "search-indexer" | "search-indexer-off" | "spooler-off"
-        | "mapas-manual" | "fax-off" | "registro-remoto-off" | "demo-tienda-off" | "informes-errores-off" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
+        | "mapas-manual" | "fax-off" | "registro-remoto-off" | "demo-tienda-off" | "informes-errores-off"
+        | "sql-server-manual" | "nvidia-telemetria-manual" | "nvidia-app-manual"
+        | "lenovo-vantage-manual" | "lenovo-udc-manual" | "google-play-games-manual"
+        | "solidworks-visualize-manual" | "adobe-servicios-manual" | "actualizadores-manual"
+        | "steam-servicio-manual" | "epic-servicio-manual" | "docker-manual"
+        | "office-clicktorun-manual" | "apple-servicios-manual" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
         "copilot-barra-off" => "La directiva TurnOffWindowsCopilot puede hacer que Windows muestre Copilot como no disponible para tu usuario hasta restaurar. No se desinstala nada.",
         "busqueda-web-inicio-off" => "Si buscas archivos por contenido en el Explorador, eso sigue igual: esto solo apaga la parte web/Bing y los destacados de la búsqueda.",
         _ => return None,
@@ -750,7 +997,8 @@ pub fn preset_ids(name: &str) -> Vec<&'static str> {
             "seguro" => t.recommended && t.risk == "safe" && !is_gated(t.id),
             "equilibrado" => t.recommended && !is_gated(t.id),
             "extremo" => t.id != "memory-integrity-off"
-                && t.group != "reemplaza" && t.group != "nova-servicios",
+                && t.group != "reemplaza" && t.group != "nova-servicios"
+                && t.group != "ram",
             _ => false,
         })
         .map(|t| t.id)

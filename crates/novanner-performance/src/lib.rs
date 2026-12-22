@@ -716,6 +716,10 @@ mod tests {
     fn helper_rejects_anything_outside_the_closed_list() {
         assert!(parse_helper_request(&json!({ "command": "apply-tweaks", "ids": ["game-mode"] })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "apply-tweaks", "ids": ["rm-rf"] })).is_err());
+        // 0.8.6 RAM: ids del catálogo sí, inventados no (lista cerrada).
+        assert!(parse_helper_request(&json!({ "command": "apply-tweaks", "ids": ["sql-server-manual", "powertoys-inicio-off"] })).is_ok());
+        assert!(parse_helper_request(&json!({ "command": "apply-tweaks", "ids": ["sql-server-manual", "windefend-off"] })).is_err());
+        assert!(parse_helper_request(&json!({ "command": "restore-tweak", "id": "nvidia-app-manual" })).is_ok());
         assert!(parse_helper_request(&json!({ "command": "shell", "cmd": "calc" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "clean", "ids": ["C:\\\\Windows"] })).is_err());
         assert!(parse_helper_request(&json!({ "command": "apply-dns", "resolver": "evil" })).is_err());

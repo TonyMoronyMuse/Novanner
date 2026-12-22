@@ -25,7 +25,7 @@ const stubs = {
 };
 const require = (id) => (id in stubs ? stubs[id] : base(id));
 new Function("require", "module", "exports", code)(require, module, module.exports);
-const { REEMPLAZA, NOVA_SERVICIOS } = module.exports;
+const { REEMPLAZA, NOVA_SERVICIOS, RAM_ITEMS } = module.exports;
 
 test("0.7.1 listas de Rendimiento: ids únicos y sin excluidos", () => {
   const ids = [...REEMPLAZA, ...NOVA_SERVICIOS].map((i) => i.id);
@@ -67,6 +67,31 @@ test("0.7.4 cosecha WinUtil/Win11Debloat/Sophia en Rendimiento, sin duplicar", (
 test("0.7.5 subpestañas de Rendimiento: orden y etiquetas", () => {
   const { RENDIMIENTO_TABS } = module.exports;
   assert.deepEqual(RENDIMIENTO_TABS.map((x) => x.id),
-    ["general", "reemplaza", "nova", "debloat"]);
+    ["general", "reemplaza", "nova", "ram", "debloat"]);
   for (const x of RENDIMIENTO_TABS) assert.ok(x.es && x.en && x.icon, x.id);
+});
+
+test("0.8.6 RAM: lista curada, Buscar reusado sin duplicar, protegidos fuera", () => {
+  const ids = RAM_ITEMS.map((i) => i.id);
+  assert.equal(new Set(ids).size, ids.length, "ids duplicados en RAM");
+  assert.equal(ids.length, 21);
+  // Buscar (WSearch en manual) se reusa por id, no se duplica en el catálogo.
+  assert.equal(ids.filter((id) => id === "search-indexer").length, 1);
+  assert.ok(RAM_ITEMS.find((i) => i.id === "search-indexer").reused);
+  assert.ok(!ids.includes("search-indexer-off"));
+  // Protegidos: nunca un ítem RAM (Defender, spooler, VBS, red, audio...).
+  for (const excluido of ["spooler-off", "memory-integrity-off", "sysmain", "telemetry"]) {
+    assert.ok(!ids.includes(excluido), `${excluido} no debe estar en RAM`);
+  }
+  // Cada ítem dice cuánta RAM aprox. y qué pasa, en es/en.
+  for (const item of RAM_ITEMS) {
+    assert.ok(item.es.includes("RAM aprox."), item.id);
+    assert.ok(item.en.includes("Approx. RAM"), item.id);
+    assert.ok(item.es.length > 60 && item.en.length > 60, item.id);
+  }
+  for (const id of ["sql-server-manual", "nvidia-app-manual", "powertoys-inicio-off",
+                    "lenovo-vantage-manual", "google-play-games-manual",
+                    "solidworks-visualize-manual", "adobe-inicio-off"]) {
+    assert.ok(ids.includes(id), id);
+  }
 });

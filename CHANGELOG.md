@@ -6,6 +6,69 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.6] — Novanner by TonyMorony
+
+### Español
+
+- **Rendimiento › RAM: optimización de RAM e inicio oculto**.
+  Nueva subpestaña con lo que no sale en Administrador de tareas ›
+  Aplicaciones de arranque: servicios en automático de apps
+  conocidas (SQL Server a Manual, telemetría y app de NVIDIA sin
+  tocar el driver ni el contenedor de pantalla, Lenovo Vantage/UDC,
+  Google Play Games, SOLIDWORKS Visualize, Adobe, actualizadores de
+  Google/Edge, Office Click-to-Run, Docker, Steam, Epic, Apple),
+  entradas Run/RunOnce conocidas (Adobe, OneDrive, Teams, Google
+  Drive, PowerToys, iTunesHelper, Logitech) y tareas de inicio de
+  sesión (PowerToys Autorun, Adobe, actualizadores), más el
+  indexador de Buscar en manual reusado sin duplicar. Solo lista
+  curada con nombre, explicación, RAM aproximada y qué se pierde;
+  detección real (si no está instalado sale «no existe en esta PC» y
+  no se puede aplicar). Nada nace aplicado ni se aplica solo: cada
+  interruptor pide confirmación, lo delicado lleva candado 🔒, el
+  estado anterior exacto se guarda en el historial SQLite antes de
+  escribir, se verifica releyendo y Restaurar lo devuelve tal cual.
+  Los servicios pasan a Manual (nunca deshabilitados) y ningún
+  proceso se mata. Nunca Defender, drivers, red, Windows Update,
+  audio, Bluetooth, VBS/HVCI ni la cola de impresión; ninguna clave
+  Policies. El buscador de Configuración encuentra los ajustes y
+  abre la subpestaña RAM. Instalar encima de 0.8.5 no borra
+  configuración, widgets ni sesiones; el autostart robusto de
+  0.8.5 queda intacto.
+- Originales revisados sin novedades: Norbanner 0.2.23 (a369f39) y
+  Bear Performance 0.5.3 (86b2f1d), sin cambios. SmartScreen
+  seguirá en rojo («Editor desconocido») por la firma autofirmada,
+  y Defender podría repetir la cuarentena: no se promete lo
+  contrario.
+
+### English
+
+- **Performance › RAM: RAM optimization and hidden startup**. New
+  sub-tab with what Task Manager › Startup apps does not show:
+  automatic services from known apps (SQL Server to Manual, NVIDIA
+  telemetry and app without touching the driver or display
+  container, Lenovo Vantage/UDC, Google Play Games, SOLIDWORKS
+  Visualize, Adobe, Google/Edge updaters, Office Click-to-Run,
+  Docker, Steam, Epic, Apple), known Run/RunOnce entries (Adobe,
+  OneDrive, Teams, Google Drive, PowerToys, iTunesHelper,
+  Logitech) and logon tasks (PowerToys Autorun, Adobe, updaters),
+  plus the Search indexer on demand reused without duplicating.
+  Curated list only, with names, explanations, approximate RAM and
+  what you lose; real detection (not installed shows as not on this
+  PC and cannot be applied). Nothing starts applied or applies
+  itself: each switch asks for confirmation, delicate ones are
+  gated 🔒, the exact previous state is saved to the SQLite history
+  before writing, verified by re-reading, and Restore returns it as
+  it was. Services go to Manual (never disabled) and no process is
+  killed. Never Defender, drivers, network, Windows Update, audio,
+  Bluetooth, VBS/HVCI or the print spooler; no Policies keys.
+  Settings search finds the tweaks and opens the RAM sub-tab.
+  Installing over 0.8.5 keeps configuration, widgets and sessions;
+  the robust 0.8.5 autostart stays intact.
+- Originals checked, no news: Norbanner 0.2.23 (a369f39) and Bear
+  Performance 0.5.3 (86b2f1d), unchanged. SmartScreen will stay red
+  ("Unknown publisher") due to the self-signed signature, and
+  Defender could quarantine it again: no promise otherwise.
+
 ## [0.8.5] — Novanner by TonyMorony
 
 ### Español

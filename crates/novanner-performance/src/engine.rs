@@ -22,6 +22,19 @@ const NET_CLASS: &str = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e
 const DISPLAY_CLASS: &str = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
 const DX_KEY: &str = "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences";
 const DX_NAME: &str = "DirectXUserGlobalSettings";
+/// 0.8.6 RAM: claves Run/RunOnce donde puede vivir el inicio oculto
+/// de una app conocida (HKCU/HKLM + vista WOW6432). Solo nombres de la
+/// lista curada del catálogo; la entrada exacta se guarda en el
+/// historial antes de quitarla y Restaurar la recrea tal cual.
+const RUN_KEYS: &[&str] = &[
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+    "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+];
+const TASK_TREE: &str = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree";
 /// Power-saving values a network driver may expose (REG_SZ "0" = off). Only ones the driver has are changed.
 const NIC_POWER: &[&str] = &["*EEE", "EEELinkAdvertisement", "EnableGreenEthernet", "GreenEthernet", "PowerSavingMode", "EnablePowerManagement", "ULPMode", "AdvancedEEE"];
 /// PnPCapabilities 24 = "do not let Windows turn this device off to save power" (KB2740020).
@@ -211,6 +224,69 @@ impl Engine {
                         out.push(reg_op(&key, "Start", "dword", op["start"].clone()));
                     }
                 }
+                // 0.8.6 RAM: servicios de apps conocidas por nombre/
+                // patrón (instancias SQL, versiones Visualize/Play
+                // Games). Solo los que existen en esta PC; los
+                // protegidos nunca casan (catalog::service_matches).
+                "servicePattern" => {
+                    for name in reg::subkeys("HKLM\\SYSTEM\\CurrentControlSet\\Services") {
+                        if catalog::service_matches(op, &name) {
+                            let key = format!("{SERVICES}{name}");
+                            if reg::exists(&key, "Start") {
+                                out.push(reg_op(&key, "Start", "dword", op["start"].clone()));
+                            }
+                        }
+                    }
+                }
+                // 0.8.6 RAM: entrada Run/RunOnce conocida que existe
+                // de verdad -> quitarla (value null); si no existe,
+                // no se expande y el ajuste sale «no detectado».
+                "runEntry" => {
+                    let names: Vec<&str> = op["names"].as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                        .unwrap_or_default();
+                    for key in RUN_KEYS {
+                        for name in &names {
+                            if reg::exists(key, name) {
+                                out.push(reg_op(key, name, "sz", Value::Null));
+                            }
+                        }
+                    }
+                }
+                // 0.8.6 RAM: tarea programada conocida que existe.
+                "task" => {
+                    let paths: Vec<&str> = op["paths"].as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                        .unwrap_or_default();
+                    for path in paths {
+                        if crate::sys::task::enabled(path).is_some() {
+                            out.push(json!({ "kind": "task", "path": path }));
+                        }
+                    }
+                }
+                // 0.8.6 RAM: tareas por carpeta+prefijo (PowerToys
+                // Autorun for <usuario>, actualizadores con versión).
+                // Los nombres se enumeran del TaskCache; el estado se
+                // lee con schtasks (XML, sin depender del idioma).
+                "taskPattern" => {
+                    let folder = s(op, "folder");
+                    let prefixes: Vec<&str> = op["prefixes"].as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                        .unwrap_or_default();
+                    let tree = if folder.is_empty() {
+                        TASK_TREE.to_string()
+                    } else {
+                        format!("{TASK_TREE}\\{folder}")
+                    };
+                    for name in reg::subkeys(&tree) {
+                        if prefixes.iter().any(|pre| name.to_ascii_lowercase().starts_with(&pre.to_ascii_lowercase())) {
+                            let path = if folder.is_empty() { name } else { format!("{folder}\\{name}") };
+                            if crate::sys::task::enabled(&path).is_some() {
+                                out.push(json!({ "kind": "task", "path": path }));
+                            }
+                        }
+                    }
+                }
                 "tcpInterfaces" => {
                     for sub in reg::subkeys(INTERFACES) {
                         let key = format!("{INTERFACES}\\{sub}");
@@ -295,6 +371,11 @@ impl Engine {
                 };
                 Ok(json!({ "servers": servers }))
             }
+            "task" => {
+                let enabled = crate::sys::task::enabled(s(op, "path"))
+                    .ok_or_else(|| format!("task-not-found {}", s(op, "path")))?;
+                Ok(json!({ "enabled": enabled }))
+            }
             _ => Err("unknown-op".into()),
         }
     }
@@ -321,6 +402,8 @@ impl Engine {
                 let now = self.read(op)?;
                 Ok(now["servers"] == op["servers"])
             }
+            // Aplicado = tarea deshabilitada.
+            "task" => Ok(crate::sys::task::enabled(s(op, "path")) == Some(false)),
             _ => Ok(false),
         }
     }
@@ -395,6 +478,10 @@ impl Engine {
                 Self::set_dns(op["index"].as_u64().unwrap_or(0), &servers)?;
                 Ok(json!({}))
             }
+            "task" => {
+                crate::sys::task::set_enabled(s(op, "path"), false)?;
+                Ok(json!({}))
+            }
             _ => Err("unknown-op".into()),
         }
     }
@@ -446,6 +533,13 @@ impl Engine {
                 let servers: Vec<String> = serde_json::from_value(prior["servers"].clone()).unwrap_or_default();
                 Self::set_dns(op["index"].as_u64().unwrap_or(0), &servers)?;
             }
+            // Restaurar la tarea a su estado anterior exacto.
+            "task" => {
+                crate::sys::task::set_enabled(
+                    s(op, "path"),
+                    prior["enabled"].as_bool().unwrap_or(true),
+                )?;
+            }
             _ => {}
         }
         Ok(())
@@ -494,6 +588,8 @@ impl Engine {
                 let now = self.read(op)?;
                 Ok(now["servers"] == prior["servers"])
             }
+            "task" => Ok(crate::sys::task::enabled(s(op, "path"))
+                == prior["enabled"].as_bool()),
             _ => Ok(true),
         }
     }
@@ -836,7 +932,7 @@ mod tests {
             }
         }
         assert!(!catalog::preset_ids("extremo").contains(&"memory-integrity-off"));
-        assert_eq!(catalog::tweaks().len(), 52);
+        assert_eq!(catalog::tweaks().len(), 72);
     }
 
     #[test]
@@ -848,6 +944,24 @@ mod tests {
         assert_eq!(wanted_dc(&both, Some(5)), 100);
         assert!(setting_matches(&ac_only, 100, 5));
         assert!(!setting_matches(&both, 100, 5));
+    }
+
+    #[test]
+    fn ram_no_detectado_no_se_aplica_ni_finge() {
+        // 0.8.6 en Linux (sin registro/servicios/tareas): todo el
+        // grupo RAM se expande a nada = «no detectado», aplicar
+        // devuelve not-applicable visible y no deja historial falso.
+        let engine = test_engine();
+        for tweak in catalog::tweaks().iter().filter(|t| t.group == "ram") {
+            assert!(engine.expand(&tweak.ops).is_empty(), "{}", tweak.id);
+            assert_eq!(engine.tweak_state(tweak, None), "unsupported", "{}", tweak.id);
+        }
+        let result = engine.apply(&["sql-server-manual".into(), "powertoys-inicio-off".into()]);
+        assert_eq!(result["applied"], json!([]));
+        let failed = result["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 2);
+        assert!(failed.iter().all(|f| f["error"] == "not-applicable"), "{failed:?}");
+        assert!(engine.changes().is_empty());
     }
 
     #[test]

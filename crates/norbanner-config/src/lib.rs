@@ -1332,7 +1332,7 @@ section!(
 );
 
 /// Subpestañas de Rendimiento (0.7.5), mismo estilo que Gaming.
-pub const RENDIMIENTO_TABS: &[&str] = &["general", "reemplaza", "nova", "debloat"];
+pub const RENDIMIENTO_TABS: &[&str] = &["general", "reemplaza", "nova", "ram", "debloat"];
 
 /// Novanner 0.7.7: subpestañas de las secciones largas de
 /// Configuración, mismo estilo/componente que Gaming/Rendimiento.
@@ -1411,7 +1411,7 @@ section!(
         desktop: Desktop = Desktop::default(),
         gaming: Gaming = Gaming::default(),
         /// Novanner 0.7.5: última subpestaña de Rendimiento abierta
-        /// (general/reemplaza/nova/debloat); otro valor -> general.
+        /// (general/reemplaza/nova/ram/debloat); otro valor -> general.
         rendimiento_last_tab: String = "general".into(),
         settings_window: SettingsWindow = SettingsWindow::default(),
         /// Fork ft TonyMorony: plugin ids switched off in Settings →
