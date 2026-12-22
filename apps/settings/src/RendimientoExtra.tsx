@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   performanceDebloatStatus, performanceHelper, performanceStatus,
   type PerfDebloatStatus, type PerfStatus, type PerfTweak,
@@ -149,7 +149,88 @@ export const NOVA_SERVICIOS: RendimientoItem[] = [
   },
 ];
 
-export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
+/** 0.7.5: subpestañas de Rendimiento, mismo estilo que Gaming
+ * (barra fija, scroll corto por panel) para no scrollear tanto. */
+export const RENDIMIENTO_TABS = [
+  { id: "general", es: "General", en: "General", icon: "M5 8h9m4 0h1M5 16h3m4 0h7M16 5v6M10 13v6" },
+  { id: "reemplaza", es: "Lo que Novanner reemplaza", en: "What Novanner replaces", icon: "M4 10a8 8 0 1 1-1 6M4 4v6h6" },
+  { id: "nova", es: "Recomendado por Nova", en: "Recommended by Nova", icon: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" },
+  { id: "debloat", es: "Debloat", en: "Debloat", icon: "M5 21h14M7 21l1.5-9M17 21l-1.5-9M9 12V5h6v7M12 5V3" },
+] as const;
+export type RendimientoTab = typeof RENDIMIENTO_TABS[number]["id"];
+
+/** Página Rendimiento con subpestañas: General (tarjetas que pasa
+ * App), Reemplaza, Nova y Debloat. Última subpestaña persistida en
+ * config; el buscador la pide escribiendo lastTab desde fuera. */
+export function RendimientoPage({ t, es, lastTab, onTab, general }: {
+  t: Texts; es: boolean; lastTab?: string;
+  onTab: (id: RendimientoTab) => void; general: ReactNode;
+}) {
+  const valid = (v?: string): RendimientoTab =>
+    RENDIMIENTO_TABS.some((x) => x.id === v) ? (v as RendimientoTab) : "general";
+  const [tab, setTab] = useState<RendimientoTab>(() => valid(lastTab));
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const selectTab = (id: RendimientoTab) => { setTab(id); onTab(id); };
+  useEffect(() => {
+    if (lastTab && lastTab !== tabRef.current) setTab(valid(lastTab));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastTab]);
+  const onTabKeys = (e: React.KeyboardEvent) => {
+    const idx = RENDIMIENTO_TABS.findIndex((x) => x.id === tab);
+    const next = e.key === "ArrowRight" ? (idx + 1) % RENDIMIENTO_TABS.length
+      : e.key === "ArrowLeft" ? (idx - 1 + RENDIMIENTO_TABS.length) % RENDIMIENTO_TABS.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? RENDIMIENTO_TABS.length - 1
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    const id = RENDIMIENTO_TABS[next].id;
+    selectTab(id);
+    document.getElementById(`rendimiento-tab-${id}`)?.focus();
+  };
+  const panel = (id: RendimientoTab, children: ReactNode) => (
+    <div key={id} id={`rendimiento-panel-${id}`} role="tabpanel"
+      aria-labelledby={`rendimiento-tab-${id}`} className="gaming-panel"
+      hidden={tab !== id}>
+      {children}
+    </div>
+  );
+  return (
+    <div className="gaming-shell">
+      <div className="gaming-tabs" role="tablist"
+        aria-label={es ? "Subpestañas de Rendimiento" : "Performance sub-tabs"}
+        onKeyDown={onTabKeys}>
+        {RENDIMIENTO_TABS.map((x) => (
+          <button key={x.id} type="button" role="tab" id={`rendimiento-tab-${x.id}`}
+            className="gaming-tab" aria-selected={tab === x.id}
+            aria-controls={`rendimiento-panel-${x.id}`}
+            tabIndex={tab === x.id ? 0 : -1}
+            onClick={() => selectTab(x.id)}>
+            <svg className="gaming-tab-icon" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+              strokeLinejoin="round" aria-hidden="true">
+              <path d={x.icon} />
+            </svg>
+            <span>{es ? x.es : x.en}</span>
+          </button>
+        ))}
+      </div>
+      {panel("general", general)}
+      {/* Un solo RendimientoExtra montado: estado, selección de
+          debloat y diálogo sobreviven al cambiar de subpestaña. */}
+      <div id={tab === "general" ? undefined : `rendimiento-panel-${tab}`} role="tabpanel"
+        aria-labelledby={`rendimiento-tab-${tab}`} className="gaming-panel"
+        hidden={tab === "general"}>
+        <RendimientoExtra t={t} es={es} tab={tab} />
+      </div>
+    </div>
+  );
+}
+
+export function RendimientoExtra({ t, es, tab }: {
+  t: Texts; es: boolean; tab: RendimientoTab;
+}) {
   const [status, setStatus] = useState<PerfStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -436,21 +517,7 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
     </>;
   };
 
-  return <>
-    <Card id="performance-restore-point">
-      <Row label={t.performanceRestorePointFirst}>
-        <Toggle label={t.performanceRestorePointFirst} checked={restorePointFirst}
-          disabled={busy} onChange={setRestorePointFirst} />
-      </Row>
-    </Card>
-    {message ? <p role="status" className="card-note">{message}</p> : null}
-    {error ? <p role="alert" className="card-note">{error}</p> : null}
-    <Card id="performance-replaces" title={t.performanceReplacesTitle} hint={t.performanceReplacesHint}>
-      {listBody(REEMPLAZA)}
-    </Card>
-    <Card id="performance-nova" title={t.performanceNovaTitle} hint={t.performanceNovaHint}>
-      {listBody(NOVA_SERVICIOS)}
-    </Card>
+  const debloatCard = (
     <Card id="performance-debloat"
       title={L("Apps preinstaladas (debloat)", "Preinstalled apps (debloat)")}
       hint={L("Lista curada y segura de bloat de Microsoft y terceros (ideas de WinUtil, Win11Debloat y Sophia Script, MIT; la desinstalación es la oficial de Windows, sin scripts externos). Nada viene marcado: marca las que quieras y confirma con sus nombres exactos. No hay restauración automática: volver es reinstalar desde Microsoft Store. Nunca componentes del sistema ni apps que usas (Spotify, Netflix, Chrome, LightBurn…).",
@@ -510,9 +577,31 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
         </Row>
       </>}
     </Card>
-    <Card id="performance-excluded" title={t.performanceExcludedTitle}>
-      <Row label={L("Sin tocar", "Left alone")} hint={t.performanceExcludedHint}><span /></Row>
+  );
+
+  return <>
+    <Card id="performance-restore-point">
+      <Row label={t.performanceRestorePointFirst}>
+        <Toggle label={t.performanceRestorePointFirst} checked={restorePointFirst}
+          disabled={busy} onChange={setRestorePointFirst} />
+      </Row>
     </Card>
+    {message ? <p role="status" className="card-note">{message}</p> : null}
+    {error ? <p role="alert" className="card-note">{error}</p> : null}
+    {tab === "reemplaza" ? (
+      <Card id="performance-replaces" title={t.performanceReplacesTitle} hint={t.performanceReplacesHint}>
+        {listBody(REEMPLAZA)}
+      </Card>
+    ) : null}
+    {tab === "nova" ? <>
+      <Card id="performance-nova" title={t.performanceNovaTitle} hint={t.performanceNovaHint}>
+        {listBody(NOVA_SERVICIOS)}
+      </Card>
+      <Card id="performance-excluded" title={t.performanceExcludedTitle}>
+        <Row label={L("Sin tocar", "Left alone")} hint={t.performanceExcludedHint}><span /></Row>
+      </Card>
+    </> : null}
+    {tab === "debloat" ? debloatCard : null}
     {dialog ? (
       <NovaDialog title={dialog.title} danger={dialog.danger}
         cancelLabel={L("Cancelar", "Cancel")} confirmLabel={dialog.confirmLabel}

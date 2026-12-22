@@ -63,3 +63,10 @@ test("0.7.4 cosecha WinUtil/Win11Debloat/Sophia en Rendimiento, sin duplicar", (
     assert.equal(ids.filter((id) => id === nuevo).length, 1, nuevo);
   }
 });
+
+test("0.7.5 subpestañas de Rendimiento: orden y etiquetas", () => {
+  const { RENDIMIENTO_TABS } = module.exports;
+  assert.deepEqual(RENDIMIENTO_TABS.map((x) => x.id),
+    ["general", "reemplaza", "nova", "debloat"]);
+  for (const x of RENDIMIENTO_TABS) assert.ok(x.es && x.en && x.icon, x.id);
+});

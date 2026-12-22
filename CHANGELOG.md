@@ -6,6 +6,28 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.5] — Novanner by TonyMorony
+
+### Español
+
+- **Subpestañas en Rendimiento**: la sección ya no es una columna
+  larga. Barra fija arriba, mismo estilo que Rendimiento/Gaming, con
+  **General** (perfil máximo/equilibrado/visual y apagar efectos
+  pesados), **Lo que Novanner reemplaza**, **Recomendado por Nova**
+  y **Debloat**. Cada subpestaña tiene su scroll corto, recuerda la
+  última abierta y el buscador de Configuración salta a la
+  subpestaña correcta. Ningún control, estado ni diálogo se pierde.
+
+### English
+
+- **Performance sub-tabs**: the section is no longer one long
+  column. A fixed bar on top, same style as Performance/Gaming, with
+  **General** (max/balanced/visual profile and heavy-effects off),
+  **What Novanner replaces**, **Recommended by Nova** and
+  **Debloat**. Each sub-tab scrolls on its own, the last one opened
+  is remembered, and Settings search jumps to the right sub-tab. No
+  control, state or dialog is lost.
+
 ## [0.7.4] — Novanner by TonyMorony
 
 ### Español

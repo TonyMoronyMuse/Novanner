@@ -41,7 +41,7 @@ test("every language has exactly the English keys", () => {
 test("the search leads to cards that exist, in the section that has them", () => {
   const app = readFileSync(path.join(source, "App.tsx"), "utf8");
   const pages = app.slice(app.indexOf("const pages: Record<Section"));
-  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins|<Gaming)/gm)];
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins|<Gaming|<RendimientoPage)/gm)];
   const ids = new Map();
   starts.forEach((start, i) => {
     const page = pages.slice(start.index, starts[i + 1]?.index);
@@ -50,6 +50,12 @@ test("the search leads to cards that exist, in the section that has them", () =>
   for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"], ["Gaming", "gaming"], ["Desinstalar", "desinstalar"], ["RendimientoExtra", "performance"]]) {
     const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
     for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
+    // 0.7.5: ids de subpestaña Rendimiento son plantilla rendimiento-tab-${id}.
+    if (file === "RendimientoExtra") {
+      for (const [, id] of code.matchAll(/\{ id: "(\w+)", es:/g)) {
+        ids.set(`rendimiento-tab-${id}`, section);
+      }
+    }
   }
   const entries = [...app.matchAll(/section: "(\w+)"(?: as Section)?, label.*?target: "([\w-]+)"/g)];
   assert.ok(entries.length > 60);

@@ -1177,6 +1177,9 @@ section!(
     }
 );
 
+/// Subpestañas de Rendimiento (0.7.5), mismo estilo que Gaming.
+pub const RENDIMIENTO_TABS: &[&str] = &["general", "reemplaza", "nova", "debloat"];
+
 section!(
     /// Where the Settings window was when it closed (physical pixels),
     /// so it reopens there, on the same monitor. `width`/`height` 0 =
@@ -1234,6 +1237,9 @@ section!(
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
         gaming: Gaming = Gaming::default(),
+        /// Novanner 0.7.5: última subpestaña de Rendimiento abierta
+        /// (general/reemplaza/nova/debloat); otro valor -> general.
+        rendimiento_last_tab: String = "general".into(),
         settings_window: SettingsWindow = SettingsWindow::default(),
         /// Fork ft TonyMorony: plugin ids switched off in Settings →
         /// Plugins. Their widgets stay placed but do not render.
@@ -1573,6 +1579,9 @@ impl Config {
         }
         if !GAMING_TABS.contains(&self.gaming.last_tab.as_str()) {
             self.gaming.last_tab = "resumen".into();
+        }
+        if !RENDIMIENTO_TABS.contains(&self.rendimiento_last_tab.as_str()) {
+            self.rendimiento_last_tab = "general".into();
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         // Settings window memory: sizes are physical pixels; 0 = unset.
@@ -2707,6 +2716,19 @@ mod tests {
         assert_eq!(GAMING_TABS.len(), 13);
         assert_eq!(GAMING_TABS[0], "resumen");
         assert_eq!(GAMING_TABS[12], "ajustes");
+        Ok(())
+    }
+
+    #[test]
+    fn rendimiento_last_tab_persists_and_unknown_falls_back() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str("{}")?;
+        assert_eq!(config.rendimiento_last_tab, "general");
+        let config: Config = serde_json::from_str(r#"{"rendimientoLastTab":"debloat"}"#)?;
+        let config = config.sanitized();
+        assert_eq!(config.rendimiento_last_tab, "debloat");
+        assert!(serde_json::to_string(&config)?.contains(r#""rendimientoLastTab":"debloat""#));
+        let config: Config = serde_json::from_str(r#"{"rendimientoLastTab":"inventada"}"#)?;
+        assert_eq!(config.sanitized().rendimiento_last_tab, "general");
         Ok(())
     }
 
