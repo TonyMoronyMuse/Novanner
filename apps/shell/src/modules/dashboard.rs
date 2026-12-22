@@ -281,13 +281,14 @@ fn main_cards(ui: &Ctx) -> Vec<&'static str> {
         .collect()
 }
 
-/// 0.8.2: las tarjetas principales visibles con su tamaño
-/// natural y su rect ya reacomodado (ver
+/// Las tarjetas principales visibles con su tamaño natural
+/// y su rect ya reacomodado (ver
 /// `norbanner_core::geom::dashboard_layout`): apagar una ya
 /// no corre las demás a huecos ajenos —el calendario en el
-/// hueco estrecho del reloj, ilegible—; cada una conserva
-/// su tamaño y el panel crece o encoge según las filas.
-/// Una sola fuente para el tamaño del panel y para dibujar.
+/// hueco estrecho del reloj, ilegible, 0.8.2— ni deja el
+/// hueco vacío —sin reloj el panel encoge a lo visible,
+/// 0.8.3—. Una sola fuente para el tamaño del panel y para
+/// dibujar.
 fn cards_layout(ui: &Ctx) -> (Vec<(&'static str, Rect)>, (f32, f32)) {
     use norbanner_core::geom::DashCard;
     let t = ui.t;
@@ -338,19 +339,41 @@ fn cards_layout(ui: &Ctx) -> (Vec<(&'static str, Rect)>, (f32, f32)) {
                 side_column: false,
             },
             // La música: columna derecha a todo el alto, como
-            // siempre; su alto natural es el del bloque entero.
+            // siempre; su alto natural es el del bloque entero
+            // y su mínimo el de la fila de medidores, para
+            // encoger con el bloque si se apaga la fila
+            // superior sin dejar hueco (0.8.3).
             _ => DashCard {
                 w: l.media_w,
                 h: l.user_h + gap + l.row_h,
                 min_w: l.media_w,
-                min_h: l.user_h + gap + l.row_h,
+                min_h: l.row_h,
                 flexible: false,
                 side_column: true,
             },
         })
         .collect();
-    let (rects, total) = norbanner_core::geom::dashboard_layout(&cards, l.main_w, gap);
+    let (rects, total) =
+        norbanner_core::geom::dashboard_layout(&cards, l.main_w, gap, panel_floor_w(ui));
     (ids.into_iter().zip(rects).collect(), total)
+}
+
+/// 0.8.3: suelo de ancho del panel. Solo lo piden la
+/// página del clima (comparte tamaño con el panel, sin
+/// salto al abrirla) y la bandeja (una tira legible); con
+/// ambas apagadas el panel encoge a las tarjetas visibles
+/// exactas, sin huecos laterales. El bloque crece hasta el
+/// suelo rellenando sus filas, nunca centrado con vacío.
+fn panel_floor_w(ui: &Ctx) -> f32 {
+    let l = layout(ui);
+    let gap = ui.t.spacing.medium;
+    if ui.config.dashboard.card_visible("weather")
+        || ui.config.dashboard.card_visible("shelf")
+    {
+        l.main_w.min(l.weather_w + gap + l.profile_min_w)
+    } else {
+        0.0
+    }
 }
 
 /// The drawer's natural size: el reacomodo de las tarjetas
@@ -367,9 +390,17 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     } else {
         0.0
     };
-    // Ni vacío del todo: la página del clima comparte tamaño.
-    let w = cards_w.max(l.main_w.min(l.weather_w + gap + l.profile_min_w));
-    let h = (cards_h + shelf_h).max(l.user_h);
+    // 0.8.3: el panel mide lo que ocupan las tarjetas
+    // visibles más la bandeja y los márgenes; sin suelo de
+    // alto (solo bandeja = solo la bandeja) y con suelo de
+    // ancho solo si el clima o la bandeja lo piden. Todo
+    // apagado conserva un panel mínimo, no invisible.
+    let mut w = cards_w.max(panel_floor_w(ui));
+    let mut h = cards_h + shelf_h;
+    if h <= 0.0 {
+        w = w.max(l.main_w.min(l.weather_w + gap + l.profile_min_w));
+        h = l.user_h;
+    }
     (w + t.padding.large * 2.0, h + t.padding.large * 2.0)
 }
 
@@ -441,9 +472,9 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
-    // 0.8.2: tarjetas configurables reacomodadas por tamaño
-    // natural (ver `cards_layout`): apagar una no deforma
-    // ninguna otra. La bandeja va abajo a todo el ancho y
+    // Tarjetas configurables reacomodadas sin huecos (ver
+    // `cards_layout`): apagar una no deforma ninguna otra
+    // ni deja vacío. La bandeja va abajo a todo el ancho y
     // la mascota dentro del perfil: solo se apagan.
     let shelf_visible = ui.config.dashboard.card_visible("shelf");
     let main_h = if shelf_visible {
@@ -456,12 +487,11 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
         super::shelf::draw(ui, shelf);
     }
     let area = Rect::new(area.x, area.y, area.w, main_h.max(0.0));
-    let (cards, (cards_w, _)) = cards_layout(&ui.ctx());
-    // Si el panel es más ancho que las tarjetas (pocas
-    // encendidas, o el mínimo que comparte la página del
-    // clima), el bloque va centrado, no pegado a la izquierda
-    // con un hueco vacío a la derecha.
-    let x0 = area.x + ((area.w - cards_w) / 2.0).max(0.0);
+    let (cards, _) = cards_layout(&ui.ctx());
+    // 0.8.3: las filas rellenan el ancho del panel exacto
+    // (el panel encogió a las tarjetas visibles), así que
+    // el bloque va pegado a la izquierda sin hueco alguno.
+    let x0 = area.x;
     for (id, rect) in cards {
         let rect = Rect::new(x0 + rect.x, area.y + rect.y, rect.w, rect.h);
         match id {

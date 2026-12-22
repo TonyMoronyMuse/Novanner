@@ -6,6 +6,56 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.3] — Novanner by TonyMorony
+
+### Español
+
+- **El panel ya no deja hueco al apagar tarjetas**: la
+  0.8.2 no deformaba ninguna, pero al apagar la hora/reloj
+  quedaba un hueco vacío en el panel (la fila inferior
+  medía menos que la superior y el panel no encogía).
+  Ahora el panel encoge o crece a lo que ocupan las
+  tarjetas visibles: cada fila rellena el ancho exacto,
+  ninguna baja de su tamaño mínimo legible ni de su alto
+  natural, y con todo visible el panel es exacto el de
+  siempre. Sin reloj, el perfil encoge un poco (sobre su
+  mínimo) y la música se pega al bloque; sin la fila
+  superior, la música encoge a lo de la fila de
+  medidores; si solo quedan tarjetas bajas, la música
+  baja debajo a todo el ancho. Vale para cualquier
+  combinación de apagar y reordenar tarjetas (clima,
+  perfil, reloj, calendario, CPU/RAM/disco, música,
+  bandeja y mascota), comprobado con tests de geometría
+  de todos los subconjuntos y ordenamientos: sin huecos,
+  sin solapes, ninguna bajo su mínimo.
+- Originales revisados sin novedades: Norbanner 0.2.23 y
+  Bear Performance 0.5.3, sin cambios. SmartScreen seguirá
+  en rojo («Editor desconocido») por la firma autofirmada.
+
+### English
+
+- **The panel no longer leaves a gap when cards are turned
+  off**: 0.8.2 deformed nothing, but turning the clock off
+  left an empty gap in the panel (the bottom row measured
+  less than the top one and the panel did not shrink).
+  The panel now shrinks or grows to what the visible cards
+  occupy: every row fills the exact width, no card drops
+  below its legible minimum or its natural height, and
+  with everything on the panel is exactly as before.
+  Without the clock, the profile shrinks a little (above
+  its minimum) and the music hugs the block; without the
+  top row, the music shrinks to the meters row; if only
+  short cards remain, the music moves below at full width.
+  This holds for any combination of turning cards off and
+  reordering them (weather, profile, clock, calendar,
+  CPU/RAM/disk, music, shelf and mascot), checked by
+  geometry tests over every subset and ordering: no gaps,
+  no overlaps, nothing below its minimum.
+- Upstreams checked with nothing new: Norbanner 0.2.23
+  and Bear Performance 0.5.3, unchanged. SmartScreen will
+  still show red ("Unknown publisher") for the self-signed
+  signature.
+
 ## [0.8.2] — Novanner by TonyMorony
 
 ### Español

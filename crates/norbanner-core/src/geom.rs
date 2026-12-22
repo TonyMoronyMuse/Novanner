@@ -559,107 +559,276 @@ pub struct DashCard {
     pub side_column: bool,
 }
 
-/// 0.8.2: reacomodo del panel por tarjetas. La 0.8.1 ponía
-/// las tarjetas visibles en huecos POSICIONALES (fila
-/// superior, fila inferior, columna derecha): al apagar el
-/// reloj, el calendario caía en el hueco estrecho del reloj
-/// y sus números se solapaban ilegibles. Ahora cada tarjeta
-/// conserva su tamaño natural y las filas se reacomodan:
+/// 0.8.3: reacomodo del panel por tarjetas, sin huecos.
+/// La 0.8.2 ya no deformaba ninguna al apagar otra, pero
+/// dejaba el hueco vacío: sin reloj, la fila inferior medía
+/// 482 y el panel seguía en 604 por la fila superior, con
+/// 122 px vacíos junto a la música. Ahora el panel encoge
+/// o crece a lo que ocupan las tarjetas visibles:
 ///
-/// - Las principales fluyen en orden por filas de ancho
-///   máximo `main_w` (el ancho de siempre sin la columna
-///   derecha). Una fila tiene el alto de su primera tarjeta;
-///   entra quien no sea más alto que la fila y quepa a lo
-///   ancho con su tamaño natural; si no, fila nueva. Así,
-///   con todo visible en el orden de siempre, el panel es
-///   exacto el de antes (clima+perfil arriba,
+/// - Las principales fluyen en orden por filas de igual
+///   alto y ancho máximo `main_w` (el de siempre sin la
+///   columna derecha). Mezclar altos en una fila dejaba
+///   hueco bajo la tarjeta baja al reordenar; ya no se
+///   mezclan. Con todo visible en el orden de siempre, el
+///   panel es exacto el de antes (clima+perfil arriba,
 ///   reloj+calendario+medidores abajo, música a la derecha).
-/// - Ninguna tarjeta baja de su mínimo: una más ancha que
-///   `main_w` va sola en su fila y el panel crece.
-/// - La flexible de cada fila crece para rellenar el hueco
-///   que deje una tarjeta apagada; si no hay flexible, el
-///   hueco queda vacío y el panel encoge a lo que ocupan
-///   las filas (nunca se estira una tarjeta fija).
-/// - La columna derecha va pegada a las filas, a todo el
-///   alto del panel (si las filas crecen más que ella, se
-///   estira; nunca encoge bajo su alto natural).
+/// - El ancho del bloque se elige entre los anchos
+///   naturales/mínimos de las filas minimizando la
+///   deformación: encoger una flexible (clima/perfil) hasta
+///   su mínimo legible o hacerla crecer cuesta poco; hacer
+///   crecer una fija (reloj/calendario/medidores) cuesta
+///   mucho y solo pasa si ninguna flexible puede absorber
+///   la diferencia (p. ej. sin calendario: el bloque baja
+///   a 382 y reloj+medidores crecen 46 entre los dos, en
+///   vez de dejar 268 de hueco o aplastar el perfil bajo
+///   su mínimo). Ninguna baja nunca de su mínimo ni de su
+///   alto natural.
+/// - Cada fila rellena el ancho del bloque exacto: no queda
+///   hueco al final de ninguna fila y el alto del panel es
+///   la suma de sus filas más los márgenes entre ellas.
+/// - La columna derecha (música) va pegada al bloque y a
+///   todo su alto: encoge hasta su mínimo si el bloque
+///   bajó (sin la fila superior, mide lo de la fila de
+///   medidores) y crece si el bloque creció. Si el bloque
+///   es más bajo que su mínimo (solo quedan tarjetas
+///   bajas), baja debajo del bloque a todo el ancho, con
+///   su alto mínimo: tampoco deja hueco a su lado.
+/// - `min_total_w` es el suelo de ancho total que pide la
+///   página del clima/bandeja cuando están encendidas; el
+///   bloque crece hasta él rellenando, sin huecos laterales.
 ///
 /// Devuelve el rect de cada tarjeta (en el orden de entrada,
 /// origen 0,0) y el tamaño total del contenido.
 #[must_use]
-pub fn dashboard_layout(cards: &[DashCard], main_w: f32, gap: f32) -> (Vec<Rect>, (f32, f32)) {
+pub fn dashboard_layout(
+    cards: &[DashCard],
+    main_w: f32,
+    gap: f32,
+    min_total_w: f32,
+) -> (Vec<Rect>, (f32, f32)) {
     let mut rects = vec![Rect::default(); cards.len()];
-    // Filas de las tarjetas principales: índices por fila.
+    let nat_w = |c: &DashCard| c.w.max(c.min_w);
+    let nat_h = |c: &DashCard| c.h.max(c.min_h);
+    // Filas de las tarjetas principales: índices por fila,
+    // mismo alto y que quepan a lo ancho con tamaño natural
+    // (o encogiendo las flexibles hasta su mínimo).
     let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut row_w = 0.0_f32;
+    let mut row_nat = 0.0_f32;
+    let mut row_min = 0.0_f32;
     let mut row_h = 0.0_f32;
     for (i, card) in cards.iter().enumerate() {
         if card.side_column {
             continue;
         }
-        let w = card.w.max(card.min_w);
-        let h = card.h.max(card.min_h);
+        let w = nat_w(card);
+        let min_w = if card.flexible { card.min_w } else { w };
+        let h = nat_h(card);
         let fits = !rows.is_empty()
-            && h <= row_h + 0.5
-            && row_w + gap + w <= main_w + 0.5;
+            && (h - row_h).abs() <= 0.5
+            && row_min + gap + min_w <= main_w + 0.5
+            && row_nat + gap + w <= main_w + 0.5;
         if fits {
-            row_w += gap + w;
+            row_nat += gap + w;
+            row_min += gap + min_w;
             if let Some(row) = rows.last_mut() {
                 row.push(i);
             }
         } else {
             rows.push(vec![i]);
-            row_w = w;
+            row_nat = w;
+            row_min = min_w;
             row_h = h;
         }
     }
-    // Ancho real del bloque principal: la fila más ancha. Las
-    // flexibles rellenan hasta ahí, no hasta `main_w`, para
-    // que el panel encoja al apagar tarjetas.
-    let natural_w = |row: &[usize]| -> f32 {
-        row.iter()
-            .map(|&i| cards[i].w.max(cards[i].min_w))
+    let row_widths = |row: &[usize]| -> (f32, f32) {
+        let gaps = gap * row.len().saturating_sub(1) as f32;
+        let natural: f32 = row.iter().map(|&i| nat_w(&cards[i])).sum::<f32>() + gaps;
+        let minimum: f32 = row
+            .iter()
+            .map(|&i| {
+                if cards[i].flexible {
+                    cards[i].min_w
+                } else {
+                    nat_w(&cards[i])
+                }
+            })
             .sum::<f32>()
-            + gap * row.len().saturating_sub(1) as f32
+            + gaps;
+        (natural, minimum)
     };
-    let block_w = rows.iter().map(|row| natural_w(row)).fold(0.0, f32::max);
+    let main_h: f32 = rows
+        .iter()
+        .map(|row| nat_h(&cards[row[0]]))
+        .sum::<f32>()
+        + gap * rows.len().saturating_sub(1) as f32;
+    let side: Vec<usize> = cards
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.side_column)
+        .map(|(i, _)| i)
+        .collect();
+    // La lateral va al lado si el bloque alcanza su mínimo;
+    // si no, debajo a todo el ancho (o sola en el origen).
+    let side_beside = !side.is_empty()
+        && !rows.is_empty()
+        && main_h + 0.5 >= side.iter().map(|&i| cards[i].min_h).fold(0.0, f32::max);
+    let side_w = side.iter().map(|&i| nat_w(&cards[i])).fold(0.0, f32::max);
+    // Suelo del bloque: lo que falte para `min_total_w` y,
+    // si la lateral baja debajo, al menos su ancho natural.
+    let mut floor_w = if side_beside {
+        (min_total_w - side_w - gap).max(0.0)
+    } else {
+        min_total_w.max(if rows.is_empty() { 0.0 } else { side_w })
+    };
+    if rows.is_empty() {
+        floor_w = floor_w.max(side_w);
+    }
+    // Ancho del bloque: el candidato que menos deforma.
+    let block_w = if rows.is_empty() {
+        0.0
+    } else {
+        let widths: Vec<(f32, f32)> = rows.iter().map(|r| row_widths(r)).collect();
+        let lo = widths.iter().map(|w| w.1).fold(floor_w, f32::max);
+        let hi = widths
+            .iter()
+            .map(|w| w.0)
+            .fold(main_w.max(floor_w), f32::max);
+        let mut candidates: Vec<f32> = widths.iter().flat_map(|w| [w.0, w.1]).collect();
+        candidates.push(main_w);
+        candidates.push(floor_w);
+        let cost = |w: f32| -> f32 {
+            rows.iter()
+                .zip(&widths)
+                .map(|(row, &(natural, _))| {
+                    let delta = w - natural;
+                    if delta >= 0.0 {
+                        // Crecer: barato si hay flexible que
+                        // absorba, caro si crecen las fijas.
+                        if row.iter().any(|&i| cards[i].flexible) {
+                            delta
+                        } else {
+                            delta * 6.0
+                        }
+                    } else {
+                        // Encoger: solo flexibles, hasta su
+                        // mínimo (el candidato ya lo respeta).
+                        -delta
+                    }
+                })
+                .sum()
+        };
+        candidates
+            .into_iter()
+            .map(|w| w.clamp(lo, hi.max(lo)))
+            .min_by(|a, b| {
+                cost(*a)
+                    .partial_cmp(&cost(*b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    // A igual coste, el bloque más ancho:
+                    // conserva los tamaños de siempre.
+                    .then(b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal))
+            })
+            .unwrap_or(lo)
+    };
+    // Cada fila rellena el bloque exacto.
     let mut y = 0.0_f32;
     for row in &rows {
-        let h = cards[row[0]].h.max(cards[row[0]].min_h);
-        let leftover = (block_w - natural_w(row)).max(0.0);
-        let grow_at = row.iter().rposition(|&i| cards[i].flexible);
+        let h = nat_h(&cards[row[0]]);
+        let (natural, _) = row_widths(row);
+        let delta = block_w - natural;
+        let mut widths: Vec<f32> = row.iter().map(|&i| nat_w(&cards[i])).collect();
+        if delta.abs() > 0.01 {
+            // Quién absorbe: al crecer, la última flexible
+            // de la fila (como en la 0.8.2, el perfil) y si
+            // no hay flexible, las fijas a proporción. Al
+            // encoger, primero la flexible con más margen
+            // hasta su mínimo (el perfil antes que el clima,
+            // que conserva su tamaño), y solo si no basta,
+            // las demás flexibles.
+            if delta > 0.0 {
+                match (0..row.len()).rev().find(|&pos| cards[row[pos]].flexible) {
+                    Some(pos) => widths[pos] += delta,
+                    None => {
+                        let total: f32 = widths.iter().sum();
+                        for w in &mut widths {
+                            *w += delta * *w / total;
+                        }
+                    }
+                }
+            } else {
+                let mut resto = -delta;
+                let mut flexibles: Vec<usize> = (0..row.len())
+                    .filter(|&pos| {
+                        let c = &cards[row[pos]];
+                        c.flexible && nat_w(c) > c.min_w + 0.01
+                    })
+                    .collect();
+                flexibles.sort_by(|&a, &b| {
+                    let cap = |pos: usize| nat_w(&cards[row[pos]]) - cards[row[pos]].min_w;
+                    cap(b).partial_cmp(&cap(a)).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                for pos in flexibles {
+                    if resto <= 0.01 {
+                        break;
+                    }
+                    let capacidad = widths[pos] - cards[row[pos]].min_w;
+                    let quita = resto.min(capacidad);
+                    widths[pos] -= quita;
+                    resto -= quita;
+                }
+            }
+        }
         let mut x = 0.0_f32;
         for (pos, &i) in row.iter().enumerate() {
-            let card = cards[i];
-            let mut w = card.w.max(card.min_w);
-            if grow_at == Some(pos) {
-                w += leftover;
-            }
-            rects[i] = Rect::new(x, y, w, card.h.max(card.min_h));
-            x += w + gap;
+            rects[i] = Rect::new(x, y, widths[pos], nat_h(&cards[i]));
+            x += widths[pos] + gap;
         }
         y += h + gap;
     }
-    let main_h = if rows.is_empty() { 0.0 } else { y - gap };
-    // Columna derecha (la música): pegada al bloque, a todo
-    // el alto; sin bloque principal, sola en el origen.
     let mut total_w = block_w;
     let mut total_h = main_h;
-    let mut side_y = 0.0_f32;
-    for (i, card) in cards.iter().enumerate() {
-        if !card.side_column {
-            continue;
+    if side_beside {
+        let mut side_y = 0.0_f32;
+        for (n, &i) in side.iter().enumerate() {
+            let card = &cards[i];
+            // Una sola lateral ocupa todo el alto del bloque
+            // (encoge a su mínimo o crece con él); si hubiera
+            // varias, cada una su alto natural.
+            let h = if side.len() == 1 {
+                main_h.max(card.min_h)
+            } else if n == 0 {
+                nat_h(card).max(main_h)
+            } else {
+                nat_h(card)
+            };
+            rects[i] = Rect::new(block_w + gap, side_y, nat_w(card), h);
+            side_y += h + gap;
+            total_h = total_h.max(side_y - gap);
         }
-        let w = card.w.max(card.min_w);
-        let h = card.h.max(card.min_h);
-        let x = if block_w > 0.0 { block_w + gap } else { 0.0 };
-        // Una sola tarjeta lateral se estira al alto del
-        // bloque si este creció; nunca encoge.
-        let drawn_h = if side_y == 0.0 { h.max(main_h) } else { h };
-        rects[i] = Rect::new(x, side_y, w, drawn_h);
-        side_y += drawn_h + gap;
-        total_w = total_w.max(x + w);
-        total_h = total_h.max(side_y - gap);
+        total_w = block_w + gap + side_w;
+    } else {
+        // Debajo del bloque (o sola): a todo el ancho, con
+        // su alto mínimo si hay bloque y el natural si va
+        // sola. El ancho respeta el suelo pedido.
+        let w = block_w.max(floor_w).max(side_w);
+        let mut side_y = if rows.is_empty() { 0.0 } else { main_h + gap };
+        for &i in &side {
+            let card = &cards[i];
+            let h = if rows.is_empty() {
+                nat_h(card)
+            } else {
+                card.min_h
+            };
+            rects[i] = Rect::new(0.0, side_y, w, h);
+            side_y += h + gap;
+            total_w = total_w.max(w);
+            total_h = total_h.max(side_y - gap);
+        }
+        if rows.is_empty() && side.is_empty() {
+            total_w = 0.0;
+            total_h = 0.0;
+        }
     }
     (rects, (total_w, total_h))
 }
@@ -1353,11 +1522,13 @@ mod geometria_final_082_tests {
         assert!(!fin.scroll_x && !fin.scroll_y);
     }
 
-    // ---- Panel/dashboard por tarjetas (0.8.2) ----
+    // ---- Panel/dashboard por tarjetas (0.8.2/0.8.3) ----
 
     // Tamaños naturales típicos (tokens por defecto):
     // clima/perfil arriba, reloj/calendario/medidores abajo,
-    // música a la derecha a todo el alto.
+    // música a la derecha a todo el alto (mínimo: lo de la
+    // fila de medidores, para encoger si se apaga la fila
+    // superior sin dejar hueco).
     fn tarjetas() -> Vec<(&'static str, DashCard)> {
         let (user_h, row_h, gap) = (84.0, 304.0, 12.0);
         vec![
@@ -1366,27 +1537,40 @@ mod geometria_final_082_tests {
             ("clock", DashCard { w: 110.0, h: row_h, min_w: 110.0, min_h: row_h, flexible: false, side_column: false }),
             ("calendar", DashCard { w: 256.0, h: row_h, min_w: 256.0, min_h: row_h, flexible: false, side_column: false }),
             ("resources", DashCard { w: 214.0, h: row_h, min_w: 214.0, min_h: row_h, flexible: false, side_column: false }),
-            ("media", DashCard { w: 220.0, h: user_h + gap + row_h, min_w: 220.0, min_h: user_h + gap + row_h, flexible: false, side_column: true }),
+            ("media", DashCard { w: 220.0, h: user_h + gap + row_h, min_w: 220.0, min_h: row_h, flexible: false, side_column: true }),
         ]
     }
     const MAIN_W: f32 = 604.0; // 110 + 256 + 214 + 2*12
     const GAP: f32 = 12.0;
 
     fn comprobar(nombre: &str, visibles: &[(&str, DashCard)]) {
+        comprobar_con_suelo(nombre, visibles, 0.0);
+    }
+
+    fn comprobar_con_suelo(nombre: &str, visibles: &[(&str, DashCard)], suelo: f32) {
         let cards: Vec<DashCard> = visibles.iter().map(|(_, c)| *c).collect();
-        let (rects, (total_w, total_h)) = dashboard_layout(&cards, MAIN_W, GAP);
+        let (rects, (total_w, total_h)) = dashboard_layout(&cards, MAIN_W, GAP, suelo);
         assert_eq!(rects.len(), cards.len());
+        assert!(total_w + 0.5 >= suelo, "{nombre}: ancho {total_w} bajo el suelo {suelo}");
         for ((id, card), rect) in visibles.iter().zip(&rects) {
             assert!(
                 rect.w >= card.min_w - 0.5 && rect.h >= card.min_h - 0.5,
                 "{nombre}: {id} aplastada a {}x{} (mínimo {}x{})",
                 rect.w, rect.h, card.min_w, card.min_h
             );
-            // Las fijas conservan su tamaño natural exacto.
+            // Las fijas nunca encogen bajo su natural; su
+            // alto es siempre el natural (la música puede
+            // encoger hasta su mínimo o bajar debajo).
             if !card.flexible && !card.side_column {
-                assert_eq!((rect.w, rect.h), (card.w, card.h), "{nombre}: {id} deformada");
+                assert!(rect.w >= card.w - 0.5, "{nombre}: {id} encogió a {}", rect.w);
+                assert_eq!(rect.h, card.h, "{nombre}: {id} alto deformado");
             }
-            assert!(rect.right() <= total_w + 0.5 && rect.bottom() <= total_h + 0.5);
+            if card.flexible {
+                assert_eq!(rect.h, card.h, "{nombre}: {id} alto deformado");
+            }
+            assert!(rect.x >= -0.5 && rect.y >= -0.5);
+            assert!(rect.right() <= total_w + 0.5 && rect.bottom() <= total_h + 0.5,
+                "{nombre}: {id} fuera del panel {total_w}x{total_h}: {rect:?}");
         }
         // Sin solapes entre tarjetas.
         for i in 0..rects.len() {
@@ -1398,13 +1582,63 @@ mod geometria_final_082_tests {
                 );
             }
         }
+        if visibles.is_empty() {
+            assert_eq!((total_w, total_h), (0.0, 0.0));
+            return;
+        }
+        // Sin hueco: el área del panel es exactamente las
+        // tarjetas más las tiras de margen entre ellas. Se
+        // comprueba por descompresión de coordenadas: todo
+        // punto del panel o está en una tarjeta o a menos
+        // de un margen de ella en algún eje... en la
+        // práctica, el área vacía debe ser solo márgenes:
+        // cada celda vacía toca una tarjeta por algún lado
+        // a distancia <= GAP o es la tira entre filas.
+        let mut xs: Vec<f32> = vec![0.0, total_w];
+        let mut ys: Vec<f32> = vec![0.0, total_h];
+        for r in &rects {
+            xs.push(r.x);
+            xs.push(r.right());
+            ys.push(r.y);
+            ys.push(r.bottom());
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        xs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        for xi in 0..xs.len() - 1 {
+            for yi in 0..ys.len() - 1 {
+                let (x0, x1, y0, y1) = (xs[xi], xs[xi + 1], ys[yi], ys[yi + 1]);
+                if x1 - x0 < 0.01 || y1 - y0 < 0.01 {
+                    continue;
+                }
+                let cx = (x0 + x1) / 2.0;
+                let cy = (y0 + y1) / 2.0;
+                let dentro = rects.iter().any(|r| r.contains(cx, cy));
+                if !dentro {
+                    // Celda vacía: solo vale si es una tira
+                    // de margen (estrecha en algún eje).
+                    assert!(
+                        x1 - x0 <= GAP + 0.5 || y1 - y0 <= GAP + 0.5,
+                        "{nombre}: hueco vacío de {}x{} en ({x0},{y0}), panel {total_w}x{total_h}, rects {rects:?}",
+                        x1 - x0, y1 - y0
+                    );
+                }
+            }
+        }
+        // El panel toca los cuatro bordes con tarjetas: ni
+        // sobra ancho ni alto (encoge a lo visible).
+        assert!(rects.iter().any(|r| r.x.abs() < 0.5), "{nombre}: sobra izquierda");
+        assert!(rects.iter().any(|r| (r.right() - total_w).abs() < 0.5), "{nombre}: sobra derecha");
+        assert!(rects.iter().any(|r| r.y.abs() < 0.5), "{nombre}: sobra arriba");
+        assert!(rects.iter().any(|r| (r.bottom() - total_h).abs() < 0.5), "{nombre}: sobra abajo");
     }
 
     #[test]
     fn panel_todo_visible_es_el_de_siempre_exacto() {
         let todas = tarjetas();
         let cards: Vec<DashCard> = todas.iter().map(|(_, c)| *c).collect();
-        let (rects, total) = dashboard_layout(&cards, MAIN_W, GAP);
+        let (rects, total) = dashboard_layout(&cards, MAIN_W, GAP, 0.0);
         assert_eq!(total, (MAIN_W + GAP + 220.0, 84.0 + GAP + 304.0));
         // Clima+perfil arriba; reloj+calendario+medidores
         // abajo; música a la derecha a todo el alto.
@@ -1417,73 +1651,87 @@ mod geometria_final_082_tests {
     }
 
     #[test]
-    fn panel_apagar_cualquier_tarjeta_no_deforma_las_demas() {
+    fn panel_sin_reloj_encoge_sin_hueco() {
+        // El caso de Tony en la 0.8.2: al apagar la hora
+        // quedaba un hueco vacío en el panel. Ahora el
+        // bloque baja de 604 a 482 (lo de calendario+
+        // medidores), el perfil encoge a 277 (sobre su
+        // mínimo 238) y la música se pega al bloque.
         let todas = tarjetas();
-        // Apagar una (el caso de Tony: sin reloj, el
-        // calendario se aplastaba en el hueco del reloj).
-        for apagada in 0..todas.len() {
-            let visibles: Vec<_> = todas
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != apagada)
-                .map(|(_, t)| *t)
-                .collect();
-            comprobar(&format!("sin {}", todas[apagada].0), &visibles);
-        }
-        // Sin reloj, el calendario conserva su ancho natural
-        // exacto y va pegado al borde izquierdo de su fila.
         let sin_reloj: Vec<_> = todas.iter().filter(|(id, _)| *id != "clock").copied().collect();
         let cards: Vec<DashCard> = sin_reloj.iter().map(|(_, c)| *c).collect();
-        let (rects, _) = dashboard_layout(&cards, MAIN_W, GAP);
-        let calendario = rects[sin_reloj.iter().position(|(id, _)| *id == "calendar").unwrap()];
-        assert_eq!((calendario.x, calendario.w, calendario.h), (0.0, 256.0, 304.0));
-        // Apagar dos y tres, todas las combinaciones.
-        for a in 0..todas.len() {
-            for b in a + 1..todas.len() {
-                let visibles: Vec<_> = todas
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != a && *i != b)
-                    .map(|(_, t)| *t)
-                    .collect();
-                comprobar(&format!("sin {} ni {}", todas[a].0, todas[b].0), &visibles);
-                for c in b + 1..todas.len() {
-                    let visibles: Vec<_> = todas
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != a && *i != b && *i != c)
-                        .map(|(_, t)| *t)
-                        .collect();
-                    comprobar(
-                        &format!("sin {}, {} ni {}", todas[a].0, todas[b].0, todas[c].0),
-                        &visibles,
-                    );
-                }
-            }
-        }
-        // Una sola tarjeta, y ninguna.
-        for sola in &todas {
-            comprobar(&format!("solo {}", sola.0), &[*sola]);
-        }
-        let (rects, total) = dashboard_layout(&[], MAIN_W, GAP);
-        assert!(rects.is_empty() && total == (0.0, 0.0));
+        let (rects, total) = dashboard_layout(&cards, MAIN_W, GAP, 0.0);
+        assert_eq!(total, (482.0 + GAP + 220.0, 400.0));
+        let buscar = |id: &str| rects[sin_reloj.iter().position(|(n, _)| *n == id).unwrap()];
+        assert_eq!(buscar("calendar"), Rect::new(0.0, 96.0, 256.0, 304.0));
+        assert_eq!(buscar("resources"), Rect::new(268.0, 96.0, 214.0, 304.0));
+        assert_eq!(buscar("weather"), Rect::new(0.0, 0.0, 193.0, 84.0));
+        assert_eq!(buscar("profile"), Rect::new(205.0, 0.0, 277.0, 84.0));
+        assert_eq!(buscar("media"), Rect::new(494.0, 0.0, 220.0, 400.0));
+        comprobar("sin reloj", &sin_reloj);
     }
 
     #[test]
-    fn panel_reordenado_tambien_conserva_tamanos() {
+    fn panel_apagar_cualquier_combinacion_sin_hueco() {
         let todas = tarjetas();
-        // Órdenes razonables que el usuario puede elegir,
-        // incluida la música primero y el calendario primero.
-        for orden in [
-            [5, 0, 1, 2, 3, 4],
-            [3, 0, 1, 2, 4, 5],
-            [1, 0, 4, 3, 2, 5],
-            [2, 3, 4, 0, 1, 5],
-            [4, 3, 2, 1, 0, 5],
-            [0, 2, 1, 3, 4, 5],
-        ] {
-            let visibles: Vec<_> = orden.iter().map(|&i| todas[i]).collect();
-            comprobar(&format!("orden {orden:?}"), &visibles);
+        // Todos los subconjuntos en el orden de siempre:
+        // apagar una, pares, tríos, cada una sola, ninguna.
+        for mascara in 0..(1usize << todas.len()) {
+            let visibles: Vec<_> = todas
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mascara & (1 << i) != 0)
+                .map(|(_, t)| *t)
+                .collect();
+            let nombres: Vec<_> = visibles.iter().map(|(id, _)| *id).collect();
+            comprobar(&format!("visibles {nombres:?}"), &visibles);
+            // Y con el suelo de la página del clima (con
+            // alguna tarjeta; vacío del todo lo resuelve
+            // el tamaño del panel, no la geometría).
+            if !visibles.is_empty() {
+                comprobar_con_suelo(&format!("suelo {nombres:?}"), &visibles, 443.0);
+            }
         }
+    }
+
+    #[test]
+    fn panel_reordenado_tambien_sin_hueco() {
+        let todas = tarjetas();
+        // Todas las permutaciones de las seis tarjetas.
+        fn permutar(
+            base: &[(&'static str, DashCard)],
+            usados: &mut Vec<bool>,
+            actual: &mut Vec<(&'static str, DashCard)>,
+            f: &mut dyn FnMut(&[(&'static str, DashCard)]),
+        ) {
+            if actual.len() == base.len() {
+                f(actual);
+                return;
+            }
+            for i in 0..base.len() {
+                if !usados[i] {
+                    usados[i] = true;
+                    actual.push(base[i]);
+                    permutar(base, usados, actual, f);
+                    actual.pop();
+                    usados[i] = false;
+                }
+            }
+        }
+        let mut usados = vec![false; todas.len()];
+        let mut actual = Vec::new();
+        permutar(&todas, &mut usados, &mut actual, &mut |orden| {
+            let nombres: Vec<_> = orden.iter().map(|(id, _)| *id).collect();
+            comprobar(&format!("orden {nombres:?}"), orden);
+        });
+        // Reordenamientos con tarjetas apagadas (sin reloj,
+        // el caso de Tony, en cualquier orden).
+        let sin_reloj: Vec<_> = todas.iter().filter(|(id, _)| *id != "clock").copied().collect();
+        let mut usados = vec![false; sin_reloj.len()];
+        let mut actual = Vec::new();
+        permutar(&sin_reloj, &mut usados, &mut actual, &mut |orden| {
+            let nombres: Vec<_> = orden.iter().map(|(id, _)| *id).collect();
+            comprobar(&format!("sin reloj orden {nombres:?}"), orden);
+        });
     }
 }
