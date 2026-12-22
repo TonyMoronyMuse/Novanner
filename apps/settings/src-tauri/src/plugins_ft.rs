@@ -385,3 +385,39 @@ pub async fn export_plugin_ft(id: String, folder: String) -> Result<String, Stri
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// 0.7.0: quita un plugin añadido por el usuario: su carpeta entera
+/// (manifest, `config.json` e `instancias/` van con ella; para
+/// conservarlo está Exportar antes). Los incluidos de fábrica no se
+/// desinstalan — solo se desactivan — porque el shell los resincroniza
+/// desde junto al exe y volverían solos. La pestaña quita también sus
+/// tarjetas del escritorio y su marca de desactivado en la config.
+#[tauri::command]
+pub async fn uninstall_plugin_ft(id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_id(&id) {
+            return Err("id-invalido".into());
+        }
+        let dir = norbanner_config::plugins_dir().join(&id);
+        let manifest_text =
+            fs::read_to_string(dir.join("manifest.json")).map_err(|_| "sin-manifest".to_string())?;
+        let manifest: serde_json::Value =
+            serde_json::from_str(&manifest_text).map_err(|_| "manifest-invalido".to_string())?;
+        if manifest["incluido"].as_bool().unwrap_or(false) {
+            return Err("incluido-no-desinstalable".into());
+        }
+        // La carpeta debe ser exactamente plugins/<id>, sin enlaces
+        // que apunten fuera: canonicalizar y comprobar el padre.
+        let canonica = dir.canonicalize().map_err(|e| e.to_string())?;
+        let padre = norbanner_config::plugins_dir()
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        if canonica.parent() != Some(padre.as_path()) {
+            return Err("ruta-invalida".into());
+        }
+        fs::remove_dir_all(&canonica).map_err(|e| e.to_string())?;
+        Ok(id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

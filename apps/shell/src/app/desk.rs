@@ -1103,6 +1103,7 @@ impl App {
             "fuente": self.config.appearance.font.family.sans,
         })
         .to_string();
+        crate::arranque::widgets_esperados(desired.len());
         self.plugins.sync(&desired, &tema);
         // ft.15: native app-card menu "Quitar tarjeta".
         for (plugin, instancia) in self.plugins.take_quitar() {

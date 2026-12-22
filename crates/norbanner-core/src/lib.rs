@@ -3,7 +3,9 @@
 //! calculator and synced lyrics.
 
 pub mod anim;
+pub mod arranque;
 pub mod calc;
+pub mod desinstalar;
 pub mod calendar;
 pub mod fullscreen;
 pub mod fuzzy;

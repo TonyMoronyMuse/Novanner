@@ -543,6 +543,8 @@ struct View {
     cara_cargada: bool,
     /// First load of the page (`tipo: "web"`) finished.
     pagina_cargada: bool,
+    /// 0.7.0: its first load already counted in the arranque log.
+    arranque_cargado: bool,
     editando: bool,
     scale: f32,
     radio: i32,
@@ -1755,6 +1757,13 @@ pub struct PluginHost {
     /// Cards the user asked to remove from the native menu (ft.15);
     /// the desktop drains this and drops the widget.
     quitar: Vec<(String, String)>,
+    /// 0.7.0 arranque en dos tiempos: ms (desde que el proceso
+    /// empezó) en que se creó el último widget, si queda alguno por
+    /// crear por el escalonado, y si el escalonado ya terminó (desde
+    /// ahí un widget nuevo se crea al instante, como siempre).
+    arranque_ultimo_creado_ms: Option<u64>,
+    arranque_pendiente: bool,
+    arranque_completo: bool,
 }
 
 impl Default for PluginHost {
@@ -1784,6 +1793,9 @@ impl PluginHost {
             outbox,
             apps_cache: None,
             quitar: Vec::new(),
+            arranque_ultimo_creado_ms: None,
+            arranque_pendiente: false,
+            arranque_completo: false,
         }
     }
 
@@ -1882,6 +1894,23 @@ impl PluginHost {
     /// wants a frame, and `sync` — which drains these — runs from
     /// render; without this a click on a quiet desktop waited for
     /// the next unrelated frame.
+    /// 0.7.0: quedan widgets por crear por el escalonado del
+    /// arranque; el shell arma un temporizador con el respiro que
+    /// falta en vez de girar en vacío esperando.
+    #[must_use]
+    pub fn creacion_pendiente(&self) -> bool {
+        self.arranque_pendiente && !self.arranque_completo
+    }
+
+    /// Ms que faltan para poder crear el siguiente widget (0 si ya).
+    #[must_use]
+    pub fn respiro_restante_ms(&self) -> u64 {
+        self.arranque_ultimo_creado_ms.map_or(0, |ultimo| {
+            norbanner_core::arranque::RESPIRO_WIDGET_MS
+                .saturating_sub(crate::arranque::ms().saturating_sub(ultimo))
+        })
+    }
+
     pub fn has_pending(&self) -> bool {
         ACCIONES_WEB.with(|a| !a.borrow().is_empty())
             || ACCIONES.with(|a| !a.borrow().is_empty())
@@ -2166,6 +2195,16 @@ impl PluginHost {
         // by identity of plugin+owner order is fragile, so instead walk
         // desired again and claim views afresh.
         let mut claimed = vec![false; self.views.len()];
+        // 0.7.0: durante el arranque los widgets se crean de uno en
+        // uno, con respiro, y solo tras la primera pintura de la
+        // barra (antes se creaban todos en el primer frame, antes de
+        // pintar la barra: segundos de pantalla sin Novanner al
+        // iniciar sesión). El que espera no nace invisible ni
+        // suspendido: simplemente aún no se crea, y su tarjeta
+        // nativa ya se ve en el escritorio. Terminado el arranque
+        // (`arranque_completo`), crear es inmediato como siempre.
+        let mut creados_esta_ronda = 0usize;
+        let mut pendiente = false;
         // 0.6.8: while a web card has focus, no z-order sinking at
         // all (see `web_enfocado`); it resumes the sync after focus
         // leaves. Counted for the diag line. 0.6.9: never while
@@ -2195,20 +2234,38 @@ impl PluginHost {
                     claimed[i] = true;
                     i
                 }
-                None => match self
-                    .manifests
-                    .iter()
-                    .find(|m| m.id == want.plugin)
-                    .cloned()
-                    .and_then(|manifest| self.create(&manifest, want, tema_json))
-                {
-                    Some(view) => {
-                        self.views.push(view);
-                        claimed.push(true);
-                        self.views.len() - 1
+                None => {
+                    if !self.arranque_completo
+                        && !norbanner_core::arranque::puede_crear_widget(
+                            crate::arranque::ya_pinto(),
+                            creados_esta_ronda,
+                            self.arranque_ultimo_creado_ms,
+                            crate::arranque::ms(),
+                        )
+                    {
+                        pendiente = true;
+                        continue;
                     }
-                    None => continue,
-                },
+                    match self
+                        .manifests
+                        .iter()
+                        .find(|m| m.id == want.plugin)
+                        .cloned()
+                        .and_then(|manifest| self.create(&manifest, want, tema_json))
+                    {
+                        Some(view) => {
+                            creados_esta_ronda += 1;
+                            self.arranque_ultimo_creado_ms = Some(crate::arranque::ms());
+                            self.views.push(view);
+                            claimed.push(true);
+                            self.views.len() - 1
+                        }
+                        None => {
+                            pendiente = true;
+                            continue;
+                        }
+                    }
+                }
             };
             let view = &mut self.views[index];
             if view.rect != want.rect || view.scale != want.scale || view.radio != want.radio {
@@ -2432,6 +2489,10 @@ impl PluginHost {
         // 0.6.8: typing-latency diag (counts/times only, no URLs or
         // personal data). A sync over 50 ms is named in the log at
         // most every 10 s, with whether a web card had focus.
+        self.arranque_pendiente = pendiente;
+        if !pendiente && crate::arranque::ya_pinto() {
+            self.arranque_completo = true;
+        }
         let ms = sync_inicio.elapsed().as_millis() as u64;
         self.diag_syncs += 1;
         self.diag_sync_ms += ms;
@@ -3015,6 +3076,7 @@ impl PluginHost {
             suspension_aplicada: false,
             cara_cargada: false,
             pagina_cargada: false,
+            arranque_cargado: false,
             editando: false,
             scale: want.scale,
             radio: want.radio,
@@ -3062,6 +3124,12 @@ impl PluginHost {
             }
         }
         place(&mut view);
+        crate::arranque::widget_creado();
+        if view.webview.is_none() && view.page.is_none() {
+            // Native card: nothing to load, born ready.
+            view.arranque_cargado = true;
+            crate::arranque::widget_cargado();
+        }
         if view.webview.is_some() || view.page.is_some() {
             norbanner_shell::log::line(&format!(
                 "plugin web {}/{}: creado, cargando (boton de configuracion {}, pagina {})",
@@ -3100,6 +3168,12 @@ impl PluginHost {
                         "plugin web {}/{}: cara cargada",
                         view.plugin, view.instancia
                     ));
+                    if !view.arranque_cargado
+                        && (view.page.is_none() || view.pagina_cargada)
+                    {
+                        view.arranque_cargado = true;
+                        crate::arranque::widget_cargado();
+                    }
                 }
                 continue;
             }
@@ -3113,6 +3187,10 @@ impl PluginHost {
                         "plugin web {}/{}: pagina cargada",
                         view.plugin, view.instancia
                     ));
+                    if !view.arranque_cargado && view.cara_cargada {
+                        view.arranque_cargado = true;
+                        crate::arranque::widget_cargado();
+                    }
                 }
                 if let Some(url) = args["url"].as_str().filter(|u| es_http(u)) {
                     if view.url != url {

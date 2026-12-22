@@ -298,6 +298,19 @@ export const pickPluginFolder = () => invoke<string | null>("pick_plugin_folder"
 export const inspectPluginFt = (path: string) => invoke<PluginPackage>("inspect_plugin_ft", { path });
 export const installPluginFt = (path: string) => invoke<string>("install_plugin_ft", { path });
 export const exportPluginFt = (id: string, folder: string) => invoke<string>("export_plugin_ft", { id, folder });
+export const uninstallPluginFt = (id: string) => invoke<string>("uninstall_plugin_ft", { id });
+
+/** 0.7.0: pestaña Desinstalar — programas del registro de Windows. */
+export interface Programa {
+  id: string; nombre: string; editor: string; version: string;
+  tamanoKb: number; fecha: string; icono: string;
+  sistema: boolean; esNovanner: boolean; silencioso: boolean; desinstalable: boolean;
+}
+export const listarProgramas = () => invoke<Programa[]>("listar_programas");
+export const desinstalarPrograma = (id: string, silencioso: boolean) =>
+  invoke<string>("desinstalar_programa", { id, silencioso });
+export const programaIcono = (displayIcon: string) =>
+  invoke<string | null>("programa_icono", { displayIcon });
 
 /** Rendimiento / Gaming (motor basado en Bear Performance, MIT). */
 export interface PerfTweak {

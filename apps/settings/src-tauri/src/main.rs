@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod desinstalar;
 mod fonts;
 mod performance;
 mod plugins;
@@ -986,6 +987,10 @@ fn main() {
             plugins_ft::inspect_plugin_ft,
             plugins_ft::install_plugin_ft,
             plugins_ft::export_plugin_ft,
+            plugins_ft::uninstall_plugin_ft,
+            desinstalar::listar_programas,
+            desinstalar::desinstalar_programa,
+            desinstalar::programa_icono,
             performance::performance_status,
             performance::performance_clean_scan,
             performance::performance_processes,

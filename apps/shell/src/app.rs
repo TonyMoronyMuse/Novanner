@@ -144,6 +144,8 @@ const TIMER_LANGUAGE: usize = 42;
 const TIMER_START: usize = 43;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
+/// 0.7.0: despierta el arranque diferido (pasos y respiro de widgets).
+const TIMER_ARRANQUE: usize = 45;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -1318,6 +1320,14 @@ pub struct App {
     liquid: bool,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
+    /// 0.7.0 arranque en dos tiempos: 0 sin pintar, 1 barra pintada,
+    /// 2 primer bloque diferido hecho, 3 segundo bloque hecho,
+    /// 4 arranque terminado (resumen en el log).
+    arranque_paso: u8,
+    /// Cuándo fue la primera pintura (reloj de los diferidos).
+    arranque_pintura_en: Option<Instant>,
+    /// El temporizador de arranque despertó: hay un paso que mirar.
+    arranque_despierto: bool,
 }
 
 impl App {
@@ -1326,6 +1336,7 @@ impl App {
     pub fn new(recovered: bool) -> Result<Self> {
         let config_path = norbanner_config::default_path();
         let (config, error) = norbanner_config::load_or_default(&config_path);
+        crate::arranque::config();
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
         }
@@ -1507,6 +1518,9 @@ impl App {
                 .ok(),
             config_path,
             config,
+            arranque_paso: 0,
+            arranque_pintura_en: None,
+            arranque_despierto: false,
         };
         app.state.started = Some(Instant::now());
         app.state.user_name = norbanner_shell::user::display_name();
@@ -1518,12 +1532,19 @@ impl App {
         app.update_language_key();
         if app.config.general.replace_taskbar {
             taskbar::take_over();
-            app.tray_host = crate::tray_host::TrayHost::start();
+            // 0.7.0: el anfitrión de bandeja anuncia con un broadcast
+            // que espera a cada ventana; corre tras la primera
+            // pintura (arranque_diferidos_1), no antes.
         }
         app.sync_screens()?;
         app.sync_desks();
-        app.refresh_all();
-        app.start_workers();
+        // 0.7.0: solo el reloj para la primera pintura. Batería, red,
+        // volumen, media, escritorios y ventanas (refresh_all) son
+        // consultas COM que al iniciar sesión compiten con todo lo
+        // demás; corren tras pintar y la barra se actualiza en el
+        // siguiente frame. Igual los workers (fondo, catálogo de
+        // apps, brillo DDC/CI, mezclador): arranque_diferidos_*.
+        app.state.clock = Clock::now();
         app.recompute_theme();
         // SAFETY: Timers on our own window. The quick ones (the poll, the
         // avatar's beat) run only while needed: see `keep_polling`.
@@ -1535,13 +1556,9 @@ impl App {
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
-        app.request_shelf_thumbs();
-        app.resume_update();
-        // Wallpaper Engine, if it already runs, has the desktop's wallpaper.
-        let engine = norbanner_shell::wallpaper::engine_showing();
-        if engine.is_some() {
-            app.engine_changed(engine);
-        }
+        // 0.7.0: miniaturas de la repisa, aviso de actualización y la
+        // mirada a Wallpaper Engine esperan a los diferidos: ninguno
+        // se ve en la primera pintura.
         // The intro covers the screens while everything else settles.
         if app.config.appearance.startup_animation && !recovered {
             app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
@@ -1580,7 +1597,96 @@ impl App {
         }
     }
 
-    fn start_workers(&mut self) {
+    /// 0.7.0 primer bloque diferido, un respiro tras la primera
+    /// pintura: estado del sistema, anfitrión de bandeja y los
+    /// workers que alimentan lo visible (fondo, mascota, catálogo).
+    fn arranque_diferidos_1(&mut self) {
+        self.refresh_all();
+        if self.config.general.replace_taskbar && self.tray_host.is_none() {
+            self.tray_host = crate::tray_host::TrayHost::start();
+        }
+        self.start_workers_visibles();
+        self.mark_all_dirty();
+    }
+
+    /// 0.7.0 segundo bloque diferido: lo que nadie mira al arrancar
+    /// (brillo DDC/CI, mezclador, miniaturas, actualización,
+    /// Wallpaper Engine y la migración del inicio automático, que
+    /// además sube la prioridad de la tarea a normal).
+    fn arranque_diferidos_2(&mut self) {
+        self.start_workers_lentos();
+        self.request_shelf_thumbs();
+        self.resume_update();
+        let engine = norbanner_shell::wallpaper::engine_showing();
+        if engine.is_some() {
+            self.engine_changed(engine);
+        }
+        // Task Scheduler COM, fuera del hilo de la interfaz.
+        let _ = thread::Builder::new()
+            .name("autostart-migrate".into())
+            .spawn(norbanner_shell::autostart::migrate);
+    }
+
+    /// Arma el temporizador que despierta el siguiente paso del
+    /// arranque (sin girar en vacío en el bucle de mensajes).
+    fn arranque_armar(&self, ms: u64) {
+        // SAFETY: One-shot timer on our own window.
+        unsafe {
+            SetTimer(
+                Some(self.control),
+                TIMER_ARRANQUE,
+                u32::try_from(ms.clamp(16, 60_000)).unwrap_or(60_000),
+                None,
+            );
+        }
+    }
+
+    /// Avanza los pasos diferidos según el reloj desde la primera
+    /// pintura. Lo llama render; el temporizador y el tick de cada
+    /// segundo garantizan que se le vuelve a llamar aunque nada se
+    /// mueva en pantalla.
+    fn arranque_tick(&mut self) {
+        if self.arranque_paso == 0 || self.arranque_paso >= 4 {
+            return;
+        }
+        let Some(pintura) = self.arranque_pintura_en else {
+            return;
+        };
+        let desde = pintura.elapsed().as_millis() as u64;
+        if self.arranque_paso == 1 {
+            if desde >= norbanner_core::arranque::DIFERIDOS_1_MS {
+                self.arranque_diferidos_1();
+                self.arranque_paso = 2;
+                self.arranque_armar(
+                    norbanner_core::arranque::DIFERIDOS_2_MS
+                        .saturating_sub(desde),
+                );
+            } else {
+                self.arranque_armar(
+                    norbanner_core::arranque::DIFERIDOS_1_MS - desde,
+                );
+            }
+        }
+        if self.arranque_paso == 2 && desde >= norbanner_core::arranque::DIFERIDOS_2_MS {
+            self.arranque_diferidos_2();
+            self.arranque_paso = 3;
+        }
+        if self.arranque_paso == 3 && !self.plugins.creacion_pendiente() {
+            if crate::arranque::completo(true) {
+                crate::arranque::resumen(false);
+                self.arranque_paso = 4;
+            } else if crate::arranque::ms() > 60_000 {
+                // Algo no terminó (un widget que no se pudo crear):
+                // el resumen sale igual, marcado parcial.
+                crate::arranque::resumen(true);
+                self.arranque_paso = 4;
+            } else {
+                self.arranque_armar(1_000);
+            }
+        }
+    }
+
+    fn start_workers_visibles(&mut self) {
         crate::pace::watch();
         let control = self.control.0 as isize;
         let notify = move || {
@@ -1625,6 +1731,24 @@ impl App {
                 let _ = tx.send(Work::Apps(apps, pins, used));
                 notify();
             });
+    }
+
+    /// 0.7.0: brillo DDC/CI y mezclador, en el segundo bloque
+    /// diferido; nadie los mira en los primeros segundos y DDC/CI
+    /// puede tardar en responder al arrancar.
+    fn start_workers_lentos(&mut self) {
+        let control = self.control.0 as isize;
+        let notify = move || {
+            // SAFETY: Posting to a possibly destroyed window is harmless.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(HWND(control as *mut _)),
+                    WM_WORKER,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        };
         // Brightness over DDC/CI is slow: one worker owns it.
         let (btx, brx) = mpsc::channel::<(isize, Option<f32>)>();
         let tx = self.work_tx.clone();
@@ -6325,6 +6449,13 @@ impl App {
                 self.poll_pointer();
             }
             Event::Timer(TIMER_START) => self.replace_start_menu(),
+            Event::Timer(TIMER_ARRANQUE) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_ARRANQUE);
+                }
+                self.arranque_despierto = true;
+            }
             Event::Timer(TIMER_LANGUAGE) => {
                 // SAFETY: One-shot: stop it.
                 unsafe {
@@ -7179,8 +7310,18 @@ impl App {
         // The weather summary in the open dashboard, and the bar's weather
         // item, look the weather up on their own (the location lookup and
         // Open-Meteo see this machine's address).
+        if self.arranque_paso < 4 {
+            // Red de seguridad del arranque diferido: aunque el
+            // temporizador se pierda, cada segundo se revisa.
+            self.arranque_despierto = true;
+        }
         let dashboard_shown = self.screens.iter().any(|s| s.dashboard.wanted);
-        if (dashboard_shown || self.bar_shows_weather()) && self.weather_stale() {
+        // 0.7.0: el clima (red) no compite con el arranque; se
+        // reintenta cada segundo, así que diferirlo no lo pierde.
+        if crate::arranque::ms() >= norbanner_core::arranque::RED_DESDE_MS
+            && (dashboard_shown || self.bar_shows_weather())
+            && self.weather_stale()
+        {
             self.weather_work();
         }
         let clock = Clock::now();
@@ -7287,7 +7428,12 @@ impl App {
         }
         if clock.second == 0 {
             self.remind_update();
-            self.maybe_check_for_update();
+            // 0.7.0: el chequeo de actualizaciones (red + lanzar
+            // Configuración) tampoco compite con el arranque; al
+            // minuto siguiente se vuelve a mirar.
+            if crate::arranque::ms() >= norbanner_core::arranque::RED_DESDE_MS {
+                self.maybe_check_for_update();
+            }
         }
         if self
             .update_done
@@ -7812,6 +7958,45 @@ impl App {
     }
 
     pub fn render(&mut self) -> bool {
+        // 0.7.0 arranque en dos tiempos: el primer frame pinta solo
+        // barra/marco. Antes este mismo frame dibujaba el escritorio
+        // y creaba todos los widgets WebView2 (sync_plugins) ANTES de
+        // pintar la barra: al iniciar sesión pasaban segundos sin
+        // ver Novanner. El escritorio y el primer widget van en el
+        // frame siguiente; el resto, escalonado (arranque_tick y el
+        // respiro de PluginHost).
+        if self.arranque_paso == 0 {
+            let now = Instant::now();
+            for screen in &mut self.screens {
+                if !(screen.dirty || screen.tick || screen.animating(now)) {
+                    continue;
+                }
+                let tokens = Tokens::for_scale(&self.config, screen.scale);
+                if let Err(error) = screen.draw(
+                    &self.gpu,
+                    &self.config,
+                    &tokens,
+                    &self.theme.palette,
+                    &self.state,
+                    &self.launcher,
+                    &self.session,
+                    now,
+                ) {
+                    norbanner_shell::log::line(&format!("could not draw: {error:#}"));
+                }
+            }
+            self.arranque_paso = 1;
+            self.arranque_pintura_en = Some(Instant::now());
+            crate::arranque::primera_pintura();
+            self.arranque_armar(norbanner_core::arranque::DIFERIDOS_1_MS);
+            // Escritorio y primer widget en el frame siguiente.
+            for desk in &mut self.desks {
+                desk.dirty = true;
+            }
+            return true;
+        }
+        self.arranque_despierto = false;
+        self.arranque_tick();
         let render_inicio = Instant::now();
         let now = Instant::now();
         let media_dashboard_visible = self.screens.iter().any(|s| {
@@ -7861,7 +8046,12 @@ impl App {
         }
         self.drip_tick(now);
         self.draw_desks(now);
+        crate::arranque::escritorio();
         self.sync_plugins();
+        if self.plugins.creacion_pendiente() {
+            // El siguiente widget, cuando cumpla el respiro.
+            self.arranque_armar(self.plugins.respiro_restante_ms().max(16));
+        }
         self.keep_desk_animating(now);
         let mut animating = false;
         let mut lost = false;
@@ -8044,7 +8234,9 @@ impl App {
 
     pub fn wants_frame(&self) -> bool {
         let now = Instant::now();
-        self.screens
+        self.arranque_paso == 0
+            || self.arranque_despierto
+            || self.screens
             .iter()
             .any(|s| s.dirty || s.tick || s.animating(now))
             || self.desk_wants_frame()

@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
+  editDesktop, listPlugins, openPluginsFolder, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, uninstallPluginFt,
   BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type PluginInfo, type PluginPackage, pickPluginPackage, pickPluginFolder, inspectPluginFt, installPluginFt, exportPluginFt, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
@@ -18,10 +18,11 @@ import { ColourEditor } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
+import { Desinstalar } from "./Desinstalar";
 import { Gaming } from "./Gaming";
 import novannerLogo from "./assets/novanner-logo.png";
 
-export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "about";
+export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "desinstalar" | "about";
 
 function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   value: string; label: string; hint: string; browse: string; reset: string; onSave: (value: string) => void;
@@ -46,7 +47,7 @@ function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   </Row>;
 }
 
-const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "gaming", "plugins", "general", "pluginsft", "about"];
+const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "gaming", "plugins", "general", "pluginsft", "desinstalar", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
 
@@ -156,6 +157,7 @@ function NavIcon({ section }: { section: Section }) {
     performance: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
     gaming: <><path d="M6 9h12a4 4 0 0 1 4 4.5c0 2-1.6 3.5-3.4 3.5-1.2 0-2-.6-2.8-1.5H8.2C7.4 16.4 6.6 17 5.4 17 3.6 17 2 15.5 2 13.5A4 4 0 0 1 6 9Z" /><path d="M7.5 12v3M6 13.5h3" /><circle cx="16" cy="12.5" r=".7" /><circle cx="18.5" cy="14.5" r=".7" /></>,
     pluginsft: <><path d="M9 4.5v4M15 4.5v4M6.5 8.5h11v3.5a5.5 5.5 0 0 1-11 0z" /><path d="M12 17.5v3" /></>,
+    desinstalar: <><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" /><path d="M10 11v6M14 11v6" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6" /></>,
     plugins: <path d="M9 3.5a2 2 0 1 1 3 1.7V7h4.5a2 2 0 0 1 2 2v3.5h1.8a2 2 0 1 1-1.8 3v3a2 2 0 0 1-2 2H12v-1.8a2 2 0 1 0-3 1.8H6.5a2 2 0 0 1-2-2V12H6.3a2 2 0 1 0-1.8-3V6.5a2 2 0 0 1 2-2H9V3.5Z" />,
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="8" r=".8" /></>,
@@ -167,7 +169,7 @@ function sectionLabel(t: Texts, section: Section): string {
   return {
     style: t.navStyle, look: t.navLook, desktop: t.desktop, wallpaper: t.navWallpaper, shortcuts: t.navShortcuts, bar: t.navBar, panels: t.navPanels,
     sound: t.navSound, performance: t.performance, gaming: t.navGaming,
-    plugins: t.navPlugins, general: t.navGeneral, pluginsft: t.navPluginsFt, about: t.navAbout,
+    plugins: t.navPlugins, general: t.navGeneral, pluginsft: t.navPluginsFt, desinstalar: t.navUninstall, about: t.navAbout,
   }[section];
 }
 
@@ -224,6 +226,7 @@ export function App() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [pluginPackage, setPluginPackage] = useState<PluginPackage | null>(null);
   const [pluginMessage, setPluginMessage] = useState<string | null>(null);
+  const [pluginQuitando, setPluginQuitando] = useState<PluginInfo | null>(null);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
@@ -541,6 +544,7 @@ export function App() {
     { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
     { section: "bar", label: t.hideInFullscreen, hint: t.hideInFullscreenHint, target: "bar-workspaces", keywords: "fullscreen pantalla completa video marco barra ocultar hide frame bar monitor" },
     { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina agrupacionia" },
+    { section: "desinstalar", label: t.navUninstall, target: "desinstalar", keywords: "desinstalar uninstall quitar programas aplicaciones borrar remove programs" },
     { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
     { section: "general", label: t.checkNow, target: "updates", keywords: "check now buscar actualizacion" },
     { section: "about", label: t.repository, target: "about", keywords: "github repository repositorio" },
@@ -1264,6 +1268,10 @@ export function App() {
                       }
                     });
                   }}>{t.pluginsFtExport}</button>
+                  {!plugin.incluido && (
+                    <button type="button" className="tonal-button"
+                      onClick={() => setPluginQuitando(plugin)}>{t.pluginsFtRemove}</button>
+                  )}
                 </div>
               );
             })}
@@ -1318,8 +1326,41 @@ export function App() {
           </div>
         </Row>
       </Card>
+      {pluginQuitando && (
+        <div className="nova-dialog-backdrop" role="dialog" aria-modal="true"
+          aria-label={t.pluginsFtRemoveConfirmTitle.replace("{name}", pluginQuitando.nombre)}>
+          <div className="nova-dialog">
+            <div className="nova-dialog-brand">Novanner</div>
+            <h2>{t.pluginsFtRemoveConfirmTitle.replace("{name}", pluginQuitando.nombre)}</h2>
+            <div className="nova-dialog-body">{t.pluginsFtRemoveConfirmBody}</div>
+            <div className="nova-dialog-actions">
+              <button type="button" className="nova-dialog-cancel"
+                onClick={() => setPluginQuitando(null)}>{t.pluginsFtCancel}</button>
+              <button type="button" className="nova-dialog-confirm" data-danger="true"
+                onClick={() => {
+                  const plugin = pluginQuitando;
+                  setPluginQuitando(null);
+                  void uninstallPluginFt(plugin.id).then(async () => {
+                    // Sus tarjetas salen del escritorio y su marca de
+                    // desactivado también: no queda nada huérfano.
+                    change({
+                      desktop: { widgets: (config.desktop?.widgets ?? [])
+                        .filter((w) => !(w.kind === "plugin" && w.plugin === plugin.id)) },
+                      pluginsDesactivados: (config.pluginsDesactivados ?? [])
+                        .filter((id) => id !== plugin.id),
+                    });
+                    setPluginMessage(t.pluginsFtRemoved);
+                    setPlugins(await listPlugins().catch(() => plugins));
+                  }).catch((e) => setPluginMessage(
+                    `${t.pluginsFtRemoveError}: ${String(e)}`));
+                }}>{t.pluginsFtRemove}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>,
     plugins: <Plugins t={t} />,
+    desinstalar: <Desinstalar t={t} />,
     about: <>
       <Card id="about">
         <div className="about">

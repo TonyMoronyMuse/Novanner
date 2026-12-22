@@ -6,6 +6,73 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.0] — Novanner by TonyMorony
+
+### Español
+
+- **Arranque en dos tiempos**: al prender la PC o reiniciar Novanner,
+  la barra y el marco se pintan primero, sin esperar a los widgets
+  web, los iconos, la red ni el catálogo de apps. Antes el primer
+  frame creaba todos los widgets WebView2 antes de pintar la barra,
+  y pasaban segundos sin ver Novanner al iniciar sesión. Ahora el
+  escritorio va en el frame siguiente, los widgets se crean de uno
+  en uno con un respiro entre cada uno (cada uno nace visible y
+  carga como siempre, con su sesión), y el estado del sistema, la
+  bandeja, el fondo, el catálogo, el brillo, el mezclador, el clima
+  y el chequeo de actualizaciones se difieren y escalonan tras la
+  primera pintura en vez de competir con el arranque de Windows.
+- **Inicio automático a prioridad normal**: la tarea programada de
+  inicio corría con prioridad 4 (por debajo de lo normal en el
+  Programador de tareas); ahora es 7 (normal), y la tarea ya
+  registrada se actualiza sola. Sin retardo añadido.
+- **Pestaña «Desinstalar»**: Configuración lista los programas de
+  Windows instalados (registro de desinstalación, 64 y 32 bits) con
+  buscador, icono, editor, versión, tamaño estimado y fecha, orden
+  por nombre/tamaño/fecha y componentes del sistema ocultos salvo
+  que los muestres. Desinstalar pide confirmación y lanza el
+  desinstalador oficial de cada programa (silencioso solo si lo
+  eliges y el programa lo ofrece; MSI vía msiexec); Novanner no
+  borra carpetas ni registro a la fuerza. Las apps de la Microsoft
+  Store no aparecen en esta versión. Y en Plugins Novanner, los
+  plugins que añadiste se pueden quitar con confirmación (carpeta,
+  configuración y tarjetas); los incluidos de fábrica solo se
+  desactivan, como antes.
+- **Medición en el log**: `novanner.log` anota líneas `arranque:`
+  con los ms de cada etapa desde que el proceso empieza
+  (configuración, primera pintura, escritorio, cada widget creado
+  y cargado, todo listo), para comparar antes/después en tu PC.
+
+### English
+
+- **Two-stage startup**: when the PC boots or Novanner restarts, the
+  bar and frame paint first, without waiting for web widgets, icons,
+  network or the app catalogue. Before, the first frame created
+  every WebView2 widget before painting the bar, so seconds passed
+  with no Novanner in sight at sign-in. Now the desktop follows on
+  the next frame, widgets are created one at a time with a breather
+  between them (each is born visible and loads as always, session
+  intact), and system state, tray, wallpaper, catalogue, brightness,
+  mixer, weather and the update check are deferred and staggered
+  after the first paint instead of competing with Windows booting.
+- **Autostart at normal priority**: the logon scheduled task ran at
+  priority 4 (below normal in Task Scheduler); it is now 7 (normal),
+  and an already-registered task upgrades itself. No added delay.
+- **"Uninstall" tab**: Settings lists installed Windows programs
+  (the uninstall registry, 64- and 32-bit) with search, icon,
+  publisher, version, estimated size and date, sorting by
+  name/size/date, and system components hidden unless you show
+  them. Uninstalling asks for confirmation and launches each
+  program's official uninstaller (silent only if you choose it and
+  the program offers it; MSI via msiexec); Novanner never deletes
+  folders or registry entries by force. Microsoft Store apps do
+  not appear in this version. And in Novanner Plugins, plugins you
+  added can be removed with confirmation (folder, settings and
+  cards); bundled ones can only be disabled, as before.
+- **Timing in the log**: `novanner.log` records `arranque:` lines
+  with each stage's ms from process start (config, first paint,
+  desktop, each widget created and loaded, all ready), to compare
+  before/after on your PC.
+
 ## [0.6.9] — Novanner by TonyMorony
 
 ### Español

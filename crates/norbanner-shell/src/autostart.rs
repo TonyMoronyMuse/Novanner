@@ -214,9 +214,15 @@ fn upgrade_task(
         let mut interval = BSTR::new();
         settings.RestartCount(&mut count)?;
         settings.RestartInterval(&mut interval)?;
-        if count != 3 || interval != "PT1M" {
+        // 0.7.0: tasks registered before ran below normal priority
+        // (4); the shell paints the bar at sign-in and must not queue
+        // behind the rest of the logon. 7 is the normal band.
+        let mut priority = 0;
+        settings.Priority(&mut priority)?;
+        if count != 3 || interval != "PT1M" || priority != 7 {
             settings.SetRestartInterval(&BSTR::from("PT1M"))?;
             settings.SetRestartCount(3)?;
+            settings.SetPriority(7)?;
             let none = VARIANT::default();
             folder.RegisterTaskDefinition(
                 name,
@@ -227,7 +233,7 @@ fn upgrade_task(
                 TASK_LOGON_INTERACTIVE_TOKEN,
                 &none,
             )?;
-            crate::log::line("inicio automático: recuperación tras error actualizada");
+            crate::log::line("inicio automático: tarea actualizada (prioridad normal)");
         }
         Ok(true)
     }
@@ -452,6 +458,10 @@ fn delete_matching_legacy_task(folder: &ITaskFolder, sid: &str) -> windows::core
 /// The task: at this user's sign-in, run `exe` as them, without admin rights,
 /// at normal priority (tasks default to below normal), on battery too, with
 /// no time limit.
+/// Priority 7 is Task Scheduler's normal band (4-6 is below normal):
+/// 0.7.0 — the shell replaces the taskbar, so at sign-in it must not
+/// queue behind everything else Windows is starting. No <Delay>: the
+/// shell itself paints first and defers the heavy work.
 fn task_xml(user: &str, exe: &str) -> String {
     let user = escape(user);
     let exe = escape(exe);
@@ -484,7 +494,7 @@ fn task_xml(user: &str, exe: &str) -> String {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>4</Priority>
+    <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -617,7 +627,7 @@ mod tests {
         let xml = task_xml(r"PC\Ana", r"C:\Apps & Tools\norbanner.exe");
         assert!(xml.contains(r"<Command>C:\Apps &amp; Tools\norbanner.exe</Command>"));
         assert!(xml.contains(r"<UserId>PC\Ana</UserId>"));
-        assert!(xml.contains("<Priority>4</Priority>"));
+        assert!(xml.contains("<Priority>7</Priority>"));
         assert!(xml.contains("<LogonTrigger>"));
         assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));

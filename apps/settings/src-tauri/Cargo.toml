@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 norbanner-config.workspace = true
+norbanner-core.workspace = true
 norbanner-shell.workspace = true
 norbanner-theme.workspace = true
 novanner-performance.workspace = true
@@ -31,7 +32,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 png = "0.18"
 # The version Tauri uses, to ask WebView2 for less memory.
 webview2-com = "0.39"
-windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { workspace = true, features = ["Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [features]
 # Serve the bundled front end instead of the Vite dev server. On by default so

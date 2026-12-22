@@ -19,6 +19,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod arranque;
 mod app;
 mod backdrop;
 mod bluetooth;
@@ -108,6 +109,8 @@ unsafe extern "system" fn console_control(ctrl_type: u32) -> BOOL {
 }
 
 fn main() -> Result<()> {
+    // 0.7.0: el reloj del arranque, antes que nada.
+    arranque::inicio();
     // Suppress system modal error dialogs from third-party shell extensions.
     // SAFETY: Affects the process error mode only.
     unsafe {
