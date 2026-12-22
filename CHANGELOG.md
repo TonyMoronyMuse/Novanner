@@ -6,6 +6,66 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.1] — Novanner by TonyMorony
+
+### Español
+
+- **Desinstalar con líneas punteadas**: cada programa es una fila con
+  separador punteado del color del tema y resaltado al pasar el
+  ratón, para ver de un vistazo qué botón Desinstalar es de cuál.
+- **Rendimiento › «Lo que Novanner ya reemplaza»**: interruptores
+  reversibles para componentes de Windows cuya función Novanner ya
+  cubre — Widgets/noticias (mismo ajuste que en Gaming), búsqueda
+  web/Bing, cuadro de búsqueda y botón Chat de la barra de Windows,
+  Copilot 🔒 y recomendaciones del menú Inicio. No están Vista de
+  tareas/Alt+Tab, el Explorador ni las notificaciones: Novanner no
+  los sustituye.
+- **Rendimiento › «Recomendado por Nova (procesos y servicios)»**:
+  selección sin placebos para la laptop de Tony — telemetría, apps de
+  la Tienda en segundo plano, Edge en segundo plano, indexador en
+  manual y servicios de Xbox en manual (los cinco reusados de
+  Gaming, mismo estado), más sugerencias de Windows, mapas en
+  manual 🔒, fax 🔒, registro remoto 🔒 y demo de tienda 🔒.
+  Excluidos nombrados: Windows Update, Defender, impresora/Spooler
+  (LightBurn/láser), red/Bluetooth/audio, VBS/HVCI y SysMain (con
+  SSD y 32 GB su efecto es nulo).
+- **Seguridad**: nada viene activado ni se aplica solo; aplicar por
+  ítem o en grupo pide confirmación de Novanner, lo delicado lleva
+  candado 🔒 con confirmación armada, se ofrece punto de
+  restauración, el historial se guarda antes de escribir y se
+  verifica releyendo. Los servicios cambian su tipo de inicio por el
+  SCM (sc.exe) guardando el anterior; nunca se borran ni se matan
+  procesos. Restaurar devuelve el valor exacto anterior.
+
+### English
+
+- **Uninstall with dotted lines**: each program is a row with a
+  dotted separator in the theme colour and a hover highlight, so it
+  is obvious which Uninstall button belongs to which program.
+- **Performance › "What Novanner already replaces"**: reversible
+  switches for Windows components whose job Novanner already covers
+  — Widgets/news (the same tweak as in Gaming), web/Bing search,
+  the Windows taskbar search box and Chat button, Copilot 🔒 and
+  Start menu recommendations. Task View/Alt+Tab, File Explorer and
+  notifications are not there: Novanner does not replace them.
+- **Performance › "Recommended by Nova (processes and services)"**:
+  a no-placebo pick for Tony's laptop — telemetry, Store apps in
+  the background, Edge in the background, indexer on demand and
+  Xbox services on demand (all five reused from Gaming, same
+  state), plus Windows suggestions, maps on demand 🔒, fax 🔒,
+  remote registry 🔒 and retail demo 🔒. Named exclusions: Windows
+  Update, Defender, printer/Spooler (LightBurn/laser),
+  network/Bluetooth/audio, VBS/HVCI and SysMain (with an SSD and
+  32 GB its effect is nil).
+- **Safety**: nothing is on by default and nothing applies on its
+  own; applying per item or as a group asks Novanner's own
+  confirmation, delicate items are gated 🔒 with an armed
+  confirmation, a restore point is offered, history is saved before
+  writing and verified by re-reading. Services change their start
+  type through the SCM (sc.exe) saving the previous one; they are
+  never deleted and no process is force-killed. Restore returns the
+  exact previous value.
+
 ## [0.7.0] — Novanner by TonyMorony
 
 ### Español

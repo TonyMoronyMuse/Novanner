@@ -19,6 +19,7 @@ import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import { Desinstalar } from "./Desinstalar";
+import { RendimientoExtra } from "./RendimientoExtra";
 import { Gaming } from "./Gaming";
 import novannerLogo from "./assets/novanner-logo.png";
 
@@ -499,6 +500,8 @@ export function App() {
     { section: "look", label: t.startupAnimation, target: "animations", keywords: "startup inicio animacion" },
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
+    { section: "performance", label: t.performanceReplacesTitle, hint: t.performanceReplacesHint, target: "performance-replaces", keywords: "reemplaza replaces widgets noticias bing copilot chat busqueda search inicio start" },
+    { section: "performance", label: t.performanceNovaTitle, hint: t.performanceNovaHint, target: "performance-nova", keywords: "nova recomendado servicios services procesos telemetria telemetry xbox edge mapas fax" },
     { section: "gaming", label: t.navGaming, target: "gaming", keywords: "gaming rendimiento tweaks boost fps juego bear optimizacion" },
     ...([
       ["resumen", "Resumen", "Overview", "resumen overview analisis perfil recomendado apagar gaming"],
@@ -1186,6 +1189,8 @@ export function App() {
           })}>{t.performanceDisableEffects}</button>
         </Row>
       </Card>
+      <RendimientoExtra t={t}
+        es={resolveLanguage(config.general.language, navigator.language) === "es"} />
     </>,
     gaming: <Gaming es={resolveLanguage(config.general.language, navigator.language) === "es"}
       gaming={config.gaming} onGaming={(patch) => change({ gaming: patch })} />,

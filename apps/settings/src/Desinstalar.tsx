@@ -10,7 +10,10 @@ import type { Texts } from "./i18n";
  * pestaña (este componente solo se monta entonces) y los iconos de
  * uno en uno con caché. Se lanza el desinstalador oficial de cada
  * programa; Novanner no borra carpetas ni registro a la fuerza.
- * Los plugins se quitan en la pestaña Plugins Novanner. */
+ * Los plugins se quitan en la pestaña Plugins Novanner.
+ * 0.7.1: cada programa es una fila con separador punteado (color del
+ * tema) y hover, para que se vea de un vistazo qué botón Desinstalar
+ * es de qué programa. */
 
 type Orden = "nombre" | "tamano" | "fecha";
 
@@ -139,7 +142,7 @@ export function Desinstalar({ t }: { t: Texts }) {
               formatoTamano(p.tamanoKb), formatoFecha(p.fecha)]
               .filter(Boolean).join(" · ");
             return (
-              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div key={p.id} className="desinstalar-fila">
                 {iconos[p.icono]
                   ? <img src={iconos[p.icono] ?? undefined} alt="" width={32} height={32} />
                   : <span style={{ width: 32, height: 32, flex: "none" }} aria-hidden="true" />}

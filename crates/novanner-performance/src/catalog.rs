@@ -26,6 +26,12 @@ pub const GROUPS: &[(&str, &str, &str)] = &[
     ("network", "Red y ping", "Network and ping"),
     ("system", "Windows", "Windows"),
     ("services", "Servicios en segundo plano", "Background services"),
+    // 0.7.1: grupos de la sección Rendimiento (no de Gaming/Optimizar;
+    // la UI de Gaming los filtra y Rendimiento los muestra con su
+    // contexto). Los ids que ya existían en el catálogo Bear se reusan
+    // tal cual desde Rendimiento, sin duplicarlos aquí.
+    ("reemplaza", "Lo que Novanner ya reemplaza", "What Novanner already replaces"),
+    ("nova-servicios", "Recomendado por Nova (procesos y servicios)", "Recommended by Nova (processes and services)"),
 ];
 
 pub fn tweaks() -> Vec<Tweak> {
@@ -251,6 +257,97 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Sticky Keys off", "Windows stops offering Sticky Keys when you press Shift five times, so the prompt never pops up mid-game. Do not enable it if you rely on keyboard accessibility."],
             ops: vec![json!({"kind":"reg","key":"HKCU\\Control Panel\\Accessibility\\StickyKeys","name":"Flags","type":"sz","value":"506"})],
         },
+        // --- 0.7.1: «Lo que Novanner ya reemplaza» (sección Rendimiento).
+        // Solo componentes cuya función Novanner cubre de verdad (barra
+        // propia, launcher, widgets/clima propios): Widgets/noticias ya
+        // existía como `widgets-off` y se reusa por id desde la UI.
+        // Fuera a propósito: Vista de tareas/Alt+Tab (sigue siendo de
+        // Windows), Explorador de archivos y notificaciones (Novanner
+        // no los sustituye).
+        Tweak {
+            id: "busqueda-web-inicio-off", group: "reemplaza", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Búsqueda web (Bing) en la búsqueda de Windows apagada", "La búsqueda de Windows deja de consultar Bing y de mostrar resultados web y destacados: solo busca en tu PC. El launcher de Novanner ya es tu buscador de apps."],
+            en: ["Web search (Bing) in Windows Search off", "Windows Search stops querying Bing and showing web results and highlights: it only searches your PC. Novanner's launcher is already your app finder."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer","name":"DisableSearchBoxSuggestions","type":"dword","value":1}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search","name":"BingSearchEnabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search","name":"CortanaConsent","type":"dword","value":0}),
+            ],
+        },
+        Tweak {
+            id: "busqueda-barra-off", group: "reemplaza", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Cuadro de búsqueda de la barra de Windows oculto", "Quita el cuadro de búsqueda de la barra de tareas de Windows, que Novanner ya reemplaza con su barra y su launcher. Win+S sigue abriendo la búsqueda de Windows."],
+            en: ["Windows taskbar search box hidden", "Removes the search box from the Windows taskbar, which Novanner already replaces with its own bar and launcher. Win+S still opens Windows Search."],
+            ops: vec![json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"SearchboxTaskbarMode","type":"dword","value":0})],
+        },
+        Tweak {
+            id: "copilot-barra-off", group: "reemplaza", risk: "advanced", recommended: false, reboot: "relogin",
+            es: ["Copilot de Windows apagado 🔒", "Quita el botón de Copilot de la barra de Windows y lo desactiva por directiva para tu usuario. No desinstala nada; Restaurar lo devuelve. Novanner no necesita Copilot en la barra: tu asistente ya vive en Novanner."],
+            en: ["Windows Copilot off 🔒", "Removes the Copilot button from the Windows taskbar and disables Copilot by policy for your user. Nothing is uninstalled; Restore brings it back."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"ShowCopilotButton","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot","name":"TurnOffWindowsCopilot","type":"dword","value":1}),
+            ],
+        },
+        Tweak {
+            id: "chat-barra-off", group: "reemplaza", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Botón Chat (Teams) de la barra de Windows oculto", "Quita el botón Chat de la barra de tareas de Windows. La barra de Novanner es la que usas; Teams sigue instalado y se abre como siempre."],
+            en: ["Chat (Teams) button on the Windows taskbar hidden", "Removes the Chat button from the Windows taskbar. Novanner's bar is the one you use; Teams stays installed and opens as usual."],
+            ops: vec![json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"TaskbarMn","type":"dword","value":0})],
+        },
+        Tweak {
+            id: "recomendaciones-inicio-off", group: "reemplaza", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Recomendaciones y anuncios del menú Inicio apagados", "El menú Inicio de Windows deja de mostrar recomendaciones, sugerencias y avisos de cuenta. Tu launcher de Novanner no trae anuncios."],
+            en: ["Start menu recommendations and ads off", "The Windows Start menu stops showing recommendations, suggestions and account notices. Novanner's launcher carries no ads."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"Start_IrisRecommendations","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"Start_AccountNotifications","type":"dword","value":0}),
+            ],
+        },
+        // --- 0.7.1: «Recomendado por Nova» (procesos/servicios). Solo lo
+        // que libera algo de verdad en la laptop de Tony; lo ya existente
+        // (telemetry, background-apps, edge-background-off,
+        // search-indexer en manual, xbox-services en manual) se reusa
+        // por id desde la UI. Excluidos nombrados en la UI: Windows
+        // Update, Defender, impresora/Spooler (LightBurn/láser),
+        // red/Bluetooth/audio, VBS/HVCI y SysMain (con SSD y 32 GB su
+        // efecto es nulo; sigue con candado en Gaming).
+        Tweak {
+            id: "sugerencias-windows-off", group: "nova-servicios", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Sugerencias y anuncios de Windows apagados", "Windows deja de descargar y mostrar sugerencias, consejos y contenido promocionado en Inicio, Configuración y la pantalla de bloqueo. Menos procesos despertando para venderte cosas."],
+            en: ["Windows suggestions and ads off", "Windows stops downloading and showing suggestions, tips and promoted content in Start, Settings and the lock screen. Fewer processes waking up to sell you things."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-338393Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-353694Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-353696Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SystemPaneSuggestionsEnabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SoftLandingEnabled","type":"dword","value":0}),
+            ],
+        },
+        Tweak {
+            id: "mapas-manual", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Servicio de mapas sin conexión en manual 🔒", "El Administrador de mapas descargados (MapsBroker) deja de arrancar solo para actualizar mapas que no usas; arrancará si una app de mapas lo pide."],
+            en: ["Offline maps service on demand 🔒", "The Downloaded Maps Manager (MapsBroker) stops starting on its own to update maps you do not use; it will start if a maps app asks for it."],
+            ops: vec![json!({"kind":"service","name":"MapsBroker","start":3})],
+        },
+        Tweak {
+            id: "fax-off", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Servicio de fax apagado 🔒", "Desactiva el servicio Fax de Windows. Si algún día necesitas enviar un fax desde Windows, restaura esto primero. No toca tu impresora ni LightBurn."],
+            en: ["Fax service off 🔒", "Disables the Windows Fax service. If you ever need to send a fax from Windows, restore this first. It does not touch your printer or LightBurn."],
+            ops: vec![json!({"kind":"service","name":"Fax","start":4})],
+        },
+        Tweak {
+            id: "registro-remoto-off", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Registro remoto apagado 🔒", "Desactiva el servicio Registro remoto: nadie puede leer ni cambiar tu registro desde otro equipo de la red. En muchos Windows ya viene deshabilitado; si es tu caso, Novanner lo dirá y no tocará nada."],
+            en: ["Remote Registry off 🔒", "Disables the Remote Registry service: nobody can read or change your registry from another computer on the network. On many Windows installs it is already disabled; Novanner will say so and touch nothing."],
+            ops: vec![json!({"kind":"service","name":"RemoteRegistry","start":4})],
+        },
+        Tweak {
+            id: "demo-tienda-off", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Servicio de demostración de tienda apagado 🔒", "Desactiva Retail Demo, el modo escaparate que Windows trae para tiendas. En tu laptop solo ocupa un hueco en la lista de servicios."],
+            en: ["Retail demo service off 🔒", "Disables Retail Demo, the shop-window mode Windows ships for stores. On your laptop it only takes a slot in the services list."],
+            ops: vec![json!({"kind":"service","name":"RetailDemo","start":4})],
+        },
     ]
 }
 
@@ -327,6 +424,42 @@ mod catalog_tests {
     }
 
     #[test]
+    fn rendimiento_071_groups_stay_out_of_presets_and_excluded_services() {
+        // 0.7.1: los grupos de Rendimiento nunca entran en presets de
+        // Gaming, y ningún tweak nuevo toca servicios excluidos
+        // (impresora/Spooler, Windows Update, Defender, red/Bluetooth/
+        // audio, SysMain).
+        let all = tweaks();
+        let nuevos: Vec<&Tweak> = all.iter()
+            .filter(|t| t.group == "reemplaza" || t.group == "nova-servicios")
+            .collect();
+        assert_eq!(nuevos.len(), 10);
+        for preset in ["seguro", "equilibrado", "extremo"] {
+            for t in &nuevos {
+                assert!(!preset_ids(preset).contains(&t.id), "{preset} incluye {}", t.id);
+            }
+        }
+        const EXCLUIDOS: &[&str] = &[
+            "Spooler", "PrintNotify", "wuauserv", "UsoSvc", "WinDefend", "WdNisSvc",
+            "SysMain", "BthServ", "Audiosrv", "AudioEndpointBuilder", "Dhcp", "Dnscache",
+            "WlanSvc", "netprofm", "NlaSvc",
+        ];
+        for t in &nuevos {
+            assert!(!t.recommended, "{} no debe venir recomendado por defecto", t.id);
+            for op in &t.ops {
+                if op["kind"] == "service" {
+                    let name = op["name"].as_str().unwrap_or("");
+                    assert!(!EXCLUIDOS.contains(&name), "{} toca el servicio excluido {name}", t.id);
+                }
+            }
+        }
+        // Servicios nuevos y Copilot: con candado.
+        for id in ["copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off"] {
+            assert!(is_gated(id), "{id} sin candado");
+        }
+    }
+
+    #[test]
     fn ids_are_unique_and_risky_ones_are_not_recommended() {
         let all = tweaks();
         let mut ids: Vec<&str> = all.iter().map(|t| t.id).collect();
@@ -347,6 +480,8 @@ pub const GATED: &[&str] = &[
     "nagle", "network-throttling", "mmcss-games", "core-parking", "power-plan",
     "timer-resolution", "power-throttling", "nic-power", "delivery-optimization", "qos-games",
     "gpu-ulps", "edge-background-off", "widgets-off",
+    // 0.7.1: Copilot por directiva y los servicios nuevos llevan candado.
+    "copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off",
 ];
 
 pub fn is_gated(id: &str) -> bool {
@@ -373,21 +508,28 @@ pub fn note_es(id: &str) -> Option<&'static str> {
         "fullscreen-dvr-policy" => "Las optimizaciones de pantalla completa hoy suelen ayudar (flip model); apagarlas globalmente puede empeorar juegos en ventana sin bordes.",
         "mpo-off" => "Solo si tienes parpadeos o pantallazos negros con varios monitores; si no, no aporta FPS.",
         "hags" => "Con la RTX 3050 puede bajar latencia o causar tirones según el driver: mide antes y después, y restaura si empeora.",
-        "telemetry" | "xbox-services" | "search-indexer" | "search-indexer-off" | "spooler-off" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
+        "telemetry" | "xbox-services" | "search-indexer" | "search-indexer-off" | "spooler-off"
+        | "mapas-manual" | "fax-off" | "registro-remoto-off" | "demo-tienda-off" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
+        "copilot-barra-off" => "La directiva TurnOffWindowsCopilot puede hacer que Windows muestre Copilot como no disponible para tu usuario hasta restaurar. No se desinstala nada.",
+        "busqueda-web-inicio-off" => "Si buscas archivos por contenido en el Explorador, eso sigue igual: esto solo apaga la parte web/Bing y los destacados de la búsqueda.",
         _ => return None,
     })
 }
 
 /// Presets: seguro (recomendados sin candado), equilibrado (+ avanzados
 /// recomendados sin candado) y extremo (todo salvo Integridad de memoria,
-/// que siempre va individual con su candado). Nada se aplica solo.
+/// que siempre va individual con su candado, y salvo los grupos de la
+/// sección Rendimiento 0.7.1 —«reemplaza» y «nova-servicios»—, que se
+/// aplican desde ahí con su propia confirmación, nunca de rebote en un
+/// preset de Gaming). Nada se aplica solo.
 pub fn preset_ids(name: &str) -> Vec<&'static str> {
     tweaks()
         .iter()
         .filter(|t| match name {
             "seguro" => t.recommended && t.risk == "safe" && !is_gated(t.id),
             "equilibrado" => t.recommended && !is_gated(t.id),
-            "extremo" => t.id != "memory-integrity-off",
+            "extremo" => t.id != "memory-integrity-off"
+                && t.group != "reemplaza" && t.group != "nova-servicios",
             _ => false,
         })
         .map(|t| t.id)

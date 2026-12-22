@@ -780,7 +780,9 @@ export function Gaming({ es, gaming, onGaming }: {
         ))}
       </Card>
 
-      {status.groups.filter((g) => g.id !== "network").map(groupCard)}
+      {/* 0.7.1: «reemplaza» y «nova-servicios» viven en Rendimiento,
+          no duplicados aquí; los ids reusados sí siguen en su grupo. */}
+      {status.groups.filter((g) => g.id !== "network" && g.id !== "reemplaza" && g.id !== "nova-servicios").map(groupCard)}
       <p className="card-note">{L("Los tweaks de red viven en la subpestaña Red, con el DNS y el DSCP.",
         "Network tweaks live in the Network sub-tab, with DNS and DSCP.")}</p>
     </>)}

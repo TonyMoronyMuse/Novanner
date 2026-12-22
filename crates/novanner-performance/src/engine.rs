@@ -758,7 +758,7 @@ mod tests {
             }
         }
         assert!(!catalog::preset_ids("extremo").contains(&"memory-integrity-off"));
-        assert_eq!(catalog::tweaks().len(), 35);
+        assert_eq!(catalog::tweaks().len(), 45);
     }
 
     #[test]

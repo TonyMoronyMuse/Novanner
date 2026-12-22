@@ -809,6 +809,22 @@ page::before {
 .gaming-badge[data-risk="medio"] { color: #b26a00; border-color: #b26a00; }
 .gaming-badge[data-risk="alto"] { color: var(--m3-error); border-color: var(--m3-error); }
 .gaming-tweak + .gaming-tweak { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant, var(--m3-outline)) 55%, transparent); }
+/* 0.7.1 Desinstalar: fila por programa con separador punteado del tema
+   y hover, para que cada botón Desinstalar se lea junto a su programa. */
+.desinstalar-fila {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 8px; border-radius: 12px;
+  transition: background-color 140ms;
+}
+.desinstalar-fila + .desinstalar-fila {
+  border-top: 2px dotted color-mix(in srgb, var(--m3-primary) 45%, transparent);
+}
+.desinstalar-fila:hover { background: color-mix(in srgb, var(--m3-on-surface) 5%, transparent); }
+/* 0.7.1 Rendimiento: filas de «lo que Novanner reemplaza» / Nova. */
+.rendimiento-item + .rendimiento-item {
+  border-top: 2px dotted color-mix(in srgb, var(--m3-primary) 35%, transparent);
+}
+.rendimiento-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* ---- Glow ------------------------------------------------------------- */
 /* Glass panes and controls lit by the accent: the chosen item, the pill of a
    segmented choice, a switch that is on and the slider's thumb glow in it.

@@ -293,22 +293,28 @@ pub mod reg {
     }
 
     pub fn set(key: &str, name: &str, kind: &str, value: &Value) -> Res<()> {
+        // 0.7.1: el tipo de inicio de un servicio se cambia por el
+        // Service Control Manager (sc.exe config), que es la vía
+        // soportada; el registro directo queda solo como respaldo si
+        // el SCM lo rechaza. Aplica igual al aplicar y al restaurar
+        // (mismo reg::set), y la verificación relee el valor después.
+        // Nunca se borra el servicio ni se mata su proceso.
+        if let (Some(svc), Some(start)) = (service::name_of(key, name), number_of(value)) {
+            if start >= 0.0 {
+                match service::set_start(&svc, start as u64) {
+                    Ok(()) => return Ok(()),
+                    Err(scm_error) => {
+                        let (root, path) = split_key(key)?;
+                        let raw = encode(kind, value)?;
+                        return write_value(&root, path, name, &raw)
+                            .map_err(|registry_error| format!("{scm_error}; {registry_error}"));
+                    }
+                }
+            }
+        }
         let (root, path) = split_key(key)?;
         let raw = encode(kind, value)?;
-        match write_value(&root, path, name, &raw) {
-            Ok(()) => Ok(()),
-            // Some system keys (a service's own key, for one) refuse
-            // direct writes even to an administrator; the Service
-            // Control Manager is the supported way to change those.
-            // This covers applying and restoring alike (same reg::set),
-            // and verify_restored re-reads the value afterwards.
-            Err(registry_error) => match (service::name_of(key, name), number_of(value)) {
-                (Some(svc), Some(start)) if start >= 0.0 => {
-                    service::set_start(&svc, start as u64).map_err(|e| format!("{registry_error}; {e}"))
-                }
-                _ => Err(registry_error),
-            },
-        }
+        write_value(&root, path, name, &raw)
     }
 
     /// Opens the key asking only for the right to set a value (a
