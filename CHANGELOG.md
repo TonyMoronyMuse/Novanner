@@ -6,6 +6,65 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.4] — Novanner by TonyMorony
+
+### Español
+
+- **Fuera el plugin AgrupacionIA**: el plugin incluido se retira del
+  instalador y de Novanner. Al actualizar, sus tarjetas se quitan del
+  escritorio (también de layouts y temas guardados) y su carpeta en
+  `%APPDATA%\Novanner\plugins\agrupacionia` se borra con sus
+  instancias, sin tocar el resto de tu configuración ni tus otros
+  plugins. Tu app AgrupacionIA independiente no se toca.
+- **Debloat de apps preinstaladas** (Rendimiento): lista curada y
+  segura de bloat de Microsoft y terceros (Copilot, Clipchamp,
+  Noticias, Clima, Outlook nuevo, Teams personal, Solitario, Candy
+  Crush…), con detección real de instaladas. Nada viene marcado:
+  marcas, confirmas con los nombres exactos, Novanner guarda el
+  paquete en su historial antes de desinstalar (mecanismo oficial de
+  Windows, solo tu usuario) y verifica releyendo. No hay
+  restauración automática: volver es reinstalar desde Microsoft
+  Store. Nunca componentes del sistema ni apps que usas (Spotify,
+  Netflix, Chrome, LightBurn…).
+- **Tweaks nuevos de WinUtil, Win11Debloat y Sophia Script** (los
+  tres MIT, ideas revisadas en su código e implementadas en el motor
+  reversible de Novanner, sin scripts externos): avisos/anclaje de
+  Copilot apagados, sugerencias finas y apps promocionadas,
+  anuncios del Explorador y notificaciones sugeridas, ID de
+  publicidad y experiencias a medida, telemetría de voz y escritura
+  🔒, seguimiento de apps y comentarios, e informes de errores
+  (WerSvc) 🔒. Ninguno escribe claves Policies/Dsh; Recall queda
+  fuera porque su única ruta es por directivas. Créditos en Acerca
+  de. Nada se aplica solo ni viene recomendado por defecto.
+
+### English
+
+- **AgrupacionIA plugin removed**: the bundled plugin leaves the
+  installer and Novanner. On update, its cards are removed from the
+  desktop (including saved layouts and themes) and its folder under
+  `%APPDATA%\Novanner\plugins\agrupacionia` is deleted with its
+  instances, without touching the rest of your configuration or
+  other plugins. Your standalone AgrupacionIA app is untouched.
+- **Preinstalled-app debloat** (Performance): a curated safe list of
+  Microsoft and third-party bloat (Copilot, Clipchamp, News,
+  Weather, new Outlook, personal Teams, Solitaire, Candy Crush…),
+  with real installed detection. Nothing is pre-checked: you tick,
+  confirm with exact names, Novanner saves the package in its
+  history before uninstalling (Windows' own mechanism, your user
+  only) and verifies by re-reading. There is no automatic restore:
+  bringing one back means reinstalling from the Microsoft Store.
+  Never system components or apps you use (Spotify, Netflix,
+  Chrome, LightBurn…).
+- **New tweaks from WinUtil, Win11Debloat and Sophia Script** (all
+  MIT, ideas reviewed in their source and implemented in Novanner's
+  reversible engine, no external scripts): Copilot nudges/pin off,
+  fine suggestions and promoted apps, Explorer ads and suggested
+  notifications, advertising ID and tailored experiences, voice and
+  typing telemetry 🔒, app tracking and feedback, and error
+  reporting (WerSvc) 🔒. None writes Policies/Dsh keys; Recall is
+  left out because its only route is policy-based. Credits in
+  About. Nothing applies on its own or is recommended by default.
+
 ## [0.7.3] — Novanner by TonyMorony
 
 ### Español

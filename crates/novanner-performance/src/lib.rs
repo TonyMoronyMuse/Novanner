@@ -12,6 +12,7 @@
 pub mod advisor;
 pub mod boost;
 pub mod catalog;
+pub mod debloat;
 pub mod cleaner;
 pub mod engine;
 pub mod explain;
@@ -64,6 +65,9 @@ pub enum HelperCommand {
     /// Terminar un proceso nombrado; el helper revalida que el PID
     /// sigue siendo ese proceso y que no es crítico ni el helper.
     KillProcess { pid: u32, name: String, confirm_own: bool },
+    /// 0.7.4 debloat: desinstalar apps preinstaladas de la lista
+    /// cerrada curada (`debloat::APPS`), por id exacto.
+    DebloatRemove { ids: Vec<String> },
 }
 
 fn string_list(v: &Value, max: usize) -> Res<Vec<String>> {
@@ -230,6 +234,13 @@ pub fn parse_helper_request(req: &Value) -> Res<HelperCommand> {
                 name: name.into(),
                 confirm_own: req["confirmOwn"].as_bool().unwrap_or(false),
             })
+        }
+        "debloat-remove" => {
+            let ids = string_list(&req["ids"], 32)?;
+            if !ids.iter().all(|id| debloat::find(id).is_some()) {
+                return Err("unknown-app".into());
+            }
+            Ok(HelperCommand::DebloatRemove { ids })
         }
         _ => Err("unknown-command".into()),
     }
@@ -443,6 +454,7 @@ pub fn run_helper_command(dir: &Path, cmd: &HelperCommand) -> Res<Value> {
         HelperCommand::KillProcess { pid, name, confirm_own } => {
             panels::kill_process(&engine, *pid, name, *confirm_own)
         }
+        HelperCommand::DebloatRemove { ids } => Ok(debloat::remove(&engine, ids)),
     }
 }
 
@@ -638,6 +650,14 @@ pub fn status(dir: &Path) -> Res<Value> {
     Ok(out)
 }
 
+/// 0.7.4 debloat: estado de la lista curada (lectura, sin elevar;
+/// la desinstalación va por el helper).
+pub fn debloat_status(dir: &Path) -> Res<Value> {
+    let db = store::open(dir)?;
+    let engine = engine::Engine::new(db);
+    Ok(debloat::status(&engine))
+}
+
 pub fn clean_scan(dir: &Path) -> Res<Value> {
     let db = store::open(dir)?;
     Ok(cleaner::Cleaner::new(db).scan())
@@ -743,6 +763,23 @@ mod tests {
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 4, "name": "System" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003, "name": "C:\\\\cs2.exe" })).is_err());
         assert!(parse_helper_request(&json!({ "command": "kill-process", "pid": 5003 })).is_err());
+    }
+
+    #[test]
+    fn helper_validates_debloat_closed_list() {
+        assert!(parse_helper_request(&json!({
+            "command": "debloat-remove", "ids": ["copilot", "clipchamp"]
+        })).is_ok());
+        // Fuera de la lista curada: rechazado entero, incl. protegidos.
+        assert!(parse_helper_request(&json!({
+            "command": "debloat-remove", "ids": ["Microsoft.WindowsStore"]
+        })).is_err());
+        assert!(parse_helper_request(&json!({
+            "command": "debloat-remove", "ids": ["copilot", "inventada"]
+        })).is_err());
+        assert!(parse_helper_request(&json!({
+            "command": "debloat-remove", "ids": []
+        })).is_err());
     }
 
     #[test]

@@ -364,6 +364,107 @@ pub fn tweaks() -> Vec<Tweak> {
             en: ["Retail demo service off 🔒", "Disables Retail Demo, the shop-window mode Windows ships for stores. On your laptop it only takes a slot in the services list."],
             ops: vec![json!({"kind":"service","name":"RetailDemo","start":4})],
         },
+        // --- 0.7.4: cosecha WinUtil / Win11Debloat / Sophia Script
+        // (los tres MIT; ideas y claves revisadas en su código fuente,
+        // implementadas en nuestro motor reversible, sin ejecutar sus
+        // scripts ni descargar nada). Regla de Tony: ningún tweak
+        // nuevo escribe claves Policies/Dsh (rechazadas en su
+        // Windows); por eso Recall queda fuera (su única ruta es
+        // Policies\WindowsAI) y de Copilot solo entra la parte HKCU
+        // sin directiva. Todos en grupos de Rendimiento: nunca en
+        // presets de Gaming, nada recomendado por defecto.
+        // Fuente: Win11Debloat Regfiles/Disable_Copilot.reg (parte
+        // HKCU Explorer\Advanced; la parte Policies ya la cubre
+        // copilot-barra-off y no se repite).
+        Tweak {
+            id: "copilot-avisos-off", group: "reemplaza", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Avisos y anclaje de Copilot apagados", "Windows deja de anclar Copilot en la barra y de mostrar sus avisos («nudges») y el compañero de barra. No desinstala nada ni toca directivas; para quitar la app Copilot está la lista de debloat de Rendimiento."],
+            en: ["Copilot nudges and pin off", "Windows stops pinning Copilot to the taskbar and showing its nudges and taskbar companion. Nothing is uninstalled and no policy is touched; to remove the Copilot app itself there is the debloat list in Performance."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"CopilotPWAPin","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"TaskbarCompanion","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"ShowCopilotNudges","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: Win11Debloat Disable_Windows_Suggestions.reg +
+        // Disable_Lockscreen_Tips.reg; Sophia WindowsWelcomeExperience
+        // y WindowsTips. Complementa sugerencias-windows-off (otros
+        // valores ContentDeliveryManager, sin duplicar ninguno).
+        Tweak {
+            id: "sugerencias-finas-off", group: "nova-servicios", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Sugerencias finas y apps promocionadas apagadas", "Apaga la experiencia de bienvenida tras actualizar, las sugerencias ocasionales de Inicio, los consejos de la pantalla de bloqueo y la instalación automática de apps sugeridas/preinstaladas promocionadas."],
+            en: ["Fine suggestions and promoted apps off", "Turns off the post-update welcome experience, occasional Start suggestions, lock-screen tips and the automatic installation of suggested/preinstalled promoted apps."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-310093Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-338388Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-338387Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-338389Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SubscribedContent-353698Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"RotatingLockScreenOverlayEnabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"SilentInstalledAppsEnabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"PreInstalledAppsEnabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager","name":"OemPreInstalledAppsEnabled","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: Win11Debloat Disable_Windows_Suggestions.reg
+        // (anuncios de sincronización, compartir, notificaciones
+        // sugeridas y de copia de seguridad, Phone Link).
+        Tweak {
+            id: "anuncios-explorador-off", group: "nova-servicios", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Anuncios del Explorador y notificaciones sugeridas apagados", "Quita los anuncios de proveedor de sincronización (OneDrive) en el Explorador, las apps promocionadas del diálogo Compartir, las notificaciones de apps sugeridas y de recordatorio de copia de seguridad, y las sugerencias de Phone Link."],
+            en: ["Explorer ads and suggested notifications off", "Removes sync-provider (OneDrive) ads in Explorer, promoted apps in the Share dialog, suggested-app and backup-reminder notifications, and Phone Link suggestions."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"ShowSyncProviderNotifications","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP","name":"EnablePromotionalAppsForShare","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested","name":"Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder","name":"Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility","name":"OptedIn","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: Sophia AdvertisingID; WinUtil WPFTweaksTelemetry
+        // (parte HKCU); Win11Debloat Disable_Telemetry.reg.
+        Tweak {
+            id: "id-publicidad-off", group: "nova-servicios", risk: "safe", recommended: false, reboot: "none",
+            es: ["ID de publicidad y experiencias a medida apagados", "Las apps dejan de usar tu ID de publicidad para anuncios relevantes y Windows deja de personalizar consejos y anuncios con tus datos de diagnóstico."],
+            en: ["Advertising ID and tailored experiences off", "Apps stop using your advertising ID for relevant ads and Windows stops tailoring tips and ads with your diagnostic data."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy","name":"TailoredExperiencesWithDiagnosticDataEnabled","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: WinUtil WPFTweaksTelemetry y Win11Debloat
+        // Disable_Telemetry.reg (parte HKCU de voz/escritura).
+        Tweak {
+            id: "escritura-voz-telemetria-off", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "relogin",
+            es: ["Telemetría de voz y escritura apagada 🔒", "Apaga el reconocimiento de voz en línea, la recogida de tinta y texto para personalizar la escritura y la cosecha de contactos. Si usas dictado por voz o escritura a mano con aprendizaje, no lo actives."],
+            en: ["Voice and typing telemetry off 🔒", "Turns off online speech recognition, ink and text collection for typing personalization and contact harvesting. Do not enable it if you use voice dictation or handwriting that learns."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy","name":"HasAccepted","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Input\\TIPC","name":"Enabled","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\InputPersonalization","name":"RestrictImplicitInkCollection","type":"dword","value":1}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\InputPersonalization","name":"RestrictImplicitTextCollection","type":"dword","value":1}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore","name":"HarvestContacts","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Personalization\\Settings","name":"AcceptedPrivacyPolicy","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: Win11Debloat Disable_Telemetry.reg (Start_TrackProgs
+        // y frecuencia de comentarios Siuf).
+        Tweak {
+            id: "actividad-inicio-off", group: "nova-servicios", risk: "safe", recommended: false, reboot: "relogin",
+            es: ["Seguimiento de apps y comentarios de Windows apagados", "Windows deja de seguir qué apps abres para mejorar Inicio y búsqueda, y deja de pedirte comentarios (frecuencia de feedback a nunca)."],
+            en: ["App tracking and Windows feedback off", "Windows stops tracking which apps you launch to improve Start and search, and stops asking for feedback (feedback frequency set to never)."],
+            ops: vec![
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced","name":"Start_TrackProgs","type":"dword","value":0}),
+                json!({"kind":"reg","key":"HKCU\\Software\\Microsoft\\Siuf\\Rules","name":"NumberOfSIUFInPeriod","type":"dword","value":0}),
+            ],
+        },
+        // Fuente: WinUtil WPFTweaksTelemetry (servicio WerSvc).
+        Tweak {
+            id: "informes-errores-off", group: "nova-servicios", risk: "advanced", recommended: false, reboot: "restart",
+            es: ["Servicio de informes de errores apagado 🔒", "Desactiva WerSvc, que recoge y envía informes de fallos de apps a Microsoft. Pierdes el envío automático de esos informes; las apps que fallen seguirán fallando igual, solo sin reportar."],
+            en: ["Error reporting service off 🔒", "Disables WerSvc, which collects and sends app crash reports to Microsoft. You lose automatic crash reporting; crashing apps still crash, they just do not report."],
+            ops: vec![json!({"kind":"service","name":"WerSvc","start":4})],
+        },
     ]
 }
 
@@ -449,7 +550,7 @@ mod catalog_tests {
         let nuevos: Vec<&Tweak> = all.iter()
             .filter(|t| t.group == "reemplaza" || t.group == "nova-servicios")
             .collect();
-        assert_eq!(nuevos.len(), 10);
+        assert_eq!(nuevos.len(), 17);
         for preset in ["seguro", "equilibrado", "extremo"] {
             for t in &nuevos {
                 assert!(!preset_ids(preset).contains(&t.id), "{preset} incluye {}", t.id);
@@ -470,7 +571,7 @@ mod catalog_tests {
             }
         }
         // Servicios nuevos y Copilot: con candado.
-        for id in ["copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off"] {
+        for id in ["copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off", "escritura-voz-telemetria-off", "informes-errores-off"] {
             assert!(is_gated(id), "{id} sin candado");
         }
     }
@@ -510,6 +611,58 @@ mod catalog_tests {
     }
 
     #[test]
+    fn cosecha_074_sin_policies_ni_duplicados() {
+        // 0.7.4: los tweaks de WinUtil/Win11Debloat/Sophia no escriben
+        // ninguna clave Policies (regla de Tony tras el rechazo Dsh),
+        // no duplican ningún valor de registro ya existente, no van
+        // recomendados por defecto y su elevación es correcta (HKCU
+        // sin elevar; el servicio WerSvc sí).
+        const NUEVOS: &[&str] = &[
+            "copilot-avisos-off", "sugerencias-finas-off",
+            "anuncios-explorador-off", "id-publicidad-off",
+            "escritura-voz-telemetria-off", "actividad-inicio-off",
+            "informes-errores-off",
+        ];
+        let all = tweaks();
+        let mut vistos: Vec<(String, String, &str)> = Vec::new();
+        for t in &all {
+            for op in &t.ops {
+                if op["kind"] == "reg" {
+                    let par = (
+                        op["key"].as_str().unwrap_or("").to_ascii_lowercase(),
+                        op["name"].as_str().unwrap_or("").to_ascii_lowercase(),
+                    );
+                    if NUEVOS.contains(&t.id) {
+                        assert!(
+                            !par.0.contains(r"\policies\"),
+                            "{} escribe una clave Policies: {}", t.id, par.0);
+                        assert!(
+                            !vistos.iter().any(|(k, n, _)| *k == par.0 && *n == par.1),
+                            "{} duplica el valor {} \\ {}", t.id, par.0, par.1);
+                    }
+                    vistos.push((par.0, par.1, t.id));
+                }
+            }
+        }
+        for id in NUEVOS {
+            let t = all.iter().find(|t| t.id == *id).unwrap();
+            assert!(!t.recommended, "{id} recomendado por defecto");
+            assert!(t.group == "reemplaza" || t.group == "nova-servicios",
+                "{id} fuera de Rendimiento: {}", t.group);
+            for preset in ["seguro", "equilibrado", "extremo"] {
+                assert!(!preset_ids(preset).contains(id), "{preset} incluye {id}");
+            }
+        }
+        // Elevación: solo el servicio la necesita.
+        for id in NUEVOS {
+            let t = all.iter().find(|t| t.id == *id).unwrap();
+            assert_eq!(needs_elevation(t), *id == "informes-errores-off", "{id}");
+        }
+        assert!(is_gated("escritura-voz-telemetria-off"));
+        assert!(is_gated("informes-errores-off"));
+    }
+
+    #[test]
     fn ids_are_unique_and_risky_ones_are_not_recommended() {
         let all = tweaks();
         let mut ids: Vec<&str> = all.iter().map(|t| t.id).collect();
@@ -532,6 +685,8 @@ pub const GATED: &[&str] = &[
     "gpu-ulps", "edge-background-off", "widgets-off",
     // 0.7.1: Copilot por directiva y los servicios nuevos llevan candado.
     "copilot-barra-off", "mapas-manual", "fax-off", "registro-remoto-off", "demo-tienda-off",
+    // 0.7.4: voz/escritura e informes de errores llevan candado.
+    "escritura-voz-telemetria-off", "informes-errores-off",
 ];
 
 pub fn is_gated(id: &str) -> bool {
@@ -575,7 +730,7 @@ pub fn note_es(id: &str) -> Option<&'static str> {
         "mpo-off" => "Solo si tienes parpadeos o pantallazos negros con varios monitores; si no, no aporta FPS.",
         "hags" => "Con la RTX 3050 puede bajar latencia o causar tirones según el driver: mide antes y después, y restaura si empeora.",
         "telemetry" | "xbox-services" | "search-indexer" | "search-indexer-off" | "spooler-off"
-        | "mapas-manual" | "fax-off" | "registro-remoto-off" | "demo-tienda-off" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
+        | "mapas-manual" | "fax-off" | "registro-remoto-off" | "demo-tienda-off" | "informes-errores-off" => "Cambiar el tipo de inicio no detiene el servicio que ya está corriendo: el efecto completo llega tras reiniciar. Restaurar devuelve el tipo de inicio anterior.",
         "copilot-barra-off" => "La directiva TurnOffWindowsCopilot puede hacer que Windows muestre Copilot como no disponible para tu usuario hasta restaurar. No se desinstala nada.",
         "busqueda-web-inicio-off" => "Si buscas archivos por contenido en el Explorador, eso sigue igual: esto solo apaga la parte web/Bing y los destacados de la búsqueda.",
         _ => return None,

@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.7.4: fuera plugin AgrupacionIA + debloat/tweaks WinUtil/Win11Debloat/Sophia (MIT).
 ; 0.7.3: dialogo de confirmacion con el tema activo + Widgets solo TaskbarDa (sin directiva Dsh).
 ; 0.7.2: confirmacion centrada, Widgets por usuario e iconos sin huecos en Desinstalar.
 ; 0.7.0: arranque en dos tiempos (barra primero, widgets escalonados) + prioridad normal en autostart.
@@ -40,15 +41,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.7.3"
+!define VERSION "0.7.4"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.7.3_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.7.4_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.7.3.0"
+VIProductVersion "0.7.4.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -120,9 +121,12 @@ Section "Instalar"
   ; Plugins incluidos junto al exe: el shell los sincroniza a APPDATA
   ; por version conservando el config.json del usuario.
   SetOverwrite on
-  SetOutPath "$INSTDIR\plugins\agrupacionia"
-  File "..\plugins\agrupacionia\manifest.json"
-  File "..\plugins\agrupacionia\index.html"
+  ; 0.7.4: el plugin incluido AgrupacionIA se retiro (pedido de
+  ; Tony): fuera del payload y se borra su copia instalada y su
+  ; carpeta en APPDATA (con sus instancias). La app AgrupacionIA
+  ; standalone vive fuera de Novanner y no se toca.
+  RMDir /r "$INSTDIR\plugins\agrupacionia"
+  RMDir /r "$APPDATA\Novanner\plugins\agrupacionia"
   SetOutPath "$INSTDIR\plugins\pagina-web"
   File "..\plugins\pagina-web\manifest.json"
   File "..\plugins\pagina-web\index.html"
@@ -139,13 +143,13 @@ Section "Instalar"
     Abort
   ${EndIf}
   DetailPrint "Configuracion tomada y verificada."
+  ; 0.7.4: la migracion pudo traer el plugin retirado desde el ft;
+  ; fuera otra vez (solo esa carpeta).
+  RMDir /r "$APPDATA\Novanner\plugins\agrupacionia"
 
   ; Sembrar plugins incluidos en APPDATA solo si no existen (la
   ; migracion ya trajo los tuyos; esto cubre instalacion limpia).
   SetOverwrite off
-  SetOutPath "$APPDATA\Novanner\plugins\agrupacionia"
-  File "..\plugins\agrupacionia\manifest.json"
-  File "..\plugins\agrupacionia\index.html"
   SetOutPath "$APPDATA\Novanner\plugins\pagina-web"
   File "..\plugins\pagina-web\manifest.json"
   File "..\plugins\pagina-web\index.html"

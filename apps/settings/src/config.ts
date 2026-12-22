@@ -373,6 +373,18 @@ export interface PerfCleanCategory {
   bytes: number; files: number; default_selected: boolean;
 }
 export const performanceStatus = () => invoke<PerfStatus>("performance_status");
+/** 0.7.4 debloat: app preinstalada de la lista curada cerrada. */
+export interface PerfDebloatApp {
+  id: string; name: string; package: string; es: string; en: string;
+  /** Detectado de verdad; null = no se pudo detectar. */
+  installed: boolean | null;
+  history: { status: string; at: string; error: string | null } | null;
+}
+export interface PerfDebloatStatus {
+  apps: PerfDebloatApp[]; detectError: string | null;
+}
+export const performanceDebloatStatus = () =>
+  invoke<PerfDebloatStatus>("performance_debloat_status");
 export const performanceCleanScan = () =>
   invoke<{ categories: PerfCleanCategory[]; history: unknown[] }>("performance_clean_scan");
 export const performanceProcesses = () =>

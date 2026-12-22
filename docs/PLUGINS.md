@@ -15,7 +15,6 @@ Plugins incluidos de serie:
 
 | Plugin | Carpeta | Tamaño | Permisos | Qué hace |
 |---|---|---|---|---|
-| **AgrupacionIA** | `plugins/agrupacionia/` | 340×220 | `lanzar-app`, `leer-archivo`, `escribir-archivo` | Botones con favicon para cada IA de AgrupacionIA; lee `sitios.json` y abre la app en la pestaña elegida. |
 | **Página web** | `plugins/pagina-web/` | 420×520 | — | Una página viva en la tarjeta (por defecto Pendientes DDG), cargada por el shell sin iframe, con barra de dirección ocultable, recarga y zoom. |
 | **Aplicación** | `plugins/aplicacion/` | 460×520 | `incrustar-app`, `lanzar-app` | Una app instalada en la tarjeta: interactiva (ventana real incrustada, clic/teclado, zoom 50–200 %) o vista viva si la app se resiste (ver §3.2). |
 
@@ -40,7 +39,7 @@ Cada plugin instalado vive en su propia carpeta:
   y referenciarlos con rutas relativas desde el HTML.
 - Evita dependencias externas (CDN, fuentes remotas…): el plugin debe
   funcionar sin red salvo que su función sea precisamente mostrar algo de
-  internet (como los favicons del plugin AgrupacionIA).
+  internet (como favicons remotos).
 
 ## 2. `manifest.json` campo a campo
 
@@ -132,8 +131,8 @@ se pudo lanzar (así puedes probar varias rutas candidatas en orden).
 
 ```js
 const ok = await Novanner.lanzarApp(
-  "%LOCALAPPDATA%\\AgrupacionIA Tauri PoC\\AgrupacionIA Tauri PoC.exe",
-  ["--site", "gemini"]
+  "%LOCALAPPDATA%\\MiApp\\MiApp.exe",
+  ["--site", "ejemplo"]
 );
 if (!ok) { /* probar otra ruta o avisar en la tarjeta */ }
 ```
@@ -141,7 +140,7 @@ if (!ok) { /* probar otra ruta o avisar en la tarjeta */ }
 #### `procesoCorriendo(nombreExe)` → `Promise<boolean>` · permiso `lanzar-app`
 
 Dice si hay un proceso con ese nombre de ejecutable en marcha
-(p. ej. `"AgrupacionIA Tauri PoC.exe"`). Útil para decidir entre lanzar la
+(p. ej. `"MiApp.exe"`). Útil para decidir entre lanzar la
 app o pedirle algo a la instancia que ya vive.
 
 #### `leerArchivo(ruta)` → `Promise<string>` · permiso `leer-archivo`
@@ -154,7 +153,7 @@ existe, rechaza: captura el error y usa valores por defecto.
 ```js
 try {
   const texto = await Novanner.leerArchivo(
-    "%APPDATA%\\com.tonymorony.agrupacionia.poc\\sitios.json"
+    "%APPDATA%\\com.ejemplo.miapp\\datos.json"
   );
   const datos = JSON.parse(texto);
 } catch {
@@ -169,8 +168,8 @@ Mismas reglas de rutas que `leerArchivo`.
 
 ```js
 await Novanner.escribirArchivo(
-  "%APPDATA%\\com.tonymorony.agrupacionia.poc\\abrir-sitio.txt",
-  "gemini"
+  "%APPDATA%\\com.ejemplo.miapp\\abrir.txt",
+  "ejemplo"
 );
 ```
 
@@ -363,7 +362,7 @@ activar el plugin. Sin el permiso declarado, la función rechaza siempre.
 
 ```json
 "permisos": ["leer-archivo", "escribir-archivo"],
-"rutasPermitidas": ["%APPDATA%\\com.tonymorony.agrupacionia.poc"]
+"rutasPermitidas": ["%APPDATA%\\com.ejemplo.miapp"]
 ```
 
 - Una ruta es válida si, ya expandidas las variables (`%APPDATA%`,
@@ -556,8 +555,8 @@ desactívalo/vuélvelo a activar (o reinicia el shell) para que recargue.
 Para desinstalarlo, desactívalo en Configuración → Plugins ft y borra su carpeta; su config persistente
 se descarta con él.
 
-> Los plugins incluidos en el repositorio (`plugins/agrupacionia/` y
-> `plugins/pagina-web/`) se copian a esa misma carpeta al instalar el
+> Los plugins incluidos en el repositorio (`plugins/pagina-web/` y
+> `plugins/aplicacion/`) se copian a esa misma carpeta al instalar el
 > fork, y sirven como referencia viva de esta API.
 
 ## 9. Limitaciones y buenas prácticas

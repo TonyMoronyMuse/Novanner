@@ -566,7 +566,7 @@ export function App() {
     { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
     { section: "bar", label: t.windowPreview, hint: t.windowPreviewHint, target: "bar-workspaces", keywords: "preview vista previa miniatura thumbnail texto ventanas abiertas" },
     { section: "bar", label: t.hideInFullscreen, hint: t.hideInFullscreenHint, target: "bar-workspaces", keywords: "fullscreen pantalla completa video marco barra ocultar hide frame bar monitor" },
-    { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina agrupacionia" },
+    { section: "pluginsft", label: t.pluginsFtTitle, hint: t.pluginsFtHint, target: "pluginsft", keywords: "plugins novanner tonyMorony widgets web pagina" },
     { section: "desinstalar", label: t.navUninstall, target: "desinstalar", keywords: "desinstalar uninstall quitar programas aplicaciones borrar remove programs" },
     { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
     { section: "general", label: t.checkNow, target: "updates", keywords: "check now buscar actualizacion" },

@@ -19,6 +19,7 @@ const stubs = {
   "./config": {
     performanceHelper: async () => ({}),
     performanceStatus: async () => null,
+    performanceDebloatStatus: async () => null,
   },
   "./controls": { Card: () => null, NovaDialog: () => null, Row: () => null, Toggle: () => null },
 };
@@ -48,6 +49,17 @@ test("0.7.1 lo ya existente en Bear/Gaming se reusa por id, no se duplica", () =
     "background-apps", "edge-background-off", "search-indexer",
     "telemetry", "widgets-off", "xbox-services",
   ]);
-  assert.equal(REEMPLAZA.length, 6);
-  assert.equal(NOVA_SERVICIOS.length, 10);
+  assert.equal(REEMPLAZA.length, 7);
+  assert.equal(NOVA_SERVICIOS.length, 16);
+});
+
+test("0.7.4 cosecha WinUtil/Win11Debloat/Sophia en Rendimiento, sin duplicar", () => {
+  const ids = [...REEMPLAZA, ...NOVA_SERVICIOS].map((i) => i.id);
+  for (const nuevo of [
+    "copilot-avisos-off", "sugerencias-finas-off", "anuncios-explorador-off",
+    "id-publicidad-off", "escritura-voz-telemetria-off",
+    "actividad-inicio-off", "informes-errores-off",
+  ]) {
+    assert.equal(ids.filter((id) => id === nuevo).length, 1, nuevo);
+  }
 });

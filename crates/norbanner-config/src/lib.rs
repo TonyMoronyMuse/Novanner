@@ -944,7 +944,6 @@ section!(
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![
             widget("clock", 0.68, 0.05, 420.0, 180.0),
-            plugin_widget("agrupacionia", 0.68, 0.27, 380.0, 240.0),
             plugin_widget("pagina-web", 0.68, 0.53, 420.0, 400.0),
         ],
     }
@@ -1452,6 +1451,24 @@ impl Config {
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
+        // 0.7.4: el plugin incluido AgrupacionIA se retiró (pedido de
+        // Tony). Sus tarjetas se quitan de la config al cargar — en el
+        // escritorio actual, en cada layout por pantallas y en los
+        // temas guardados — sin tocar ningún otro widget ni config.
+        // La app AgrupacionIA standalone no se toca: esto solo filtra
+        // tarjetas `plugin` con ese id exacto.
+        fn sin_agrupacionia(widgets: &mut Vec<Widget>) {
+            widgets.retain(|w| {
+                !(w.kind == "plugin" && w.plugin.eq_ignore_ascii_case("agrupacionia"))
+            });
+        }
+        sin_agrupacionia(&mut self.desktop.widgets);
+        for layout in self.desktop.layouts.values_mut() {
+            sin_agrupacionia(layout);
+        }
+        for theme in &mut self.desktop.themes {
+            sin_agrupacionia(&mut theme.widgets);
+        }
         let b = &mut self.border;
         b.thickness = b.thickness.clamp(2.0, 60.0);
         b.rounding = b.rounding.clamp(0.0, 80.0);
@@ -2028,6 +2045,40 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plugin_agrupacionia_se_retira_sin_tocar_el_resto() {
+        // 0.7.4: tarjetas del plugin retirado fuera del escritorio,
+        // de los layouts y de los temas; lo demás intacto, y el
+        // escritorio por defecto ya no lo trae.
+        let mut config = Config::default();
+        assert!(config.desktop.widgets.iter()
+            .all(|w| w.plugin != "agrupacionia"));
+        let tarjeta = |plugin: &str| Widget {
+            kind: "plugin".into(), plugin: plugin.into(),
+            instancia: "principal".into(), ..Widget::default()
+        };
+        config.desktop.widgets.push(tarjeta("agrupacionia"));
+        config.desktop.widgets.push(tarjeta("pagina-web"));
+        config.desktop.layouts.insert(
+            "1920x1080".into(),
+            vec![tarjeta("AgrupacionIA"), tarjeta("aplicacion")],
+        );
+        config.desktop.themes.push(DesktopTheme {
+            name: "mio".into(),
+            widgets: vec![tarjeta("agrupacionia"), tarjeta("pagina-web")],
+            ..DesktopTheme::default()
+        });
+        let config = config.sanitized();
+        let plugins: Vec<&str> = config.desktop.widgets.iter()
+            .map(|w| w.plugin.as_str()).collect();
+        assert!(plugins.contains(&"pagina-web"), "{plugins:?}");
+        assert!(!plugins.iter().any(|p| p.eq_ignore_ascii_case("agrupacionia")));
+        assert_eq!(config.desktop.layouts["1920x1080"].len(), 1);
+        assert_eq!(config.desktop.layouts["1920x1080"][0].plugin, "aplicacion");
+        assert_eq!(config.desktop.themes[0].widgets.len(), 1);
+        assert_eq!(config.desktop.themes[0].widgets[0].plugin, "pagina-web");
+    }
+
     #[test]
     fn shortcuts_are_tidied_and_empty_ones_dropped() {
         let mut config = Config::default();

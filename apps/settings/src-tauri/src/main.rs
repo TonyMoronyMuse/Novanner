@@ -1004,6 +1004,7 @@ fn main() {
             desinstalar::programa_icono,
             performance::performance_status,
             performance::performance_clean_scan,
+            performance::performance_debloat_status,
             performance::performance_processes,
             performance::performance_boost_state,
             performance::performance_boost_stop,

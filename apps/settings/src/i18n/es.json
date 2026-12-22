@@ -225,7 +225,7 @@
   "updates": "Actualizaciones",
   "checkUpdates": "Buscar actualizaciones",
   "autoUpdate": "Instalar actualizaciones automáticamente",
-  "aboutBody": "Novanner by TonyMorony: una shell de escritorio estilo Caelestia para Windows, basada en Norbanner 0.2.22 de NobodyNot543 (MIT). El motor de Rendimiento / Gaming está basado en Bear Performance 0.5.3 de Bear Client y Saayk (MIT). Un marco alrededor de la pantalla, una barra vertical, paneles y widgets con plugins, coloreada con Material You.",
+  "aboutBody": "Novanner by TonyMorony: una shell de escritorio estilo Caelestia para Windows, basada en Norbanner 0.2.22 de NobodyNot543 (MIT). El motor de Rendimiento / Gaming está basado en Bear Performance 0.5.3 de Bear Client y Saayk (MIT). Un marco alrededor de la pantalla, una barra vertical, paneles y widgets con plugins, coloreada con Material You. Los ajustes y el debloat de Rendimiento toman ideas de WinUtil (ChrisTitusTech), Win11Debloat (Raphire) y Sophia Script (farag2), los tres MIT, implementadas en el motor propio de Novanner.",
   "version": "Versión",
   "repository": "Código fuente",
   "checkNow": "Buscar ahora",

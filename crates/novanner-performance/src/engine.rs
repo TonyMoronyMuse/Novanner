@@ -188,6 +188,13 @@ impl Engine {
         Ok(())
     }
 
+    /// 0.7.4 debloat: guarda una fila de historial para un cambio
+    /// que no es un tweak de registro (desinstalar una app AppX),
+    /// con el mismo contrato pending-antes / confirmed-después.
+    pub fn record_external(&self, id: &str, ops: &[Value], status: &str, error: Option<&str>) -> Res<()> {
+        self.save_row(id, ops, "none", status, error)
+    }
+
     fn set_status(&self, id: &str, status: &str, error: Option<&str>) {
         let c = self.db.lock().unwrap();
         let _ = c.execute("UPDATE tweak_changes SET status = ?2, error = ?3 WHERE id = ?1", params![id, status, error]);
@@ -694,6 +701,11 @@ impl Engine {
     }
 
     pub fn restore(&self, id: &str) -> Res<bool> {
+        // 0.7.4 debloat: no hay restauración automática del paquete;
+        // decirlo, nunca fingir que volvió.
+        if id.starts_with("debloat:") {
+            return Err("debloat-sin-restauracion: la app se reinstala desde Microsoft Store".into());
+        }
         let _turn = self.turn.lock().unwrap();
         match self.changes().into_iter().find(|c| c.id == id) {
             Some(row) => self.restore_row(&row).map(|_| true),
@@ -703,12 +715,19 @@ impl Engine {
 
     pub fn restore_all(&self) -> Value {
         let _turn = self.turn.lock().unwrap();
-        let failed: Vec<Value> = self
-            .changes()
+        let changes = self.changes();
+        // Las filas de debloat no se restauran (volver = Microsoft
+        // Store): se nombran aparte, nunca como restauradas ni como
+        // fallidas.
+        let skipped_debloat: Vec<&str> = changes.iter()
+            .filter(|row| row.id.starts_with("debloat:"))
+            .map(|row| row.id.as_str()).collect();
+        let failed: Vec<Value> = changes
             .iter()
+            .filter(|row| !row.id.starts_with("debloat:"))
             .filter_map(|row| self.restore_row(row).err().map(|e| json!({ "id": row.id, "error": e })))
             .collect();
-        json!({ "failed": failed })
+        json!({ "failed": failed, "skippedDebloat": skipped_debloat })
     }
 }
 
@@ -817,7 +836,7 @@ mod tests {
             }
         }
         assert!(!catalog::preset_ids("extremo").contains(&"memory-integrity-off"));
-        assert_eq!(catalog::tweaks().len(), 45);
+        assert_eq!(catalog::tweaks().len(), 52);
     }
 
     #[test]

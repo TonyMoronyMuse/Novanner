@@ -347,6 +347,11 @@ pub fn scan() -> Vec<Manifest> {
         if manifest.id.is_empty() {
             manifest.id = entry.file_name().to_string_lossy().into_owned();
         }
+        // 0.7.4: retirado; nunca vuelve a listarse aunque la carpeta
+        // aún no se haya podido borrar.
+        if manifest.id.eq_ignore_ascii_case("agrupacionia") {
+            continue;
+        }
         if manifest.nombre.is_empty() {
             manifest.nombre = manifest.id.clone();
         }
@@ -380,7 +385,28 @@ pub fn scan() -> Vec<Manifest> {
 /// state survive). Plugins the user created are never touched: only
 /// folders present beside the exe, marked incluido, and newer, sync.
 /// The mtime stamp then makes placed cards reload with the new type.
+/// 0.7.4: el plugin incluido AgrupacionIA se retiró (pedido de Tony).
+/// Se borra SOLO su carpeta de plugin en APPDATA (con sus instancias
+/// y config de plugin); las tarjetas las retira `sanitized()` de la
+/// config y el instalador borra la copia junto al exe. La app
+/// AgrupacionIA standalone de Tony vive fuera de Novanner y no se
+/// toca. Idempotente: si la carpeta ya no está, no hace nada.
+fn retirar_agrupacionia() {
+    let dir = norbanner_config::plugins_dir().join("agrupacionia");
+    if dir.is_dir() {
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => norbanner_shell::log::line(
+                "plugin agrupacionia: retirado de APPDATA (0.7.4, pedido de Tony)",
+            ),
+            Err(error) => norbanner_shell::log::line(&format!(
+                "plugin agrupacionia: no se pudo retirar de APPDATA: {error}"
+            )),
+        }
+    }
+}
+
 fn sync_incluidos() {
+    retirar_agrupacionia();
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -5481,12 +5507,12 @@ mod tests {
     fn allowed_prefixes() {
         let manifest = Manifest {
             dir: PathBuf::from(r"C:\Plugins\demo"),
-            rutas_permitidas: vec![r"C:\Datos\AgrupacionIA".into()],
+            rutas_permitidas: vec![r"C:\Datos\MiApp".into()],
             ..Manifest::default()
         };
         assert!(allowed(
             &manifest,
-            Path::new(r"C:\Datos\AgrupacionIA\sitios.json")
+            Path::new(r"C:\Datos\MiApp\sitios.json")
         ));
         assert!(allowed(
             &manifest,
@@ -5494,7 +5520,7 @@ mod tests {
         ));
         assert!(!allowed(
             &manifest,
-            Path::new(r"C:\Datos\AgrupacionIA\..\secreto.txt")
+            Path::new(r"C:\Datos\MiApp\..\secreto.txt")
         ));
         assert!(!allowed(&manifest, Path::new(r"C:\Windows\win.ini")));
     }

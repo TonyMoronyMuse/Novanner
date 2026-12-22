@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  performanceHelper, performanceStatus, type PerfStatus, type PerfTweak,
+  performanceDebloatStatus, performanceHelper, performanceStatus,
+  type PerfDebloatStatus, type PerfStatus, type PerfTweak,
 } from "./config";
 import { Card, NovaDialog, Row, Toggle } from "./controls";
 import type { Texts } from "./i18n";
@@ -58,6 +59,11 @@ export const REEMPLAZA: RendimientoItem[] = [
     es: "Reemplazo: el launcher de Novanner, sin anuncios. Pierdes: las recomendaciones y avisos del menú Inicio de Windows.",
     en: "Replacement: Novanner's launcher, with no ads. You lose: recommendations and notices in the Windows Start menu.",
   },
+  {
+    id: "copilot-avisos-off",
+    es: "Reemplazo: tu asistente ya vive en Novanner. Pierdes: los avisos y el anclaje de Copilot en la barra de Windows; la app Copilot se quita abajo, en el debloat, si quieres.",
+    en: "Replacement: your assistant already lives in Novanner. You lose: Copilot nudges and its taskbar pin; the Copilot app itself is removed below, in debloat, if you want.",
+  },
 ];
 
 export const NOVA_SERVICIOS: RendimientoItem[] = [
@@ -111,6 +117,36 @@ export const NOVA_SERVICIOS: RendimientoItem[] = [
     es: "Por qué: Retail Demo es el modo escaparate para tiendas. Pierdes: nada en una laptop personal.",
     en: "Why: Retail Demo is the shop-window mode for stores. You lose: nothing on a personal laptop.",
   },
+  {
+    id: "sugerencias-finas-off",
+    es: "Por qué: complementa el de sugerencias de arriba con la bienvenida tras actualizar, consejos de bloqueo y la instalación automática de apps promocionadas. Pierdes: que Windows te instale apps sugeridas solo.",
+    en: "Why: complements the suggestions tweak above with the post-update welcome, lock-screen tips and automatic promoted-app installs. You lose: Windows installing suggested apps by itself.",
+  },
+  {
+    id: "anuncios-explorador-off",
+    es: "Por qué: anuncios de OneDrive en el Explorador, apps promocionadas al compartir y notificaciones sugeridas. Pierdes: los recordatorios de copia de seguridad de Windows.",
+    en: "Why: OneDrive ads in Explorer, promoted apps when sharing and suggested notifications. You lose: Windows backup reminders.",
+  },
+  {
+    id: "id-publicidad-off",
+    es: "Por qué: tu ID de publicidad y las experiencias a medida con tu diagnóstico, apagados. Pierdes: anuncios «relevantes» (nadie los echa de menos).",
+    en: "Why: your advertising ID and tailored experiences from your diagnostics, off. You lose: \"relevant\" ads (nobody misses them).",
+  },
+  {
+    id: "escritura-voz-telemetria-off",
+    es: "Por qué: tu voz y tu escritura dejan de alimentar la personalización de Microsoft. Pierdes: dictado en línea y aprendizaje de escritura a mano hasta restaurar.",
+    en: "Why: your voice and typing stop feeding Microsoft personalization. You lose: online dictation and handwriting learning until you restore.",
+  },
+  {
+    id: "actividad-inicio-off",
+    es: "Por qué: Windows deja de registrar qué apps abres y de pedirte comentarios. Pierdes: recomendaciones de Inicio basadas en tu uso.",
+    en: "Why: Windows stops recording which apps you launch and asking for feedback. You lose: usage-based Start recommendations.",
+  },
+  {
+    id: "informes-errores-off",
+    es: "Por qué: WerSvc deja de recoger y enviar informes de fallos a Microsoft. Pierdes: el envío automático de esos informes; nada más cambia.",
+    en: "Why: WerSvc stops collecting and sending crash reports to Microsoft. You lose: automatic crash reporting; nothing else changes.",
+  },
 ];
 
 export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
@@ -120,6 +156,8 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [restorePointFirst, setRestorePointFirst] = useState(true);
+  const [debloat, setDebloat] = useState<PerfDebloatStatus | null>(null);
+  const [debloatSel, setDebloatSel] = useState<string[]>([]);
   const [dialog, setDialog] = useState<{
     title: string; body: string; confirmLabel: string; danger?: boolean;
     resolve: (ok: boolean) => void;
@@ -133,6 +171,11 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
       setError(null);
     } catch (e) {
       setError(String(e));
+    }
+    try {
+      setDebloat(await performanceDebloatStatus());
+    } catch {
+      setDebloat(null);
     }
   }, []);
 
@@ -260,6 +303,54 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
     }
   };
 
+  /** 0.7.4 debloat: desinstalar apps preinstaladas de la lista
+   * curada. Confirmación con nombres exactos; historial antes de
+   * desinstalar y verificación releyendo en el helper. Sin
+   * restauración automática: volver es Microsoft Store. */
+  const debloatRemove = async () => {
+    const apps = (debloat?.apps ?? []).filter(
+      (a) => debloatSel.includes(a.id) && a.installed === true);
+    if (apps.length === 0 || busy) return;
+    const names = apps.map((a) => `• ${a.name} (${a.package})`).join("\n");
+    const ok = await askConfirm(
+      L("Desinstalar apps preinstaladas", "Uninstall preinstalled apps"),
+      `${L("Se desinstalará para tu usuario", "Will uninstall for your user")}:\n${names}\n\n${L(
+        "Novanner pedirá permiso de administrador (UAC) solo para esto, guardará en su historial el paquete exacto antes de desinstalar y verificará releyendo que ya no está. No hay restauración automática: para volver, se reinstala desde Microsoft Store. Solo tu usuario: un usuario nuevo o una actualización grande de Windows puede traerla de vuelta.",
+        "Novanner will ask for admin permission (UAC) only for this, save the exact package in its history before uninstalling and verify by re-reading that it is gone. There is no automatic restore: to bring it back, reinstall from the Microsoft Store. Your user only: a new user or a big Windows update may bring it back.")}`,
+      L("Confirmo, desinstalar", "I confirm, uninstall"),
+      true,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const point = await maybeRestorePoint();
+      if (!point.proceed) {
+        setMessage(point.note);
+        return;
+      }
+      const r = await performanceHelper({
+        command: "debloat-remove", ids: apps.map((a) => a.id),
+      });
+      const nameOfApp = (id: string) =>
+        debloat?.apps.find((a) => a.id === id)?.name ?? id;
+      const removed = (r.removed as string[] | undefined) ?? [];
+      const already = (r.already as string[] | undefined) ?? [];
+      const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
+      setMessage(`${point.note} ${L("Desinstaladas", "Uninstalled")}: ${removed.length}${
+        removed.length ? ` (${removed.map(nameOfApp).join(", ")})` : ""}.${
+        already.length ? ` ${L("Ya no estaban", "Already gone")}: ${already.map(nameOfApp).join(", ")}.` : ""}${
+        failed.length ? ` ${L("Fallaron", "Failed")}: ${failed.map((f) => `${nameOfApp(f.id)} (${f.error})`).join(", ")}.` : ""} ${
+        L("Para volver: Microsoft Store.", "To bring one back: Microsoft Store.")}`);
+      setDebloatSel([]);
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  };
+
   const itemRow = (item: RendimientoItem) => {
     const x = tweak(item.id);
     if (!x) return null;
@@ -359,6 +450,65 @@ export function RendimientoExtra({ t, es }: { t: Texts; es: boolean }) {
     </Card>
     <Card id="performance-nova" title={t.performanceNovaTitle} hint={t.performanceNovaHint}>
       {listBody(NOVA_SERVICIOS)}
+    </Card>
+    <Card id="performance-debloat"
+      title={L("Apps preinstaladas (debloat)", "Preinstalled apps (debloat)")}
+      hint={L("Lista curada y segura de bloat de Microsoft y terceros (ideas de WinUtil, Win11Debloat y Sophia Script, MIT; la desinstalación es la oficial de Windows, sin scripts externos). Nada viene marcado: marca las que quieras y confirma con sus nombres exactos. No hay restauración automática: volver es reinstalar desde Microsoft Store. Nunca componentes del sistema ni apps que usas (Spotify, Netflix, Chrome, LightBurn…).",
+        "Curated safe list of Microsoft and third-party bloat (ideas from WinUtil, Win11Debloat and Sophia Script, MIT; uninstalling uses Windows' own mechanism, no external scripts). Nothing is pre-checked: tick what you want and confirm with exact names. No automatic restore: bringing one back means reinstalling from the Microsoft Store. Never system components or apps you use (Spotify, Netflix, Chrome, LightBurn…).")}>
+      {debloat === null ? (
+        <Row label={t.performanceLoading}><span /></Row>
+      ) : <>
+        {debloat.detectError ? (
+          <p role="alert" className="card-note">
+            {L("No se pudo detectar qué apps están instaladas", "Could not detect which apps are installed")}: {debloat.detectError}
+          </p>
+        ) : null}
+        {debloat.apps.map((app) => {
+          const state = app.installed === null
+            ? L("Sin detectar", "Not detected")
+            : app.installed
+              ? L("Instalada", "Installed")
+              : app.history?.status === "confirmed"
+                ? L("Desinstalada por Novanner", "Uninstalled by Novanner")
+                : L("No instalada", "Not installed");
+          return (
+            <div key={app.id} className="rendimiento-item">
+              <Row label={app.name}
+                hint={`${es ? app.es : app.en} (${app.package})`} stacked>
+                <div className="gaming-badges">
+                  <span className="gaming-badge">{state}</span>
+                  {app.history?.status === "failed" ? (
+                    <span className="gaming-badge" data-risk="alto">
+                      {L("Falló antes", "Failed before")}{app.history.error ? `: ${app.history.error}` : ""}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="rendimiento-acciones">
+                  <Toggle label={app.name}
+                    checked={debloatSel.includes(app.id)}
+                    disabled={busy || app.installed !== true}
+                    onChange={(next) => setDebloatSel((sel) =>
+                      next ? [...sel, app.id] : sel.filter((x) => x !== app.id))} />
+                  <span className="card-note">
+                    {app.installed === true
+                      ? L("Marcar para desinstalar", "Tick to uninstall")
+                      : L("Nada que desinstalar", "Nothing to uninstall")}
+                  </span>
+                </div>
+              </Row>
+            </div>
+          );
+        })}
+        <Row label={L("En grupo", "As a group")} stacked>
+          <div className="rendimiento-acciones">
+            <button type="button" className="tonal-button"
+              disabled={busy || debloatSel.length === 0}
+              onClick={() => void debloatRemove()}>
+              {L("Desinstalar marcadas", "Uninstall ticked")} ({debloatSel.length})
+            </button>
+          </div>
+        </Row>
+      </>}
     </Card>
     <Card id="performance-excluded" title={t.performanceExcludedTitle}>
       <Row label={L("Sin tocar", "Left alone")} hint={t.performanceExcludedHint}><span /></Row>

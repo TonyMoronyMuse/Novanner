@@ -455,7 +455,8 @@ export function Gaming({ es, gaming, onGaming }: {
       : n >= 1024 ? `${(n / 1024).toFixed(0)} KB` : `${n} B`;
 
   const changeLabel = (id: string) =>
-    id === "dns" ? "DNS"
+    id.startsWith("debloat:") ? `${L("Debloat", "Debloat")}: ${id.slice(8)}`
+      : id === "dns" ? "DNS"
       : id.startsWith("game:") ? `${L("Juego", "Game")}: ${id.slice(5)}`
       : id.startsWith("startup:") ? `${L("Inicio", "Startup")}: ${id.slice(8)}`
       : tweakName(id);
@@ -1438,20 +1439,31 @@ export function Gaming({ es, gaming, onGaming }: {
           : status.changes.map((c) => (
             <Row key={c.id} label={changeLabel(c.id)}
               hint={`${new Date(c.applied_at).toLocaleString()} · ${c.count} ${L("valores", "values")} · ${c.status}${c.error ? ` · ${c.error}` : ""}`}>
-              <button type="button" className="tonal-button" disabled={busy}
-                onClick={() => void run({ command: "restore-tweak", id: c.id },
-                  () => `${changeLabel(c.id)}: ${L("restaurado.", "restored.")}`)}>
-                {L("Restaurar", "Restore")}
-              </button>
+              {c.id.startsWith("debloat:") ? (
+                <span className="card-note">
+                  {L("Sin restauración automática: se reinstala desde Microsoft Store.",
+                    "No automatic restore: reinstall from the Microsoft Store.")}
+                </span>
+              ) : (
+                <button type="button" className="tonal-button" disabled={busy}
+                  onClick={() => void run({ command: "restore-tweak", id: c.id },
+                    () => `${changeLabel(c.id)}: ${L("restaurado.", "restored.")}`)}>
+                  {L("Restaurar", "Restore")}
+                </button>
+              )}
             </Row>
           ))}
         {status.changes.length > 0 ? <div className="gaming-actions">
           <button type="button" className="tonal-button" disabled={busy}
             onClick={() => void run({ command: "restore-all" }, (r) => {
               const failed = (r.failed as { id: string; error: string }[] | undefined) ?? [];
-              return failed.length
+              const skipped = (r.skippedDebloat as string[] | undefined) ?? [];
+              const debloatNote = skipped.length
+                ? ` ${L("El debloat no se restaura solo (Microsoft Store)", "Debloat is not auto-restored (Microsoft Store)")}: ${skipped.join(", ")}.`
+                : "";
+              return (failed.length
                 ? `${L("Fallaron", "Failed")}: ${failed.map((f) => `${f.id} (${f.error})`).join(", ")}`
-                : L("Todo restaurado a como estaba.", "Everything restored as it was.");
+                : L("Todo restaurado a como estaba.", "Everything restored as it was.")) + debloatNote;
             })}>
             {L("Restaurar todo", "Restore everything")}
           </button>

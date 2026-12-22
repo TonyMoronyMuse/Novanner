@@ -24,6 +24,15 @@ pub async fn performance_clean_scan() -> Result<Value, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// 0.7.4 debloat: apps preinstaladas de la lista curada y si están
+/// instaladas (lectura sin elevar; desinstalar va por el helper).
+#[tauri::command]
+pub async fn performance_debloat_status() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| novanner_performance::debloat_status(&dir()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn performance_processes() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| Ok(novanner_performance::process_list()))
