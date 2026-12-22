@@ -554,19 +554,21 @@ impl App {
                 } else {
                     n.to_string()
                 };
-                Entry::Check(900 + n, label, setting.columns == n)
+                Entry::Check("", 900 + n, label, setting.columns == n)
             })
             .collect();
         let entries = vec![
             // Fork ft TonyMorony: rename the category group.
             Entry::Icon(
+                "caja.renombrar",
                 914,
                 word("folder_rename").into(),
                 crate::icons::EDIT,
             ),
             Entry::Separator,
-            Entry::SubIcon(word("columns").into(), crate::icons::APPS, columns),
+            Entry::SubIcon("caja.columnas", word("columns").into(), crate::icons::APPS, columns),
             Entry::SubIcon(
+                "caja.fondo",
                 word("background").into(),
                 crate::icons::APPS,
                 ["glass", "liquid", "frosted", "dark", "solid", "none"]
@@ -574,6 +576,7 @@ impl App {
                     .enumerate()
                     .map(|(n, name)| {
                         Entry::Check(
+                            "",
                             920 + n as u32,
                             word(name).to_string(),
                             setting.background == *name,
@@ -582,6 +585,7 @@ impl App {
                     .collect(),
             ),
             Entry::Icon(
+                "caja.contraer",
                 910,
                 word(if setting.collapsed {
                     "expand"
@@ -592,16 +596,19 @@ impl App {
                 crate::icons::EXPAND_LESS,
             ),
             Entry::Icon(
+                "caja.colocar-auto",
                 911,
                 word("place_automatically").into(),
                 crate::icons::CACHED,
             ),
             Entry::Icon(
+                "caja.bloquear",
                 912,
                 word(if setting.locked { "unlock" } else { "lock" }).into(),
                 crate::icons::LOCK,
             ),
             Entry::Icon(
+                "caja.autoocultar",
                 913,
                 word(if setting.auto_hide {
                     "auto_hide_off"
@@ -1000,14 +1007,15 @@ impl App {
     /// The "Organize" submenu of the desktop's menu (ids 700…).
     pub(super) fn organize_entry(&self) -> Entry {
         Entry::SubIcon(
+            "escritorio.organizar",
             word("organize").into(),
             crate::icons::SORT_BY_ALPHA,
             vec![
-                Entry::Check(700, word("arrange_free").into(), !self.grouped()),
-                Entry::Check(701, word("arrange_categories").into(), self.grouped()),
+                Entry::Check("escritorio.organizar-libre", 700, word("arrange_free").into(), !self.grouped()),
+                Entry::Check("escritorio.organizar-categorias", 701, word("arrange_categories").into(), self.grouped()),
                 Entry::Separator,
-                Entry::Icon(702, word("sort_name").into(), crate::icons::SORT_BY_ALPHA),
-                Entry::Icon(703, word("sort_type").into(), crate::icons::APPS),
+                Entry::Icon("escritorio.organizar-nombre", 702, word("sort_name").into(), crate::icons::SORT_BY_ALPHA),
+                Entry::Icon("escritorio.organizar-tipo", 703, word("sort_type").into(), crate::icons::APPS),
             ],
         )
     }
@@ -1036,15 +1044,17 @@ impl App {
             let mut groups: Vec<Entry> = DESK_GROUPS
                 .iter()
                 .enumerate()
-                .map(|(n, g)| Entry::Icon(800 + n as u32, g.label_with(&self.config.desktop.group_names), g.glyph()))
+                .map(|(n, g)| Entry::Icon("", 800 + n as u32, g.label_with(&self.config.desktop.group_names), g.glyph()))
                 .collect();
             groups.push(Entry::Separator);
             groups.push(Entry::Icon(
+                "icono.categoria-automatica",
                 899,
                 word("guess_category").into(),
                 crate::icons::CACHED,
             ));
             ours.push(Entry::SubIcon(
+                "icono.mover-categoria",
                 word("move_to_category").into(),
                 crate::icons::FOLDER,
                 groups,
@@ -1060,6 +1070,7 @@ impl App {
         };
         if pinnable {
             ours.push(Entry::Icon(
+                "icono.anclar-barra",
                 PIN,
                 crate::strings::text().pin_to_bar.into(),
                 crate::icons::ADD,
@@ -1074,6 +1085,7 @@ impl App {
         let only_bin = ids.len() == 1 && ids[0] == desktop_items::RECYCLE_BIN;
         if only_bin && desktop_items::recycle_bin_empty() != Some(true) {
             ours.push(Entry::Icon(
+                "icono.vaciar-papelera",
                 EMPTY_BIN,
                 crate::strings::text().empty_recycle_bin.into(),
                 crate::icons::DELETE,

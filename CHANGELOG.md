@@ -6,6 +6,106 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.7] — Novanner by TonyMorony
+
+### Español
+
+- **Menú contextual configurable**: en **Escritorio › Menú
+  contextual**, un interruptor por cada entrada propia de los
+  menús de clic derecho de Novanner — 73 en total: escritorio,
+  widgets, cajas de iconos, iconos, barra y lanzador, bandeja,
+  letra de la canción y tarjeta de aplicación de plugin. Apagar
+  una la quita del menú (los separadores se limpian solos y un
+  submenú vacío no se muestra); todo encendido es el
+  comportamiento de siempre, y hay botón **Mostrar todo**. Cada
+  entrada se encuentra en el buscador de Configuración. Las
+  entradas de Windows (Abrir con, Enviar a, Nuevo, Pegar…) son de
+  Windows y no se pueden apagar desde Novanner, y los valores de
+  un submenú (estilos, colores, fuentes, categorías…) se apagan
+  con su submenú entero, no uno a uno. La elección viaja en
+  exportar/importar configuración.
+- **Subpestañas en las secciones largas de Configuración**, con
+  la misma barra que Gaming/Rendimiento y recordando la última
+  abierta en cada sección: **Fondos** (Galería, Animado y
+  carpeta, Estilo de la galería), **Apariencia** (Color, Cristal
+  líquido, Fuentes, Escala), **Marco y efectos** (Marco, Marco
+  neón, Animaciones), **Escritorio** (Escritorio, Temas y
+  Claude, Menú contextual), **Barra** (Posición y tamaño,
+  Elementos, Iconos de estado, Escritorios, Reloj y rueda),
+  **Paneles** (Centro de control, Panel, Música y letra,
+  Lanzador) y **Atajos** (Principales, Comandos). El buscador
+  salta a la subpestaña correcta y cambiar de subpestaña no
+  pierde borradores ni estado. Las secciones cortas quedan como
+  estaban.
+- **Tecla Windows sin destello del Inicio original**: a veces se
+  abría por un segundo el Inicio de Windows en vez del lanzador.
+  La causa probable: el hook de teclado vivía en el hilo
+  principal, y si ese hilo estaba ocupado (render, menú modal,
+  plugins) más que el límite que Windows da a los hooks, Windows
+  se saltaba el aviso de soltar la tecla y Explorer abría su
+  Inicio; luego Novanner lo reemplazaba, y eso era el destello.
+  Ahora el hook vive en su propio hilo, se reinstala solo cada
+  30 segundos por si Windows lo retira en silencio, distingue
+  Win izquierda y derecha, y tras soltar Win Novanner vigila un
+  segundo por si Inicio aparece de todos modos (por ejemplo con
+  una app de administrador al frente, donde Windows no deja
+  enmascarar la tecla) para reemplazarlo o cerrarlo sin tocar el
+  lanzador. Win+letra, Win+1…9, Ctrl+Win+1…9, Win+Espacio y Win
+  solo repetido siguen igual. Si algo raro pasa, queda anotado
+  en `novanner.log` sin datos personales. Esto se verificó en
+  código y con tests; el comportamiento final con Explorer solo
+  se confirma en tu PC.
+- **Arreglo menor**: «Añadir widget › Visualizador» no hacía
+  nada (quedaba fuera del rango de ids del menú); ya añade el
+  widget.
+
+### English
+
+- **Configurable context menu**: under **Desktop › Context
+  menu**, one switch for each of Novanner's own right-click menu
+  entries — 73 in all: desktop, widgets, icon boxes, icons, bar
+  and launcher, tray, song lyrics and plugin app card. Turning
+  one off removes it from the menu (separators clean themselves
+  up and an empty submenu is not shown); everything on is the
+  usual behaviour, and there is a **Show everything** button.
+  Every entry is findable in the Settings search. Windows' own
+  entries (Open with, Send to, New, Paste…) belong to Windows
+  and cannot be turned off from Novanner, and a submenu's values
+  (styles, colours, fonts, categories…) turn off with their
+  whole submenu, not one by one. The choice travels in settings
+  export/import.
+- **Sub-tabs in the long Settings sections**, with the same bar
+  as Gaming/Performance and remembering the last one opened in
+  each section: **Wallpapers** (Gallery, Animated & folder,
+  Wallpaper gallery style), **Appearance** (Colour, Liquid
+  glass, Fonts, Scale), **Frame & effects** (Frame, Neon frame,
+  Animations), **Desktop** (Desktop, Themes & Claude, Context
+  menu), **Bar** (Position & size, Items, Status icons,
+  Workspaces, Clock & scroll), **Panels** (Control centre,
+  Dashboard, Music & lyrics, Launcher) and **Shortcuts** (Main,
+  Commands). Search jumps to the right sub-tab and switching
+  sub-tabs loses no drafts or state. Short sections stay as
+  they were.
+- **Windows key with no flash of the original Start**: sometimes
+  Windows' Start opened for a second instead of the launcher.
+  The likely cause: the keyboard hook lived on the main thread,
+  and if that thread was busy (rendering, a modal menu, plugins)
+  longer than Windows allows hooks, Windows skipped the key
+  release notice and Explorer opened its Start; Novanner then
+  replaced it, and that was the flash. The hook now lives on its
+  own thread, reinstalls itself every 30 seconds in case Windows
+  drops it silently, tells left and right Win apart, and after
+  Win is released Novanner watches for a second in case Start
+  shows anyway (for example with an administrator app in front,
+  where Windows will not let the key be masked) to replace or
+  close it without touching the launcher. Win+letter, Win+1…9,
+  Ctrl+Win+1…9, Win+Space and repeated Win taps work as before.
+  Anything odd is noted in `novanner.log` with no personal data.
+  This was verified in code and tests; the final behaviour with
+  Explorer can only be confirmed on your PC.
+- **Small fix**: "Add widget › Visualizer" did nothing (it fell
+  outside the menu's id range); it adds the widget now.
+
 ## [0.7.6] — Novanner by TonyMorony
 
 ### Español

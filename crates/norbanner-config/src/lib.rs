@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod exportar;
+pub mod menu_contextual;
 pub mod modo_ligero;
 pub mod quota;
 
@@ -1231,6 +1232,25 @@ section!(
 /// Subpestañas de Rendimiento (0.7.5), mismo estilo que Gaming.
 pub const RENDIMIENTO_TABS: &[&str] = &["general", "reemplaza", "nova", "debloat"];
 
+/// Novanner 0.7.7: subpestañas de las secciones largas de
+/// Configuración, mismo estilo/componente que Gaming/Rendimiento.
+/// La última abierta de cada sección se recuerda en `settingsTabs`
+/// (sección → subpestaña); una sección o subpestaña desconocida se
+/// descarta al cargar. Las secciones cortas (Sonido, General,
+/// Plugins, Desinstalar, Acerca de) no llevan subpestañas.
+pub const SETTINGS_TABS: &[(&str, &[&str])] = &[
+    ("wallpaper", &["galeria", "animado", "estilo"]),
+    ("style", &["color", "cristal", "fuentes", "escala"]),
+    ("look", &["marco", "neon", "animaciones"]),
+    ("desktop", &["escritorio", "temas", "menu"]),
+    (
+        "bar",
+        &["posicion", "elementos", "estado", "escritorios", "reloj"],
+    ),
+    ("panels", &["sesion", "panel", "musica", "lanzador"]),
+    ("shortcuts", &["principales", "comandos"]),
+];
+
 section!(
     /// Where the Settings window was when it closed (physical pixels),
     /// so it reopens there, on the same monitor. `width`/`height` 0 =
@@ -1296,6 +1316,17 @@ section!(
         /// Plugins. Their widgets stay placed but do not render.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         plugins_desactivados: Vec<String> = Vec::new(),
+        /// Novanner 0.7.7: entradas del menú contextual propio
+        /// apagadas en Configuración › Escritorio › Menú contextual
+        /// (ids de `menu_contextual::GRUPOS`). Vacío o ausente =
+        /// todo visible, como siempre.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        menu_ocultas: Vec<String> = Vec::new(),
+        /// Novanner 0.7.7: última subpestaña abierta de cada sección
+        /// larga de Configuración (ver `SETTINGS_TABS`).
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        settings_tabs: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new(),
     }
 );
 
@@ -1647,6 +1678,14 @@ impl Config {
         if !RENDIMIENTO_TABS.contains(&self.rendimiento_last_tab.as_str()) {
             self.rendimiento_last_tab = "general".into();
         }
+        // 0.7.7: menú contextual configurable y subpestañas de
+        // Configuración: solo ids conocidos, sin repetidos.
+        self.menu_ocultas = menu_contextual::sanitizar(&self.menu_ocultas);
+        self.settings_tabs.retain(|section, tab| {
+            SETTINGS_TABS
+                .iter()
+                .any(|(known, tabs)| *known == section && tabs.contains(&tab.as_str()))
+        });
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         // Settings window memory: sizes are physical pixels; 0 = unset.
         // A minimised window's -32000 parking spot is never a real place.
@@ -2793,6 +2832,34 @@ mod tests {
         assert!(serde_json::to_string(&config)?.contains(r#""rendimientoLastTab":"debloat""#));
         let config: Config = serde_json::from_str(r#"{"rendimientoLastTab":"inventada"}"#)?;
         assert_eq!(config.sanitized().rendimiento_last_tab, "general");
+        Ok(())
+    }
+
+    #[test]
+    fn menu_ocultas_y_settings_tabs_persisten_y_se_sanean() -> Result<(), serde_json::Error> {
+        // Config vieja sin los campos: menú completo, sin subpestañas
+        // recordadas (cada sección abre en la primera).
+        let config: Config = serde_json::from_str("{}")?;
+        assert!(config.menu_ocultas.is_empty());
+        assert!(config.settings_tabs.is_empty());
+        // Y no ensucian el archivo mientras estén vacíos.
+        let json = serde_json::to_string(&config.sanitized())?;
+        assert!(!json.contains("menuOcultas"), "{json}");
+        assert!(!json.contains("settingsTabs"), "{json}");
+        // Valores guardados sobreviven al viaje JSON (export/import
+        // lleva shell.json entero, así que viajan con él).
+        let config: Config = serde_json::from_str(
+            r#"{"menuOcultas":["widget.quitar","escritorio.editar","widget.quitar","no.existe"],
+                "settingsTabs":{"bar":"reloj","desktop":"menu","sound":"x","bar2":"y"}}"#,
+        )?;
+        let config = config.sanitized();
+        assert_eq!(config.menu_ocultas, ["escritorio.editar", "widget.quitar"]);
+        assert_eq!(config.settings_tabs.len(), 2);
+        assert_eq!(config.settings_tabs["bar"], "reloj");
+        assert_eq!(config.settings_tabs["desktop"], "menu");
+        let json = serde_json::to_string(&config)?;
+        assert!(json.contains(r#""menuOcultas":["escritorio.editar","widget.quitar"]"#), "{json}");
+        assert!(json.contains(r#""settingsTabs":{"bar":"reloj","desktop":"menu"}"#), "{json}");
         Ok(())
     }
 

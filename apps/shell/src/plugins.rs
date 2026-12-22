@@ -1812,6 +1812,10 @@ pub struct PluginHost {
     /// 0.7.6: modo ligero efectivo (suspensión antes y, si el
     /// entorno WebView2 nace ahora, sin aceleración GPU).
     ligero: bool,
+    /// 0.7.7: entradas del menú contextual apagadas en
+    /// Configuración (`menuOcultas`); el menú nativo de la tarjeta
+    /// de aplicación las respeta igual que los demás menús.
+    menu_ocultas: Vec<String>,
     /// Con qué modo nació el entorno WebView2 compartido, si ya
     /// nació: cambiarlo exige reiniciar la shell.
     entorno_ligero: Option<bool>,
@@ -1848,6 +1852,7 @@ impl PluginHost {
             arranque_pendiente: false,
             arranque_completo: false,
             ligero: false,
+            menu_ocultas: Vec::new(),
             entorno_ligero: None,
         }
     }
@@ -1859,6 +1864,11 @@ impl PluginHost {
     pub fn set_ligero(&mut self, ligero: bool) -> bool {
         self.ligero = ligero;
         self.entorno_ligero.is_some_and(|nacio| nacio != ligero)
+    }
+
+    /// 0.7.7: fija las entradas del menú contextual apagadas.
+    pub fn set_menu_ocultas(&mut self, ocultas: &[String]) {
+        self.menu_ocultas = ocultas.to_vec();
     }
 
     /// Installed plugins, rescanned every couple of seconds so dropping a
@@ -2747,51 +2757,85 @@ impl PluginHost {
             .as_ref()
             .map(|a| (a.modo, a.estado == "normal", a.barra_visible))
             .unwrap_or((crate::plugin_app::Modo::Auto, false, true));
+        // 0.7.7: cada entrada con su id del catálogo del menú
+        // contextual; las apagadas en Configuración no salen y los
+        // separadores solo van entre grupos que quedan con algo.
+        let grupos: &[&[(&str, usize, &str, bool)]] = &[
+            &[("plugin-app.cambiar", 201, "Cambiar aplicación…", false)],
+            &[
+                (
+                    "plugin-app.modo-auto",
+                    202,
+                    "Modo automático",
+                    modo == crate::plugin_app::Modo::Auto,
+                ),
+                (
+                    "plugin-app.modo-interactivo",
+                    203,
+                    "Modo interactivo",
+                    modo == crate::plugin_app::Modo::Interactiva,
+                ),
+                (
+                    "plugin-app.vista-viva",
+                    204,
+                    "Vista viva",
+                    modo == crate::plugin_app::Modo::Vista,
+                ),
+            ],
+            &[("plugin-app.mostrar-barra", 205, "Mostrar la barra", barra_fijada)],
+            &[
+                (
+                    "plugin-app.ventana-normal",
+                    207,
+                    if en_normal {
+                        "Volver a la tarjeta"
+                    } else {
+                        "Abrir en ventana normal"
+                    },
+                    false,
+                ),
+                ("plugin-app.cerrar-app", 208, "Cerrar la app", false),
+            ],
+            &[("plugin-app.quitar-tarjeta", 209, "Quitar tarjeta", false)],
+        ];
+        let visibles: Vec<Vec<(&str, usize, &str, bool)>> = grupos
+            .iter()
+            .map(|grupo| {
+                grupo
+                    .iter()
+                    .copied()
+                    .filter(|(clave, ..)| {
+                        norbanner_config::menu_contextual::visible(&self.menu_ocultas, clave)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|grupo| !grupo.is_empty())
+            .collect();
+        if visibles.is_empty() {
+            return;
+        }
         // SAFETY: a popup menu we create, show modally and destroy.
         let elegido = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let item = |id: usize, texto: &str, marcado: bool| {
-                let texto = windows::core::HSTRING::from(texto);
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING
-                        | if marcado {
-                            MF_CHECKED
-                        } else {
-                            Default::default()
-                        },
-                    id,
-                    PCWSTR(texto.as_ptr()),
-                );
-            };
-            item(201, "Cambiar aplicación…", false);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(
-                202,
-                "Modo automático",
-                modo == crate::plugin_app::Modo::Auto,
-            );
-            item(
-                203,
-                "Modo interactivo",
-                modo == crate::plugin_app::Modo::Interactiva,
-            );
-            item(204, "Vista viva", modo == crate::plugin_app::Modo::Vista);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(205, "Mostrar la barra", barra_fijada);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(
-                207,
-                if en_normal {
-                    "Volver a la tarjeta"
-                } else {
-                    "Abrir en ventana normal"
-                },
-                false,
-            );
-            item(208, "Cerrar la app", false);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(209, "Quitar tarjeta", false);
+            for (n, grupo) in visibles.iter().enumerate() {
+                if n > 0 {
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+                }
+                for (_, id, texto, marcado) in grupo {
+                    let texto = windows::core::HSTRING::from(*texto);
+                    let _ = AppendMenuW(
+                        menu,
+                        MF_STRING
+                            | if *marcado {
+                                MF_CHECKED
+                            } else {
+                                Default::default()
+                            },
+                        *id,
+                        PCWSTR(texto.as_ptr()),
+                    );
+                }
+            }
             let mut punto = POINT::default();
             let _ = GetCursorPos(&raw mut punto);
             let _ = SetForegroundWindow(self.views[index].hwnd);

@@ -458,6 +458,12 @@ mod tests {
         config.theme.source_color = "#E61414".into();
         config.theme.liquid_glass = true;
         config.appearance.light_mode = "ligero".into();
+        // 0.7.7: menú contextual configurable y subpestañas recordadas
+        // viajan dentro de shell.json.
+        config.menu_ocultas = vec!["escritorio.editar".into(), "widget.quitar".into()];
+        config
+            .settings_tabs
+            .insert("bar".into(), "reloj".into());
         config.bar.side = crate::Side::Top;
         config.gaming.fps.enabled = true;
         config.desktop.widgets.push(crate::Widget {

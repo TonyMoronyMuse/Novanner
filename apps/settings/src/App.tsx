@@ -21,6 +21,8 @@ import { Plugins } from "./Plugins";
 import { Desinstalar } from "./Desinstalar";
 import { RendimientoPage } from "./RendimientoExtra";
 import { Gaming } from "./Gaming";
+import { SubTabs, TARGET_SUBTAB, type SubTab } from "./SubTabs";
+import { MENU_GROUPS, MenuContextualCard } from "./MenuContextual";
 import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "desinstalar" | "about";
@@ -362,20 +364,26 @@ export function App() {
   }, [searchOpen]);
 
   // Scroll to the setting a search result points at, once its page is up.
+  // 0.7.7: with sub-tabs the target may need the tab switch to land
+  // first, so a miss retries once a little later.
   useEffect(() => {
     if (!jump) return;
-    const handle = window.setTimeout(() => {
-      if (jump.target) {
-        const target = document.getElementById(jump.target);
-        if (target) {
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-          target.classList.add("search-target");
-          window.setTimeout(() => target.classList.remove("search-target"), 1800);
-        }
+    let retry: number | undefined;
+    const attempt = (last: boolean) => {
+      const target = jump.target ? document.getElementById(jump.target) : null;
+      if (target && target.offsetParent !== null) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.add("search-target");
+        window.setTimeout(() => target.classList.remove("search-target"), 1800);
+        setJump(null);
+      } else if (last) {
+        setJump(null);
+      } else {
+        retry = window.setTimeout(() => attempt(true), 260);
       }
-      setJump(null);
-    }, 60);
-    return () => window.clearTimeout(handle);
+    };
+    const handle = window.setTimeout(() => attempt(false), 60);
+    return () => { window.clearTimeout(handle); window.clearTimeout(retry); };
   }, [jump, section]);
 
   /** Applies a change at once and saves it shortly after (sliders send bursts). */
@@ -406,6 +414,16 @@ export function App() {
     // Igual en Rendimiento (0.7.5): el buscador abre su subpestaña.
     if (next === "performance" && target?.startsWith("rendimiento-tab-")) {
       change({ rendimientoLastTab: target.slice("rendimiento-tab-".length) });
+    }
+    // 0.7.7: y en las secciones con subpestañas, la tarjeta buscada
+    // abre la suya (o el propio botón de subpestaña, si eso se buscó).
+    if (target) {
+      const where = TARGET_SUBTAB[target];
+      if (where && where[0] === next) {
+        change({ settingsTabs: { [next]: where[1] } });
+      } else if (target.startsWith(`${next}-tab-`)) {
+        change({ settingsTabs: { [next]: target.slice(next.length + 5) } });
+      }
     }
     setSearchOpen(false);
     setSearch("");
@@ -440,6 +458,7 @@ export function App() {
   const statusNames = t.statusNames as Record<string, string>;
   const hotkeyLabel = (value: string) =>
     value === "super" ? t.hotkeySuper : value === "none" ? t.hotkeyNone : showShortcut(value);
+  const es = resolveLanguage(config.general.language, navigator.language) === "es";
 
   // Everything the search can jump to. Keywords carry both English and
   // Spanish names so a query still finds the setting in either language.
@@ -592,6 +611,46 @@ export function App() {
     ...Object.entries(t.statusNames as Record<string, string>).map(([id, label]) => ({
       section: "bar" as Section, label, target: "bar-status", keywords: `status ${id}`,
     })),
+    // 0.7.7: menú contextual configurable, buscable entrada a entrada.
+    { section: "desktop", label: t.contextMenu, hint: t.contextMenuHint, target: "menu-contextual", keywords: "menu contextual clic derecho right click entradas ocultar mostrar context" },
+    ...MENU_GROUPS.flatMap((group) => [
+      {
+        section: "desktop" as Section,
+        label: `${t.contextMenu} · ${es ? group.es : group.en}`,
+        target: "menu-contextual",
+        keywords: `menu contextual clic derecho right click ${group.id}`,
+      },
+      ...group.entries.map((entry) => ({
+        section: "desktop" as Section,
+        label: es ? entry.es : entry.en,
+        hint: `${t.contextMenu} · ${es ? group.es : group.en}`,
+        target: "menu-contextual",
+        keywords: `menu contextual clic derecho right click ${entry.id} ${entry.es} ${entry.en}`,
+      })),
+    ]),
+    // 0.7.7: las subpestañas también se buscan por su nombre.
+    ...([
+      ["wallpaper", "galeria", t.tabGallery], ["wallpaper", "animado", t.tabAnimated],
+      ["wallpaper", "estilo", t.galleryStyle],
+      ["style", "color", t.tabColour], ["style", "cristal", t.liquidGlass],
+      ["style", "fuentes", t.fonts], ["style", "escala", t.scale],
+      ["look", "marco", t.border], ["look", "neon", t.neonFrame],
+      ["look", "animaciones", t.tabAnimations],
+      ["desktop", "escritorio", t.desktop], ["desktop", "temas", t.tabThemesClaude],
+      ["desktop", "menu", t.contextMenu],
+      ["bar", "posicion", t.tabBarPosition], ["bar", "elementos", t.barEntries],
+      ["bar", "estado", t.statusIcons], ["bar", "escritorios", t.workspaces],
+      ["bar", "reloj", t.tabClockScroll],
+      ["panels", "sesion", t.session], ["panels", "panel", t.dashboard],
+      ["panels", "musica", t.musicTitle], ["panels", "lanzador", t.launcher],
+      ["shortcuts", "principales", t.tabMainShortcuts],
+      ["shortcuts", "comandos", t.shortcutsCommands],
+    ] as const).map(([sectionId, tabId, label]) => ({
+      section: sectionId as Section,
+      label: `${sectionLabel(t, sectionId as Section)} · ${label}`,
+      target: `${sectionId}-tab-${tabId}`,
+      keywords: `subpestana subtab pestana tab ${tabId}`,
+    })),
   ];
   const query = normalizeText(search.trim());
   const tokens = query.split(/\s+/).filter(Boolean);
@@ -611,8 +670,18 @@ export function App() {
 
   const claudeStatusLine = claudeCommand && `"statusLine": ${JSON.stringify({ type: "command", command: claudeCommand, padding: 0 })}`;
 
+  // 0.7.7: subpestañas de las secciones largas (SubTabs.tsx); la
+  // última abierta se guarda por sección en settingsTabs.
+  const subTabs = (sectionId: Section, tabs: SubTab[]) => (
+    <SubTabs section={sectionId} tabs={tabs}
+      ariaLabel={es ? `Subpestañas de ${sectionLabel(t, sectionId)}` : `${sectionLabel(t, sectionId)} sub-tabs`}
+      active={config.settingsTabs?.[sectionId]}
+      onSelect={(id) => change({ settingsTabs: { [sectionId]: id } })} />
+  );
+
   const pages: Record<Section, ReactNode> = {
-    wallpaper: <>
+    wallpaper: subTabs("wallpaper", [
+      { id: "galeria", label: t.tabGallery, icon: "M4 5h16v14H4z M9 10h.01 M4 19l5-5 4 4 3-3 4 4", content: <>
       <div className="hero">
         <div className="hero-wallpaper" style={wallpaper ? { backgroundImage: `url(${wallpaper})` } : undefined}>
           <div className="hero-frame" />
@@ -631,8 +700,12 @@ export function App() {
           }}
           onAnimated={(path) => change({ desktop: { liveWallpaper: path } })} />
       </div>
+</> },
+      { id: "animado", label: t.tabAnimated, icon: "M6 4l14 8-14 8z", content: <>
       <AnimatedWallpaper t={t} config={config} change={change} />
       <WallpaperFolderCard t={t} config={config} change={change} />
+</> },
+      { id: "estilo", label: t.galleryStyle, icon: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z", content: <>
       <Card id="wallpaper-gallery" title={t.galleryStyle}>
         <Row label={t.galleryStyle}>
           <Segmented label={t.galleryStyle} value={config.launcher.galleryStyle}
@@ -648,8 +721,10 @@ export function App() {
             onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
         </Row>
       </Card>
-    </>,
-    style: <>
+      </> },
+    ]),
+    style: subTabs("style", [
+      { id: "color", label: t.tabColour, icon: "M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z", content: <>
       <Card id="quick-actions" title={t.quickActions}>
         <QuickActions t={t} config={config} change={change} />
       </Card>
@@ -695,6 +770,8 @@ export function App() {
           </div>
         </Row>
       </Card>
+</> },
+      { id: "cristal", label: t.liquidGlass, icon: "M7 3h10l4 6-9 12L3 9z M3 9h18", content: <>
       <Card id="liquid-glass" title={t.liquidGlass}>
         <Row label={t.liquidGlass} hint={t.liquidGlassHint}>
           <Toggle label={t.liquidGlass} checked={config.theme.liquidGlass ?? false}
@@ -734,6 +811,8 @@ export function App() {
             onChange={(v) => change({ appearance: { transparency: { layers: v / 100 } } })} />
         </SubRow>
       </Card>
+</> },
+      { id: "fuentes", label: t.fonts, icon: "M5 5h14 M12 5v14 M9 19h6", content: <>
       <Card id="fonts" title={t.fonts}>
         <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
           onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
@@ -743,6 +822,8 @@ export function App() {
           <GoogleFonts t={t} onUse={(sans) => change({ appearance: { font: { family: { sans } } } })} />
         </Row>
       </Card>
+</> },
+      { id: "escala", label: t.scale, icon: "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5", content: <>
       <Card id="scale" title={t.scale}>
         {([
           ["rounding", t.scaleRounding],
@@ -759,8 +840,10 @@ export function App() {
             onChange={(v) => change({ appearance: { font: { size: { scale: v / 100 } } } })} />
         </Row>
       </Card>
-    </>,
-    look: <>
+      </> },
+    ]),
+    look: subTabs("look", [
+      { id: "marco", label: t.border, icon: "M4 4h16v16H4z M8 8h8v8H8z", content: <>
       <Card id="border" title={t.border}>
         <Row label={t.borderThickness}>
           <Slider label={t.borderThickness} min={2} max={40} value={config.border.thickness}
@@ -775,6 +858,8 @@ export function App() {
             onChange={(smoothing) => change({ border: { smoothing } })} />
         </Row>
       </Card>
+</> },
+      { id: "neon", label: t.neonFrame, icon: "M13 2 4 14h7l-1 8 9-12h-7z", content: <>
       <Card id="neon" title={t.neonFrame}>
         <Row id="neon-toggle" label={t.enabled} hint={t.neonFrameHint}>
           <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
@@ -804,6 +889,8 @@ export function App() {
           </Row>
         </> : null}
       </Card>
+</> },
+      { id: "animaciones", label: t.tabAnimations, icon: "M3 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0", content: <>
       <Card id="animations" title={t.animations} hint={t.animationsHint}>
         <Row label={t.animations}>
           <Slider label={t.animations} min={0} max={300} value={Math.round(config.appearance.animScale * 100)}
@@ -819,8 +906,10 @@ export function App() {
             onChange={(shutdownAnimation) => change({ appearance: { shutdownAnimation } })} />
         </Row>
       </Card>
-    </>,
-    desktop: <>
+      </> },
+    ]),
+    desktop: subTabs("desktop", [
+      { id: "escritorio", label: t.desktop, icon: "M3 5h18v12H3z M9 21h6 M12 17v4", content: <>
       <Card id="desktop" title={t.desktop}>
         <Row label={t.enabled} hint={t.desktopHint}>
           <Toggle label={t.desktop} checked={config.desktop?.enabled ?? true}
@@ -874,6 +963,8 @@ export function App() {
             onChange={(hoverEffect) => change({ desktop: { hoverEffect } })} />
         </SubRow>
       </Card>
+</> },
+      { id: "temas", label: t.tabThemesClaude, icon: "M12 3l9 5-9 5-9-5z M3 13l9 5 9-5", content: <>
       {(config.desktop?.enabled ?? true) && (
         <Card id="desktop-themes" title={t.desktopThemes}>
           <Row label={t.desktopThemes} hint={t.desktopThemesHint} stacked>
@@ -897,8 +988,14 @@ export function App() {
           </div>
         </Row>
       </Card>
-    </>,
-    bar: <>
+      </> },
+      { id: "menu", label: t.contextMenu, icon: "M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01", content: <>
+      <MenuContextualCard t={t} es={es} ocultas={config.menuOcultas}
+        onChange={(menuOcultas) => change({ menuOcultas })} />
+      </> },
+    ]),
+    bar: subTabs("bar", [
+      { id: "posicion", label: t.tabBarPosition, icon: "M12 3v18 M3 12h18 M8 7l4-4 4 4 M8 17l4 4 4-4 M7 8l-4 4 4 4 M17 8l4 4-4 4", content: <>
       <Card id="bar-position">
         <Row label={t.barPersistent} hint={t.barPersistentHint}>
           <Toggle label={t.barPersistent} checked={config.bar.persistent}
@@ -955,6 +1052,8 @@ export function App() {
             onChange={(reserveSpace) => change({ general: { reserveSpace } })} />
         </Row>
       </Card>
+</> },
+      { id: "elementos", label: t.barEntries, icon: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z", content: <>
       <Card id="bar-elements" title={t.barEntries}>
         {config.bar.entries.some((e) => e.id === "workspaces") && config.bar.entries.some((e) => e.id === "activeWindow") ? (
           <Row label={t.swapAppsName} hint={t.swapAppsNameHint}>
@@ -970,6 +1069,27 @@ export function App() {
         <ListEditor items={config.bar.entries} names={entryNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>
+      <Card id="bar-logo" title={t.barLogo}>
+        <div className="logo-picker">
+          <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
+            src={config.bar.logo ? customLogo ?? novannerLogo : novannerLogo} alt="" />
+          <div className="logo-text">
+            <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
+            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
+          </div>
+          <div className="logo-actions">
+            {config.bar.logo ? (
+              <button type="button" className="text-link" onClick={() => change({ bar: { logo: "" } })}>{t.logoReset}</button>
+            ) : null}
+            <button type="button" className="tonal-button"
+              onClick={() => { pickLogo(t.logoImages).then((path) => { if (path) change({ bar: { logo: path } }); }).catch(() => {}); }}>
+              {t.logoChoose}
+            </button>
+          </div>
+        </div>
+      </Card>
+</> },
+      { id: "estado", label: t.statusIcons, icon: "M2 9c6-5 14-5 20 0 M5.5 12.5c4-3 9-3 13 0 M9 16c2-1.5 4-1.5 6 0 M12 19.5h.01", content: <>
       <Card id="bar-status" title={t.statusIcons}>
         <Row label={t.keyboardLanguage} hint={t.keyboardLanguageHint}>
           <Toggle label={t.keyboardLanguage}
@@ -981,6 +1101,8 @@ export function App() {
         <ListEditor items={config.bar.statusIcons} names={statusNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
+</> },
+      { id: "escritorios", label: t.workspaces, icon: "M3 6h13v13H3z M8 6V3h13v13h-2", content: <>
       <Card id="bar-workspaces" title={t.workspaces}>
         <Row label={t.workspacesShowWindows}>
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
@@ -1008,6 +1130,8 @@ export function App() {
             onChange={(perMonitor) => change({ bar: { workspaces: { perMonitor } } })} />
         </SubRow>
       </Card>
+</> },
+      { id: "reloj", label: t.tabClockScroll, icon: "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18z M12 7v5l3 2", content: <>
       <Card id="bar-clock" title={t.clock}>
         <Row label={t.clockIcon}>
           <Toggle label={t.clockIcon} checked={config.bar.clock.showIcon}
@@ -1026,25 +1150,6 @@ export function App() {
             onChange={(useTwelveHourClock) => change({ services: { useTwelveHourClock } })} />
         </Row>
       </Card>
-      <Card id="bar-logo" title={t.barLogo}>
-        <div className="logo-picker">
-          <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
-            src={config.bar.logo ? customLogo ?? novannerLogo : novannerLogo} alt="" />
-          <div className="logo-text">
-            <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
-            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
-          </div>
-          <div className="logo-actions">
-            {config.bar.logo ? (
-              <button type="button" className="text-link" onClick={() => change({ bar: { logo: "" } })}>{t.logoReset}</button>
-            ) : null}
-            <button type="button" className="tonal-button"
-              onClick={() => { pickLogo(t.logoImages).then((path) => { if (path) change({ bar: { logo: path } }); }).catch(() => {}); }}>
-              {t.logoChoose}
-            </button>
-          </div>
-        </div>
-      </Card>
       <Card id="bar-scroll" title={t.scroll}>
         <Row label={t.scrollWorkspaces}>
           <Toggle label={t.scrollWorkspaces} checked={config.bar.scrollActions.workspaces}
@@ -1059,14 +1164,18 @@ export function App() {
             onChange={(brightness) => change({ bar: { scrollActions: { brightness } } })} />
         </Row>
       </Card>
-    </>,
-    panels: <>
+      </> },
+    ]),
+    panels: subTabs("panels", [
+      { id: "sesion", label: t.session, icon: "M12 3v8 M6.3 6.5a8 8 0 1 0 11.4 0", content: <>
       <Card id="session" title={t.session}>
         <Row label={t.enabled} hint={t.sessionHint}>
           <Toggle label={t.session} checked={config.session.enabled}
             onChange={(enabled) => change({ session: { enabled } })} />
         </Row>
       </Card>
+</> },
+      { id: "panel", label: t.dashboard, icon: "M4 4h16v16H4z M4 10h16 M10 10v10", content: <>
       <Card id="dashboard" title={t.dashboard}>
         <Row label={t.enabled} hint={t.dashboardHint}>
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
@@ -1104,6 +1213,8 @@ export function App() {
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
       </Card>
+</> },
+      { id: "musica", label: t.musicTitle, icon: "M9 18V5l12-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", content: <>
       <Card id="music" title={t.musicTitle}>
         <Row label={t.lyricsIsland} hint={t.lyricsIslandHint}>
           <Toggle label={t.lyricsIsland} checked={config.dashboard.lyrics ?? false}
@@ -1123,6 +1234,8 @@ export function App() {
             onChange={(mediaStyle) => change({ dashboard: { mediaStyle: mediaStyle as "front" | "classic" } })} />
         </Row>
       </Card>
+</> },
+      { id: "lanzador", label: t.launcher, icon: "M4 4h4v4H4z M10 4h4v4h-4z M16 4h4v4h-4z M4 10h4v4H4z M10 10h4v4h-4z M16 10h4v4h-4z M4 16h4v4H4z M10 16h4v4h-4z M16 16h4v4h-4z", content: <>
       <Card id="launcher" title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>
           <Toggle label={t.launcher} checked={config.launcher.enabled}
@@ -1143,7 +1256,8 @@ export function App() {
             onChange={(enableCalculator) => change({ launcher: { enableCalculator } })} />
         </Row>
       </Card>
-    </>,
+      </> },
+    ]),
     sound: <>
       <Card id="osd" title={t.osd}>
         <Row label={t.enabled} hint={t.osdHint}>
@@ -1187,7 +1301,8 @@ export function App() {
         </Row>
       </Card>
     </>,
-    shortcuts: <>
+    shortcuts: subTabs("shortcuts", [
+      { id: "principales", label: t.tabMainShortcuts, icon: "M3 6h18v12H3z M7 10h.01 M11 10h.01 M15 10h.01 M7 14h10", content: <>
       <Card id="shortcut-main" title={t.navShortcuts}>
         <Row label={t.launcher}>
           <Select label={t.launcher} value={config.launcher.hotkey}
@@ -1200,8 +1315,11 @@ export function App() {
             onChange={(hotkey) => change({ session: { hotkey } })} />
         </Row>
       </Card>
+</> },
+      { id: "comandos", label: t.shortcutsCommands, icon: "M4 5h16v14H4z M7 9l3 3-3 3 M12 15h5", content: <>
       <CommandShortcuts t={t} config={config} change={change} />
-    </>,
+      </> },
+    ]),
     performance: <RendimientoPage t={t}
       es={resolveLanguage(config.general.language, navigator.language) === "es"}
       lastTab={config.rendimientoLastTab}

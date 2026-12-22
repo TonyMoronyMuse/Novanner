@@ -150,6 +150,11 @@ const TIMER_NUMBERS: usize = 44;
 const TIMER_ARRANQUE: usize = 45;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
+/// 0.7.7: after the Windows key is released, how many 40 ms looks
+/// watch for Windows' Start showing anyway (about a second). The
+/// old watch only started once Start was already in front, and gave
+/// up if the foreground event arrived before the panel did.
+const START_WATCH_CHECKS: u8 = 25;
 /// How long the launcher holds on to the keyboard after taking Start's
 /// place: closing, Start hands it to the app that had it.
 const START_GRACE: Duration = Duration::from_millis(600);
@@ -1320,6 +1325,10 @@ pub struct App {
     previous_front: isize,
     /// Looks left at the panel of Windows in front (see `TIMER_START`).
     start_checks: u8,
+    /// If Start shows during the watch: open the launcher in its
+    /// place (`true`), or only close Start (`false`, when the tap
+    /// just closed the launcher or a chord was used).
+    start_watch_open: bool,
     /// The last app in front: opening, Start puts windows of its own there.
     last_app: isize,
     /// Fork ft.9: the monitor the foreground window was last on, so a
@@ -1562,6 +1571,7 @@ impl App {
             pins: Vec::new(),
             previous_front: 0,
             start_checks: 0,
+            start_watch_open: false,
             last_app: 0,
             last_front_monitor: 0,
             start_replaced: None,
@@ -1603,6 +1613,7 @@ impl App {
             arranque_despierto: false,
         };
         app.plugins.set_ligero(app.config.appearance.ligero());
+        app.plugins.set_menu_ocultas(&app.config.menu_ocultas);
         app.state.started = Some(Instant::now());
         app.state.user_name = norbanner_shell::user::display_name();
         app.state.icons.start(control);
@@ -2718,6 +2729,9 @@ impl App {
         };
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
+        // 0.7.7: el menú de la tarjeta de aplicación respeta las
+        // entradas apagadas al guardar en Configuración.
+        self.plugins.set_menu_ocultas(&self.config.menu_ocultas);
         if ligero_cambio {
             if self.plugins.set_ligero(self.config.appearance.ligero()) {
                 norbanner_shell::log::line(
@@ -3141,6 +3155,7 @@ impl App {
         };
         let key = category.key().to_string();
         let entries = vec![Entry::Icon(
+            "barra.renombrar-categoria",
             RENAME,
             strings::word("folder_rename").into(),
             crate::icons::EDIT,
@@ -3217,12 +3232,14 @@ impl App {
         const DELETE: u32 = 2;
         let entries = vec![
             Entry::Icon(
+                "barra.renombrar-carpeta",
                 RENAME,
                 strings::word("folder_rename").into(),
                 crate::icons::EDIT,
             ),
             Entry::Separator,
             Entry::Icon(
+                "barra.eliminar-carpeta",
                 DELETE,
                 strings::word("folder_delete").into(),
                 crate::icons::DELETE,
@@ -3500,7 +3517,7 @@ impl App {
                         const SWAP: u32 = 3;
                         let s = strings::text();
                         let mut items: Vec<crate::menu::Item> =
-                            vec![Some((PIN_SHORTCUT, strings::word("pin_shortcut")))];
+                            vec![Some(("barra.anclar-acceso", PIN_SHORTCUT, strings::word("pin_shortcut")))];
                         let shows = |id: &str| {
                             self.config
                                 .bar
@@ -3509,9 +3526,9 @@ impl App {
                                 .any(|e| e.id == id && e.enabled)
                         };
                         if shows("workspaces") && shows("activeWindow") {
-                            items.push(Some((SWAP, strings::word("swap_apps_name"))));
+                            items.push(Some(("barra.intercambiar-nombre", SWAP, strings::word("swap_apps_name"))));
                         }
-                        items.push(Some((TASK_MANAGER, s.task_manager)));
+                        items.push(Some(("barra.administrador-tareas", TASK_MANAGER, s.task_manager)));
                         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
                         match crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items) {
                             Some(TASK_MANAGER) => self.perform(Action::TaskManager),
@@ -3551,6 +3568,7 @@ impl App {
             use crate::menu::{Entry, ShellChoice, ShellTarget};
             const RUN_AS_ADMIN: u32 = 4;
             let mut ours = vec![Entry::Item(
+                "barra.anclar",
                 PIN,
                 if pinned {
                     s.unpin_from_bar.to_string()
@@ -3561,10 +3579,10 @@ impl App {
             // `runas` works on a file: packaged (Store) apps have none behind
             // their id, so the entry would only fail.
             if can_run_as_admin(&app_id) {
-                ours.push(Entry::Item(RUN_AS_ADMIN, s.run_as_admin.to_string()));
+                ours.push(Entry::Item("barra.ejecutar-admin", RUN_AS_ADMIN, s.run_as_admin.to_string()));
             }
             for (id, label) in self.folder_entries(&app_id) {
-                ours.push(Entry::Item(id, label));
+                ours.push(Entry::Item("barra.carpeta-apps", id, label));
             }
             let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
             let chosen = crate::menu::show_shell(
@@ -3588,6 +3606,7 @@ impl App {
             return;
         }
         let mut items: Vec<crate::menu::Item> = vec![Some((
+            "barra.anclar",
             PIN,
             if pinned {
                 s.unpin_from_bar
@@ -3596,7 +3615,7 @@ impl App {
             },
         ))];
         if !windows.is_empty() || !elsewhere.is_empty() {
-            items.push(Some((NEW, s.new_window)));
+            items.push(Some(("barra.nueva-ventana", NEW, s.new_window)));
         }
         // To the other monitors, or here from them.
         let here = screen.monitor;
@@ -3619,16 +3638,17 @@ impl App {
             items.extend(
                 others
                     .iter()
-                    .map(|(id, _, label)| Some((*id, label.as_str()))),
+                    .map(|(id, _, label)| Some(("barra.mover-monitor", *id, label.as_str()))),
             );
         }
         if !elsewhere.is_empty() {
             items.push(None);
-            items.push(Some((BRING, strings::word("bring_here"))));
+            items.push(Some(("barra.traer-monitor", BRING, strings::word("bring_here"))));
         }
         if !windows.is_empty() {
             items.push(None);
             items.push(Some((
+                "barra.cerrar-ventana",
                 CLOSE,
                 if windows.len() > 1 {
                     s.close_windows
@@ -3636,7 +3656,7 @@ impl App {
                     s.close_window
                 },
             )));
-            items.push(Some((END, strings::word("end_task"))));
+            items.push(Some(("barra.finalizar-tarea", END, strings::word("end_task"))));
         }
         let folder_entries = self.folder_entries(&app_id);
         if !folder_entries.is_empty() {
@@ -3644,7 +3664,7 @@ impl App {
             items.extend(
                 folder_entries
                     .iter()
-                    .map(|(id, label)| Some((*id, label.as_str()))),
+                    .map(|(id, label)| Some(("barra.carpeta-apps", *id, label.as_str()))),
             );
         }
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
@@ -3695,19 +3715,20 @@ impl App {
     fn tray_menu(&mut self, i: usize, path: &str, x: i32, y: i32) {
         use crate::menu::Entry;
         let word = crate::strings::word;
-        let mut entries = vec![Entry::Icon(1, word("open").into(), crate::icons::APPS)];
+        let mut entries = vec![Entry::Icon("bandeja.abrir", 1, word("open").into(), crate::icons::APPS)];
         // The app's own tray menu, when its icon reached the shell.
         if crate::tray_host::has_icon(path) {
             entries.push(Entry::Icon(
+                "bandeja.menu-app",
                 4,
                 word("app_menu").into(),
                 crate::icons::SETTINGS,
             ));
         }
         entries.extend([
-            Entry::Icon(2, word("reveal").into(), crate::icons::FOLDER),
+            Entry::Icon("bandeja.mostrar-carpeta", 2, word("reveal").into(), crate::icons::FOLDER),
             Entry::Separator,
-            Entry::Icon(3, strings::text().tray_close.into(), crate::icons::CLOSE),
+            Entry::Icon("bandeja.cerrar", 3, strings::text().tray_close.into(), crate::icons::CLOSE),
         ]);
         let screen = &self.screens[i];
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
@@ -3733,6 +3754,7 @@ impl App {
                 .map(|(_, c)| (self.config.theme.glass_tint, c)),
             moving: crate::ui::desktop_moves(&self.config, &self.state),
             rounding: self.config.appearance.rounding.scale,
+            ocultas: &self.config.menu_ocultas,
         }
     }
 
@@ -3766,6 +3788,7 @@ impl App {
         let mut entries = Vec::new();
         if let Some(auto) = versions.get(auto) {
             entries.push(Entry::Check(
+                "letra.fuente",
                 LYRICS_MENU,
                 word("lyrics_auto").replace("{}", name(auto.source)),
                 chosen.is_none(),
@@ -3779,6 +3802,7 @@ impl App {
                 "lyrics_by_line"
             });
             Entry::Check(
+                "letra.fuente",
                 LYRICS_MENU + 1 + version.source as u32,
                 timing.replace("{}", name(version.source)),
                 chosen == Some(version.source),
@@ -3788,6 +3812,7 @@ impl App {
             entries.push(Entry::Separator);
         }
         entries.push(Entry::Icon(
+            "letra.buscar-otra-vez",
             LYRICS_AGAIN,
             word("lyrics_again").into(),
             crate::icons::RESTART_ALT,
@@ -4299,6 +4324,28 @@ impl App {
     /// launcher: with a program running as administrator in front (Task
     /// Manager, an installer) Windows keeps the keys from the shell. The
     /// launcher takes its place; Start closes as it loses the focus.
+    /// 0.7.7: watches for about a second after the Windows key is
+    /// released in case Windows' Start shows anyway (the hook was
+    /// skipped, or UIPI kept the release from being masked with an
+    /// administrator program in front). Only while the Windows key
+    /// is the launcher's and Novanner replaces the taskbar: with
+    /// any other setup Start is Windows' to open.
+    fn arm_start_watch(&mut self, open: bool) {
+        if !hotkeys::super_opens_launcher()
+            || !self.config.launcher.enabled
+            || !self.config.general.replace_taskbar
+            || self.start_replaced.is_some()
+        {
+            return;
+        }
+        self.start_checks = START_WATCH_CHECKS;
+        self.start_watch_open = open;
+        // SAFETY: One-shot timer on our window.
+        unsafe {
+            SetTimer(Some(self.control), TIMER_START, 40, None);
+        }
+    }
+
     fn replace_start_menu(&mut self) {
         // SAFETY: One-shot timer on our window.
         unsafe {
@@ -4308,20 +4355,48 @@ impl App {
             self.hold_launcher_focus();
             return;
         }
-        if self.start_checks == 0 || !windows_panel_in_front() {
-            self.start_checks = 0;
+        if self.start_checks == 0 {
             return;
         }
-        if !start_menu_open() {
+        // The panel may not be in front yet, or Windows may not say
+        // Start is open yet: keep looking instead of giving up.
+        // `start_menu_open` is what tells Start from Win+S search,
+        // so the search is never fought.
+        if !windows_panel_in_front() || !start_menu_open() {
             self.start_checks -= 1;
-            // SAFETY: As above.
-            unsafe {
-                SetTimer(Some(self.control), TIMER_START, 40, None);
+            if self.start_checks > 0 {
+                // SAFETY: As above.
+                unsafe {
+                    SetTimer(Some(self.control), TIMER_START, 40, None);
+                }
             }
             return;
         }
         self.start_checks = 0;
+        let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
+        if launcher_open {
+            // The launcher is already there: only Start has to go,
+            // without toggling the launcher shut.
+            norbanner_shell::log::line(
+                "Inicio de Windows apareció con el lanzador abierto; se cierra y el lanzador se queda",
+            );
+            shell_launcher::claim_input();
+            self.start_replaced = Some(Instant::now());
+            self.hold_launcher_focus();
+            return;
+        }
+        if !self.start_watch_open {
+            norbanner_shell::log::line(
+                "Inicio de Windows apareció tras la tecla Windows; se cierra sin abrir el lanzador",
+            );
+            shell_launcher::press_escape();
+            return;
+        }
+        norbanner_shell::log::line(
+            "Inicio de Windows apareció en vez del lanzador; el lanzador toma su lugar",
+        );
         let Some(i) = self.pointer_screen() else {
+            shell_launcher::press_escape();
             return;
         };
         shell_launcher::claim_input();
@@ -6640,7 +6715,14 @@ impl App {
                 self.show_app_numbers(hotkeys::win_held());
             }
             Event::Timer(_) => {}
-            Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
+            Event::SuperTap => {
+                self.toggle_launcher();
+                // If Start shows anyway, keep the launcher as the
+                // tap left it: open stays open, closed stays closed.
+                let open = self.screens.iter().any(|s| s.launcher.wanted);
+                self.arm_start_watch(open);
+            }
+            Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
             Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
@@ -6658,6 +6740,11 @@ impl App {
                 }
                 if !down {
                     self.show_app_numbers(false);
+                    // A chord (Win+letter, Win+digit…) must not open
+                    // Start either; if it does, close it only. A tap
+                    // re-arms right after with its own answer.
+                    let open = self.screens.iter().any(|s| s.launcher.wanted);
+                    self.arm_start_watch(open);
                 }
             }
             Event::VolumeKey(0) => {
@@ -6681,6 +6768,7 @@ impl App {
                     && windows_panel_in_front()
                 {
                     self.start_checks = START_CHECKS;
+                    self.start_watch_open = true;
                     self.replace_start_menu();
                 }
                 self.refresh_keyboard();

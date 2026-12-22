@@ -3,7 +3,13 @@
 //! Windows calls window procedures from inside many APIs the shell uses
 //! (focusing, showing, resizing windows).
 
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -84,13 +90,33 @@ pub enum Event {
     Quit,
 }
 
-thread_local! {
-    static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+/// 0.7.7: la cola es global, no del hilo principal. El hook de
+/// teclado vive en su propio hilo (ver `hotkeys`) para que un hilo
+/// principal ocupado renderizando o en un menú modal no deje la
+/// tecla Windows sin responder hasta que Windows se salte el hook
+/// y Explorer abra su Inicio. Quien encola desde otro hilo
+/// despierta al principal, que puede estar en `WaitMessage`.
+static QUEUE: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
+/// Hilo principal, al que hay que despertar (0 = aún no se sabe).
+static WAKE_THREAD: AtomicU32 = AtomicU32::new(0);
+/// Ya hay un aviso de despertar en camino: no inundar la cola de
+/// mensajes del hilo principal con uno por evento.
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Mensaje de despertar para el hilo principal. Va como mensaje de
+/// hilo (sin ventana), así que ningún procedimiento lo ve: solo
+/// saca al bucle principal de `WaitMessage` para drenar la cola.
+pub const WM_WAKE: u32 = 0x8000 + 16;
+
+/// Dice qué hilo es el principal, para despertarlo al encolar
+/// desde otro hilo.
+pub fn set_wake_thread(thread: u32) {
+    WAKE_THREAD.store(thread, Ordering::Relaxed);
 }
 
 pub fn push(event: Event) {
-    QUEUE.with(|q| {
-        let mut q = q.borrow_mut();
+    {
+        let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         // Coalesce pointer motion: only the latest position matters.
         if let Event::MouseMove { hwnd, .. } = event
             && let Some(Event::MouseMove { hwnd: last, .. }) = q.back()
@@ -102,9 +128,44 @@ pub fn push(event: Event) {
             return;
         }
         q.push_back(event);
-    });
+    }
+    wake_main_thread();
+}
+
+/// Despierta al hilo principal si quien encoló fue otro hilo.
+fn wake_main_thread() {
+    let wake = WAKE_THREAD.load(Ordering::Relaxed);
+    if wake == 0 {
+        return;
+    }
+    // SAFETY: Reads this thread's id.
+    let me = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+    if me == wake || WAKE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // SAFETY: Posts the wake message to the main thread's queue.
+    let posted = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+            wake,
+            WM_WAKE,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(0),
+        )
+    };
+    if posted.is_err() {
+        WAKE_PENDING.store(false, Ordering::Relaxed);
+    }
 }
 
 pub fn pop() -> Option<Event> {
-    QUEUE.with(|q| q.borrow_mut().pop_front())
+    let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(event) = q.pop_front() {
+        return Some(event);
+    }
+    // Cola drenada: el próximo evento de otro hilo vuelve a
+    // despertar. Se limpia el aviso y se mira otra vez, para que
+    // un evento que entró entre la primera mirada y la limpieza
+    // no se quede esperando un aviso que ya no vendrá.
+    WAKE_PENDING.store(false, Ordering::Relaxed);
+    q.pop_front()
 }

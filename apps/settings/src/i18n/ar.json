@@ -479,5 +479,17 @@
   "pluginsFtRemoveConfirmTitle": "Remove the {name} plugin?",
   "pluginsFtRemoveConfirmBody": "Its whole folder will be deleted, including its settings and its cards' settings, and its cards will leave the desktop. Export it first if you want to keep it. Bundled plugins cannot be removed, only disabled.",
   "pluginsFtRemoved": "Plugin removed.",
-  "pluginsFtRemoveError": "Could not remove the plugin"
+  "pluginsFtRemoveError": "Could not remove the plugin",
+  "contextMenu": "Context menu",
+  "contextMenuHint": "Choose which of Novanner's own entries appear in right-click menus. Turning one off removes it from the menu; everything on is the usual behaviour.",
+  "contextMenuNote": "Windows' own entries (Open with, Send to, New, Paste…) belong to Windows and cannot be turned off here. A submenu's values (styles, colours, fonts, categories…) are not one by one either: the whole submenu turns off. An empty submenu is not shown.",
+  "contextMenuShowAll": "Show everything",
+  "tabGallery": "Gallery",
+  "tabAnimated": "Animated & folder",
+  "tabColour": "Colour",
+  "tabThemesClaude": "Themes & Claude",
+  "tabBarPosition": "Position & size",
+  "tabClockScroll": "Clock & scroll",
+  "tabMainShortcuts": "Main",
+  "tabAnimations": "Animations"
 }

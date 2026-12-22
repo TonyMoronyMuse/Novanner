@@ -479,5 +479,17 @@
   "pluginsFtRemoveConfirmTitle": "¿Quitar el plugin {name}?",
   "pluginsFtRemoveConfirmBody": "Se borrará su carpeta completa, incluida su configuración y la de sus tarjetas, y se quitarán sus tarjetas del escritorio. Si quieres conservarlo, expórtalo antes. Los plugins incluidos de fábrica no se pueden quitar, solo desactivar.",
   "pluginsFtRemoved": "Plugin quitado.",
-  "pluginsFtRemoveError": "No se pudo quitar el plugin"
+  "pluginsFtRemoveError": "No se pudo quitar el plugin",
+  "contextMenu": "Menú contextual",
+  "contextMenuHint": "Elige qué entradas propias de Novanner salen en los menús de clic derecho. Apagar una la quita del menú; todo encendido es el comportamiento de siempre.",
+  "contextMenuNote": "Las entradas de Windows (Abrir con, Enviar a, Nuevo, Pegar…) son de Windows y no se pueden apagar desde aquí. Los valores de un submenú (estilos, colores, fuentes, categorías…) tampoco van uno a uno: se apaga el submenú entero. Si un submenú queda vacío, no se muestra.",
+  "contextMenuShowAll": "Mostrar todo",
+  "tabGallery": "Galería",
+  "tabAnimated": "Animado y carpeta",
+  "tabColour": "Color",
+  "tabThemesClaude": "Temas y Claude",
+  "tabBarPosition": "Posición y tamaño",
+  "tabClockScroll": "Reloj y rueda",
+  "tabMainShortcuts": "Principales",
+  "tabAnimations": "Animaciones"
 }

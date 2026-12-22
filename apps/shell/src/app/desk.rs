@@ -1879,56 +1879,61 @@ impl App {
         let mut entries = Vec::new();
         if styles.len() > 1 {
             entries.push(Entry::SubIcon(
+                "widget.estilo",
                 word("menu_style").into(),
                 crate::icons::BRUSH,
                 styles
                     .iter()
                     .enumerate()
                     .map(|(n, style)| {
-                        Entry::Check(100 + n as u32, word(style).into(), widget.style == *style)
+                        Entry::Check("", 100 + n as u32, word(style).into(), widget.style == *style)
                     })
                     .collect(),
             ));
         }
         if widget.kind == "clock" {
-            entries.push(Entry::Check(5, word("depth").into(), widget.depth));
+            entries.push(Entry::Check("widget.profundidad", 5, word("depth").into(), widget.depth));
             if widget.shows("date") {
-                entries.push(Entry::Check(6, word("date_free").into(), widget.date_free));
+                entries.push(Entry::Check("widget.mover-fecha", 6, word("date_free").into(), widget.date_free));
             }
         }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
+                "widget.mostrar",
                 word("menu_show").into(),
                 crate::icons::APPS,
                 parts
                     .iter()
                     .enumerate()
                     .map(|(n, (part, _))| {
-                        Entry::Check(200 + n as u32, word(part).into(), widget.shows(part))
+                        Entry::Check("", 200 + n as u32, word(part).into(), widget.shows(part))
                     })
                     .collect(),
             ));
         }
         entries.push(Entry::SubIcon(
+            "widget.color",
             word("menu_color").into(),
             crate::icons::PALETTE,
             COLORS
                 .iter()
                 .enumerate()
-                .map(|(n, c)| Entry::Check(300 + n as u32, word(c).into(), widget.color == *c))
+                .map(|(n, c)| Entry::Check("", 300 + n as u32, word(c).into(), widget.color == *c))
                 .collect(),
         ));
         entries.push(Entry::SubIcon(
+            "widget.fondo",
             word("menu_background").into(),
             crate::icons::WALLPAPER,
             BACKGROUNDS
                 .iter()
                 .enumerate()
-                .map(|(n, b)| Entry::Check(400 + n as u32, word(b).into(), widget.background == *b))
+                .map(|(n, b)| Entry::Check("", 400 + n as u32, word(b).into(), widget.background == *b))
                 .collect(),
         ));
         if matches!(widget.kind.as_str(), "clock" | "lyrics") {
             let mut fonts = vec![Entry::Check(
+                "",
                 600,
                 word("font_theme").into(),
                 widget.font.is_empty(),
@@ -1941,10 +1946,11 @@ impl App {
                     .enumerate()
                     .map(|(n, f)| {
                         let chosen = widget.font == f;
-                        Entry::Check(601 + n as u32, f, chosen)
+                        Entry::Check("", 601 + n as u32, f, chosen)
                     }),
             );
             entries.push(Entry::SubIcon(
+                "widget.fuente",
                 word("menu_font").into(),
                 crate::icons::SORT_BY_ALPHA,
                 fonts,
@@ -1957,6 +1963,7 @@ impl App {
             && let Some(sources) = self.lyrics_entries(song)
         {
             entries.push(Entry::SubIcon(
+                "widget.letra-fuente",
                 word("lyrics_source").into(),
                 crate::icons::CHAT,
                 sources,
@@ -1965,6 +1972,7 @@ impl App {
         let drip = widget.kind == "music" && widget.style == "drip";
         if drip {
             entries.push(Entry::SubIcon(
+                "widget.ritmo-goteo",
                 word("drip_rate").into(),
                 crate::icons::WATER_DROP,
                 crate::modules::drip::RATES
@@ -1972,6 +1980,7 @@ impl App {
                     .enumerate()
                     .map(|(n, rate)| {
                         Entry::Check(
+                            "",
                             700 + n as u32,
                             word(&format!("drip_{rate}")).into(),
                             widget.drip == *rate,
@@ -1981,6 +1990,7 @@ impl App {
             ));
         }
         entries.push(Entry::SubIcon(
+            "widget.inclinacion",
             word("menu_tilt").into(),
             crate::icons::DEPLOYED_CODE,
             TILTS
@@ -1988,6 +1998,7 @@ impl App {
                 .enumerate()
                 .map(|(n, (deg, key))| {
                     Entry::Check(
+                        "",
                         500 + n as u32,
                         word(key).into(),
                         (widget.tilt - deg).abs() < 0.5,
@@ -1996,6 +2007,7 @@ impl App {
                 .collect(),
         ));
         entries.push(Entry::SubIcon(
+            "widget.inclinacion-vertical",
             word("menu_tilt_y").into(),
             crate::icons::DEPLOYED_CODE,
             PITCHES
@@ -2003,6 +2015,7 @@ impl App {
                 .enumerate()
                 .map(|(n, (deg, key))| {
                     Entry::Check(
+                        "",
                         800 + n as u32,
                         word(key).into(),
                         (widget.tilt_y - deg).abs() < 0.5,
@@ -2027,14 +2040,16 @@ impl App {
         if !touching.is_empty() {
             entries.push(Entry::Separator);
             entries.push(Entry::Icon(
+                "widget.traer-frente",
                 7,
                 word("widget_front").into(),
                 crate::icons::EXPAND_LESS,
             ));
-            entries.push(Entry::Item(8, word("widget_back").into()));
+            entries.push(Entry::Item("widget.enviar-atras", 8, word("widget_back").into()));
         }
         entries.push(Entry::Separator);
         entries.push(Entry::Icon(
+            "widget.editar",
             1,
             (if self.desk_editing {
                 s.desk_done
@@ -2046,12 +2061,13 @@ impl App {
         ));
         if widget.kind == "notes" {
             entries.push(Entry::Icon(
+                "widget.carpeta-notas",
                 4,
                 word("notes_folder").into(),
                 crate::icons::FOLDER,
             ));
         }
-        entries.push(Entry::Icon(2, s.desk_remove.into(), crate::icons::CLOSE));
+        entries.push(Entry::Icon("widget.quitar", 2, s.desk_remove.into(), crate::icons::CLOSE));
         let Some(chosen) = self.show_menu(i, at, &entries) else {
             return;
         };
@@ -2162,16 +2178,18 @@ impl App {
         ];
         let entries = vec![
             Entry::SubIcon(
+                "escritorio.anadir-widget",
                 word("add_widget").into(),
                 crate::icons::APPS,
                 names
                     .iter()
                     .zip(WIDGET_GLYPHS)
                     .enumerate()
-                    .map(|(n, (name, glyph))| Entry::Icon(600 + n as u32, (*name).into(), glyph))
+                    .map(|(n, (name, glyph))| Entry::Icon("", 600 + n as u32, (*name).into(), glyph))
                     .collect(),
             ),
             Entry::Icon(
+                "escritorio.editar",
                 1,
                 (if self.desk_editing {
                     s.desk_done
@@ -2181,40 +2199,43 @@ impl App {
                 .into(),
                 crate::icons::BRUSH,
             ),
-            Entry::Check(5, word("show_icons").into(), self.config.desktop.icons),
+            Entry::Check("escritorio.mostrar-iconos", 5, word("show_icons").into(), self.config.desktop.icons),
             Entry::Check(
+                "escritorio.widgets-solapados",
                 15,
                 word("widgets_overlap").into(),
                 self.config.desktop.overlap,
             ),
             Entry::Check(
+                "escritorio.marco-neon",
                 11,
                 word("neon_frame").into(),
                 self.config.appearance.neon_frame,
             ),
             Entry::Check(
+                "escritorio.cristal-liquido",
                 14,
                 word("liquid_glass").into(),
                 self.config.theme.liquid_glass,
             ),
             self.organize_entry(),
             Entry::Separator,
-            Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
-            Entry::Icon(4, word("open_desktop_folder").into(), crate::icons::FOLDER),
-            Entry::Icon(6, word("wallpapers").into(), crate::icons::WALLPAPER),
-            Entry::Icon(12, word("live_wallpaper").into(), crate::icons::WALLPAPER),
-            Entry::Icon(8, word("norbanner_settings").into(), crate::icons::SETTINGS),
+            Entry::Icon("escritorio.actualizar", 3, word("refresh").into(), crate::icons::CACHED),
+            Entry::Icon("escritorio.carpeta-escritorio", 4, word("open_desktop_folder").into(), crate::icons::FOLDER),
+            Entry::Icon("escritorio.cambiar-fondo", 6, word("wallpapers").into(), crate::icons::WALLPAPER),
+            Entry::Icon("escritorio.fondo-animado", 12, word("live_wallpaper").into(), crate::icons::WALLPAPER),
+            Entry::Icon("escritorio.ajustes", 8, word("norbanner_settings").into(), crate::icons::SETTINGS),
         ];
         // With more than one arrangement of screens saved: copy this one.
         let mut entries = entries;
         if !self.config.desktop.live_wallpaper.is_empty()
             && let Some(at) = entries
                 .iter()
-                .position(|e| matches!(e, Entry::Icon(12, ..)))
+                .position(|e| matches!(e, Entry::Icon(_, 12, ..)))
         {
             entries.insert(
                 at + 1,
-                Entry::Icon(13, word("live_wallpaper_off").into(), crate::icons::CLOSE),
+                Entry::Icon("escritorio.quitar-fondo-animado", 13, word("live_wallpaper_off").into(), crate::icons::CLOSE),
             );
         }
         if self
@@ -2226,7 +2247,7 @@ impl App {
         {
             entries.insert(
                 entries.len() - 1,
-                Entry::Icon(9, word("sync_layouts").into(), crate::icons::CACHED),
+                Entry::Icon("escritorio.sincronizar-disenos", 9, word("sync_layouts").into(), crate::icons::CACHED),
             );
         }
         let choice = crate::menu::show_shell(
@@ -2247,7 +2268,7 @@ impl App {
             return;
         }
         match chosen {
-            n if (600..607).contains(&n) => {
+            n if (600..600 + widgets::KINDS.len() as u32).contains(&n) => {
                 let kind = widgets::KINDS[(n - 600) as usize].to_string();
                 self.perform(Action::Desk(Desk::Add(kind, self.desk_number(i))));
             }

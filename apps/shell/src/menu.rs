@@ -1,6 +1,14 @@
-//! Right-click menus, drawn by Norbanner (see `popup`): its own entries
+//! Right-click menus, drawn by Novanner (see `popup`): its own entries
 //! and, for files and the desktop, Windows' own commands (Open with, Send
 //! to, New, Paste…) read from the menu Windows builds for them.
+//!
+//! Novanner 0.7.7: cada entrada propia lleva su id estable del
+//! catálogo `norbanner_config::menu_contextual` (`grupo.entrada`, o
+//! `""` para valores dinámicos como un estilo o una fuente). Las que
+//! el usuario apagó en Configuración › Escritorio › Menú contextual
+//! (`Ctx::ocultas`) no se dibujan: un submenú que queda vacío tampoco,
+//! y los separadores se limpian (ni al principio, ni al final, ni
+//! dobles). Las entradas de Windows no se tocan.
 
 use std::sync::Arc;
 
@@ -29,19 +37,71 @@ use crate::{
     render::Gpu,
 };
 
-/// One line of a simple menu; `None` draws a separator.
-pub type Item<'a> = Option<(u32, &'a str)>;
+/// One line of a simple menu: its catalogue id (see the module
+/// note), the choice id returned and its label. `None` draws a
+/// separator.
+pub type Item<'a> = Option<(&'static str, u32, &'a str)>;
 
-/// A line of a menu with submenus, check marks and icons.
+/// A line of a menu with submenus, check marks and icons. The first
+/// field of each variant is the entry's catalogue id (`""` for a
+/// dynamic value, which is never hidden on its own).
+#[derive(Clone)]
 pub enum Entry {
-    Item(u32, String),
+    Item(&'static str, u32, String),
     /// An item with a Material Symbols icon.
-    Icon(u32, String, char),
+    Icon(&'static str, u32, String, char),
     /// An item with a check mark when `true`.
-    Check(u32, String, bool),
+    Check(&'static str, u32, String, bool),
     Separator,
     /// A submenu with an icon.
-    SubIcon(String, char, Vec<Entry>),
+    SubIcon(&'static str, String, char, Vec<Entry>),
+}
+
+impl Entry {
+    fn clave(&self) -> &'static str {
+        match self {
+            Entry::Item(clave, ..) | Entry::Icon(clave, ..) | Entry::Check(clave, ..) => clave,
+            Entry::SubIcon(clave, ..) => clave,
+            Entry::Separator => "",
+        }
+    }
+}
+
+/// Las entradas que se dibujan con estas ocultas: fuera las apagadas,
+/// fuera los submenús que quedan vacíos (o solo con separadores) y
+/// separadores limpios. Sin ocultas devuelve lo mismo de siempre,
+/// salvo separadores sobrantes que ya no debían estar.
+fn filtrar(entries: &[Entry], ocultas: &[String]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for entry in entries {
+        if !norbanner_config::menu_contextual::visible(ocultas, entry.clave()) {
+            continue;
+        }
+        match entry {
+            Entry::Separator => {
+                if out
+                    .last()
+                    .is_some_and(|last| !matches!(last, Entry::Separator))
+                {
+                    out.push(Entry::Separator);
+                }
+            }
+            Entry::SubIcon(clave, label, glyph, children) => {
+                let children = filtrar(children, ocultas);
+                if children.iter().any(|c| !matches!(c, Entry::Separator)) {
+                    out.push(Entry::SubIcon(clave, label.clone(), *glyph, children));
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    while out
+        .last()
+        .is_some_and(|last| matches!(last, Entry::Separator))
+    {
+        out.pop();
+    }
+    out
 }
 
 /// What a menu needs to draw itself: the renderer and the theme.
@@ -55,6 +115,9 @@ pub struct Ctx<'a> {
     pub moving: bool,
     /// The rounding scale every corner's radius is multiplied by.
     pub rounding: f32,
+    /// Novanner 0.7.7: catalogue ids switched off in Settings
+    /// (`menuOcultas`); empty shows everything, as always.
+    pub ocultas: &'a [String],
 }
 
 /// Shows the menu at the screen point (`x`, `y`) and waits for a choice:
@@ -63,7 +126,7 @@ pub fn show(ctx: Ctx, owner: HWND, x: i32, y: i32, items: &[Item]) -> Option<u32
     let entries: Vec<Entry> = items
         .iter()
         .map(|item| match item {
-            Some((id, label)) => Entry::Item(*id, (*label).to_string()),
+            Some((clave, id, label)) => Entry::Item(clave, *id, (*label).to_string()),
             None => Entry::Separator,
         })
         .collect();
@@ -72,7 +135,12 @@ pub fn show(ctx: Ctx, owner: HWND, x: i32, y: i32, items: &[Item]) -> Option<u32
 
 /// As `show`, with submenus, check marks and icons.
 pub fn show_entries(ctx: Ctx, owner: HWND, x: i32, y: i32, entries: &[Entry]) -> Option<u32> {
-    let nodes = nodes(entries, 0);
+    let entries = filtrar(entries, ctx.ocultas);
+    if entries.is_empty() {
+        // Todo apagado en Configuración: no hay menú que mostrar.
+        return None;
+    }
+    let nodes = nodes(&entries, 0);
     popup::run(
         ctx.gpu,
         owner,
@@ -94,17 +162,17 @@ fn nodes(entries: &[Entry], offset: u32) -> Vec<Node> {
     entries
         .iter()
         .map(|entry| match entry {
-            Entry::Item(id, label) => Node::item(id + offset, label.clone()),
-            Entry::Icon(id, label, glyph) => Node {
+            Entry::Item(_, id, label) => Node::item(id + offset, label.clone()),
+            Entry::Icon(_, id, label, glyph) => Node {
                 glyph: Some(*glyph),
                 ..Node::item(id + offset, label.clone())
             },
-            Entry::Check(id, label, on) => Node {
+            Entry::Check(_, id, label, on) => Node {
                 checked: *on,
                 ..Node::item(id + offset, label.clone())
             },
             Entry::Separator => Node::separator(),
-            Entry::SubIcon(label, glyph, children) => Node {
+            Entry::SubIcon(_, label, glyph, children) => Node {
                 glyph: Some(*glyph),
                 children: nodes(children, offset),
                 ..Node::item(0, label.clone())
@@ -200,7 +268,8 @@ pub fn show_shell(
                 .and_then(|folder| folder.CreateViewObject(owner))
                 .ok(),
         };
-        let mut items = nodes(ours, OURS);
+        let ours = filtrar(ours, ctx.ocultas);
+        let mut items = nodes(&ours, OURS);
         let windows_menu = CreatePopupMenu().ok();
         if let (Some(shell), Some(menu)) = (&shell, windows_menu) {
             let flags = if can_rename {
@@ -214,7 +283,7 @@ pub fn show_shell(
             // When our own "Empty Recycle Bin" entry (950) is present,
             // Explorer's duplicate "empty" verb goes: one entry only,
             // and ours does not invoke through the desktop layer.
-            let ours_has_empty = ours.iter().any(|e| matches!(e, Entry::Icon(950, _, _)));
+            let ours_has_empty = ours.iter().any(|e| matches!(e, Entry::Icon(_, 950, _, _)));
             if ours_has_empty {
                 theirs.retain(|node| {
                     node.separator
@@ -226,6 +295,14 @@ pub fn show_shell(
                 items.push(Node::separator());
             }
             items.extend(theirs);
+        }
+        if items.is_empty() {
+            // Ni entradas propias (apagadas) ni de Windows: nada.
+            ACTIVE.with(|active| *active.borrow_mut() = None);
+            if let Some(menu) = windows_menu {
+                let _ = DestroyMenu(menu);
+            }
+            return ShellChoice::Done;
         }
         let chosen = popup::run(
             ctx.gpu,
@@ -431,6 +508,103 @@ fn clean(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn claves(entries: &[Entry]) -> Vec<&'static str> {
+        entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Separator => "|",
+                other => other.clave(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn filtrar_oculta_entradas_y_limpia_separadores() {
+        let entries = vec![
+            Entry::Icon("escritorio.editar", 1, "Editar".into(), 'a'),
+            Entry::Separator,
+            Entry::Icon("escritorio.actualizar", 3, "Actualizar".into(), 'b'),
+            Entry::Separator,
+            Entry::Icon("escritorio.ajustes", 8, "Ajustes".into(), 'c'),
+        ];
+        // Sin ocultas: lo de siempre.
+        assert_eq!(
+            claves(&filtrar(&entries, &[])),
+            [
+                "escritorio.editar",
+                "|",
+                "escritorio.actualizar",
+                "|",
+                "escritorio.ajustes"
+            ]
+        );
+        // Ocultar la del medio no deja separadores dobles ni colgando.
+        let ocultas = vec!["escritorio.actualizar".to_string()];
+        assert_eq!(
+            claves(&filtrar(&entries, &ocultas)),
+            ["escritorio.editar", "|", "escritorio.ajustes"]
+        );
+        // Ocultar la primera no deja separador al principio.
+        let ocultas = vec!["escritorio.editar".to_string()];
+        assert_eq!(
+            claves(&filtrar(&entries, &ocultas)),
+            ["escritorio.actualizar", "|", "escritorio.ajustes"]
+        );
+        // Todo oculto: menú vacío (show_entries no lo muestra).
+        let ocultas: Vec<String> = [
+            "escritorio.editar",
+            "escritorio.actualizar",
+            "escritorio.ajustes",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        assert!(filtrar(&entries, &ocultas).is_empty());
+    }
+
+    #[test]
+    fn filtrar_submenu_vacio_desaparece_y_dinamicos_quedan() {
+        let entries = vec![
+            Entry::SubIcon(
+                "escritorio.organizar",
+                "Organizar".into(),
+                'a',
+                vec![
+                    Entry::Check("escritorio.organizar-libre", 700, "Libre".into(), true),
+                    Entry::Separator,
+                    Entry::Icon("escritorio.organizar-nombre", 702, "Nombre".into(), 'b'),
+                ],
+            ),
+            Entry::SubIcon(
+                "widget.estilo",
+                "Estilo".into(),
+                'c',
+                vec![Entry::Check("", 100, "Digital".into(), true)],
+            ),
+        ];
+        // Un hijo oculto: el submenú sigue, sin separador colgando.
+        let ocultas = vec!["escritorio.organizar-nombre".to_string()];
+        let out = filtrar(&entries, &ocultas);
+        assert_eq!(claves(&out), ["escritorio.organizar", "widget.estilo"]);
+        let Entry::SubIcon(_, _, _, hijos) = &out[0] else {
+            panic!("organizar debe seguir");
+        };
+        assert_eq!(claves(hijos), ["escritorio.organizar-libre"]);
+        // Todos los hijos ocultos: el submenú entero desaparece.
+        let ocultas: Vec<String> = ["escritorio.organizar-libre", "escritorio.organizar-nombre"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(claves(&filtrar(&entries, &ocultas)), ["widget.estilo"]);
+        // El submenú apagado desaparece aunque sus hijos no lo estén;
+        // los valores dinámicos ("") nunca se ocultan solos.
+        let ocultas = vec!["widget.estilo".to_string()];
+        assert_eq!(
+            claves(&filtrar(&entries, &ocultas)),
+            ["escritorio.organizar"]
+        );
+    }
 
     #[test]
     fn labels_lose_their_keys_and_shortcuts() {

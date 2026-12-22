@@ -164,6 +164,12 @@ export interface Config {
   pluginsDesactivados?: string[];
   /** Novanner 0.7.5: última subpestaña de Rendimiento abierta. */
   rendimientoLastTab?: string;
+  /** Novanner 0.7.7: entradas del menú contextual apagadas
+   *  (ids de MenuContextual.tsx); ausente o vacío = todo visible. */
+  menuOcultas?: string[];
+  /** Novanner 0.7.7: última subpestaña abierta por sección
+   *  (SubTabs.tsx); ausente = la primera de cada sección. */
+  settingsTabs?: Record<string, string>;
   /** Novanner 0.5.2: where the Settings window closed (physical px),
    *  written by the Rust side; the page never edits it. */
   settingsWindow?: { x: number; y: number; width: number; height: number; maximized: boolean };
