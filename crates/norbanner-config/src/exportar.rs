@@ -460,10 +460,27 @@ mod tests {
         config.appearance.light_mode = "ligero".into();
         // 0.7.7: menú contextual configurable y subpestañas recordadas
         // viajan dentro de shell.json.
-        config.menu_ocultas = vec!["escritorio.editar".into(), "widget.quitar".into()];
+        config.menu_ocultas = vec![
+            "escritorio.editar".into(),
+            "anadir-widget.clock".into(),
+            "widget.quitar".into(),
+            // 0.7.9: un widget de plugin apagado también viaja.
+            "anadir-widget.plugin-pagina-web".into(),
+        ];
         config
             .settings_tabs
             .insert("bar".into(), "reloj".into());
+        // 0.7.9: orientación y lado de expansión por categoría
+        // también viajan en shell.json.
+        config.desktop.fences.insert(
+            "games".into(),
+            crate::FenceSetting {
+                auto_hide: true,
+                orientation: "horizontal".into(),
+                expand: "left".into(),
+                ..crate::FenceSetting::default()
+            },
+        );
         config.bar.side = crate::Side::Top;
         config.gaming.fps.enabled = true;
         config.desktop.widgets.push(crate::Widget {

@@ -920,6 +920,14 @@ section!(
         background: String = "glass".into(),
         /// Rolls up to its title unless the pointer is over it.
         auto_hide: bool = false,
+        /// 0.7.9: how its icons flow: `vertical` (the box as
+        /// always, a column that grows down) or `horizontal`
+        /// (a row that grows wide). Per category.
+        orientation: String = "vertical".into(),
+        /// 0.7.9: which way an auto-hide box expands from its
+        /// tab: `down` (as always), `up`, `left` or `right`.
+        /// Per category, next to `orientation`.
+        expand: String = "down".into(),
     }
 );
 
@@ -1000,6 +1008,25 @@ section!(
         ],
     }
 );
+
+impl FenceSetting {
+    /// 0.7.9: si la categoría fluye en horizontal (fila que
+    /// crece a lo ancho); cualquier otro valor es vertical.
+    #[must_use]
+    pub fn horizontal(&self) -> bool {
+        self.orientation == "horizontal"
+    }
+
+    /// 0.7.9: hacia qué lado se expande al pasar el ratón
+    /// (`down` si el valor no es uno de los cuatro).
+    #[must_use]
+    pub fn expand_dir(&self) -> &str {
+        match self.expand.as_str() {
+            "up" | "left" | "right" => self.expand.as_str(),
+            _ => "down",
+        }
+    }
+}
 
 impl Desktop {
     /// The desktop icon image size selected by the user, in logical pixels.
@@ -1681,6 +1708,15 @@ impl Config {
         // 0.7.7: menú contextual configurable y subpestañas de
         // Configuración: solo ids conocidos, sin repetidos.
         self.menu_ocultas = menu_contextual::sanitizar(&self.menu_ocultas);
+        // 0.7.9: orientación por categoría, solo sus dos valores;
+        // lo demás (o config vieja sin el campo) es vertical, el
+        // layout de siempre.
+        for fence in self.desktop.fences.values_mut() {
+            if fence.orientation != "horizontal" {
+                fence.orientation = "vertical".into();
+            }
+            fence.expand = fence.expand_dir().to_string();
+        }
         self.settings_tabs.retain(|section, tab| {
             SETTINGS_TABS
                 .iter()
@@ -2849,42 +2885,81 @@ mod tests {
         // Valores guardados sobreviven al viaje JSON (export/import
         // lleva shell.json entero, así que viajan con él).
         let config: Config = serde_json::from_str(
-            r#"{"menuOcultas":["widget.quitar","escritorio.editar","widget.quitar","no.existe"],
+            r#"{"menuOcultas":["widget.quitar","escritorio.editar","widget.quitar","no.existe",
+                "anadir-widget.plugin-pagina-web","anadir-widget.clock","windows.new"],
                 "settingsTabs":{"bar":"reloj","desktop":"menu","sound":"x","bar2":"y"}}"#,
         )?;
         let config = config.sanitized();
-        assert_eq!(config.menu_ocultas, ["escritorio.editar", "widget.quitar"]);
+        // 0.7.9: también los de «Añadir widget» (propios y de
+        // plugin) persisten saneados, en orden de catálogo.
+        assert_eq!(
+            config.menu_ocultas,
+            [
+                "escritorio.editar",
+                "anadir-widget.clock",
+                "widget.quitar",
+                "anadir-widget.plugin-pagina-web",
+                "windows.new",
+            ]
+        );
         assert_eq!(config.settings_tabs.len(), 2);
         assert_eq!(config.settings_tabs["bar"], "reloj");
         assert_eq!(config.settings_tabs["desktop"], "menu");
         let json = serde_json::to_string(&config)?;
-        assert!(json.contains(r#""menuOcultas":["escritorio.editar","widget.quitar"]"#), "{json}");
-        assert!(json.contains(r#""settingsTabs":{"bar":"reloj","desktop":"menu"}"#), "{json}");
+        assert!(json.contains(r#""menuOcultas":["escritorio.editar","anadir-widget.clock","widget.quitar","anadir-widget.plugin-pagina-web","windows.new"]"#), "{json}");
+        assert!(
+            json.contains(r#""settingsTabs":{"bar":"reloj","desktop":"menu"}"#),
+            "{json}"
+        );
         Ok(())
     }
 
     #[test]
-    fn light_mode_defaults_to_auto_persists_and_sanitizes()
+    fn orientacion_y_expansion_de_categoria_persisten_y_se_sanean()
     -> Result<(), serde_json::Error> {
+        // Config vieja sin los campos: vertical y hacia abajo,
+        // el comportamiento de siempre.
+        let config: Config = serde_json::from_str("{}")?;
+        assert!(config.desktop.fences.is_empty());
+        let fence = FenceSetting::default();
+        assert!(!fence.horizontal());
+        assert_eq!(fence.expand_dir(), "down");
+        // Valores guardados sobreviven (export/import lleva
+        // shell.json entero); los inventados se sanean.
+        let config: Config = serde_json::from_str(
+            r#"{"desktop":{"fences":{
+                "games":{"autoHide":true,"orientation":"horizontal","expand":"left"},
+                "files":{"orientation":"diagonal","expand":"north"}}}}"#,
+        )?;
+        let config = config.sanitized();
+        let games = &config.desktop.fences["games"];
+        assert!(games.horizontal());
+        assert_eq!(games.expand_dir(), "left");
+        let files = &config.desktop.fences["files"];
+        assert!(!files.horizontal());
+        assert_eq!(files.expand_dir(), "down");
+        let json = serde_json::to_string(&config)?;
+        assert!(json.contains(r#""orientation":"horizontal""#), "{json}");
+        assert!(json.contains(r#""expand":"left""#), "{json}");
+        Ok(())
+    }
+
+    #[test]
+    fn light_mode_defaults_to_auto_persists_and_sanitizes() -> Result<(), serde_json::Error> {
         // Config vieja sin el campo: Auto, y sin ligero efectivo.
         let config: Config = serde_json::from_str("{}")?;
         assert_eq!(config.appearance.light_mode(), LightMode::Auto);
         assert!(!config.appearance.ligero());
         // Cada valor válido sobrevive al viaje JSON.
         for value in ["auto", "ligero", "completo"] {
-            let config: Config = serde_json::from_str(&format!(
-                r#"{{"appearance":{{"lightMode":"{value}"}}}}"#
-            ))?;
+            let config: Config =
+                serde_json::from_str(&format!(r#"{{"appearance":{{"lightMode":"{value}"}}}}"#))?;
             let config = config.sanitized();
             assert_eq!(config.appearance.light_mode.as_str(), value);
-            assert!(
-                serde_json::to_string(&config)?
-                    .contains(&format!(r#""lightMode":"{value}""#))
-            );
+            assert!(serde_json::to_string(&config)?.contains(&format!(r#""lightMode":"{value}""#)));
         }
         // Basura: Auto. Y el efectivo nunca se escribe en el archivo.
-        let mut config: Config =
-            serde_json::from_str(r#"{"appearance":{"lightMode":"turbo"}}"#)?;
+        let mut config: Config = serde_json::from_str(r#"{"appearance":{"lightMode":"turbo"}}"#)?;
         config.appearance.ligero_efectivo = true;
         let config = config.sanitized();
         assert_eq!(config.appearance.light_mode(), LightMode::Auto);

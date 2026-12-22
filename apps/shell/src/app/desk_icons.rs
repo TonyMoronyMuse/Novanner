@@ -164,9 +164,19 @@ impl App {
             rolled: bool,
             /// 0.7.8: auto-hide box expanded by hover, drawn as an
             /// overlay above the other boxes and the widgets.
+            /// 0.7.9: only one at a time (see `ganadora_overlay`).
             overlay: bool,
+            /// Pointer over its place in the last frame.
+            hovered: bool,
+            /// 0.7.9: icons flow in a row that grows wide.
+            horizontal: bool,
+            /// 0.7.9: full width when expanded (the tab reserved
+            /// in the layout is narrower when expanding sideways).
+            full_w: f32,
+            /// 0.7.9: which way it expands from its tab.
+            expand: norbanner_core::geom::FenceExpand,
         }
-        let groups: Vec<Group> = DESK_GROUPS
+        let mut groups: Vec<Group> = DESK_GROUPS
             .into_iter()
             .filter_map(|group| {
                 let members: Vec<_> = self
@@ -185,19 +195,44 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 let n = members.len();
-                let cols = if setting.columns > 0 {
-                    setting.columns.max(1)
+                // 0.7.9: la rejilla según la orientación de la
+                // categoría (vertical = el layout de siempre;
+                // horizontal = fila que crece a lo ancho). La
+                // pestaña colapsada reserva (w, título) en ambas,
+                // así que auto-ocultar/expandir en su sitio y una
+                // sola expandida valen igual en las dos.
+                let horizontal = setting.horizontal();
+                let max_h = (work.h - fence_pad * 2.0).max(fence_head + cell.1);
+                let grid = norbanner_core::geom::fence_grid(
+                    n,
+                    horizontal,
+                    setting.columns,
+                    setting.rows,
+                    cell,
+                    fence_head,
+                    fence_pad,
+                    (150.0 * scale).max(120.0),
+                    (work.w - fence_pad * 2.0).max(120.0),
+                    max_h,
+                );
+                let cols = grid.cols;
+                let expand =
+                    norbanner_core::geom::FenceExpand::from_config(setting.expand_dir());
+                // Expandiendo a un lado, la pestaña reservada es
+                // estrecha y la caja crece hacia ese lado; hacia
+                // arriba/abajo reserva el ancho completo, como
+                // siempre. Solo con auto-ocultar: sin él la caja
+                // siempre se muestra entera.
+                let w = if setting.auto_hide
+                    && matches!(
+                        expand,
+                        norbanner_core::geom::FenceExpand::Left
+                            | norbanner_core::geom::FenceExpand::Right
+                    ) {
+                    grid.w.min((180.0 * scale).max(120.0))
                 } else {
-                    (match n {
-                        1..=2 => n,
-                        3..=6 => 2,
-                        _ => 3,
-                    }) as u32
+                    grid.w
                 };
-                let rows = n.div_ceil(cols as usize) as u32;
-                let w = (cols as f32 * cell.0 + fence_pad * 2.0)
-                    .max(150.0 * scale)
-                    .max(120.0);
                 // A box that auto-hides rolls up unless the pointer is over
                 // it (its place in the last frame decides that).
                 let hovered = desk.pointer.is_some_and(|(px, py)| {
@@ -207,13 +242,8 @@ impl App {
                 });
                 let rolled = setting.collapsed || (setting.auto_hide && !hovered);
                 // A full box stops at the screen and scrolls: the wheel over
-                // it moves its rows.
-                let max_h = (work.h - fence_pad * 2.0).max(fence_head + cell.1);
-                // The user can stop a box at any number of rows (even with
-                // room to spare): 0 fits the content.
-                let shown_rows = if setting.rows > 0 { setting.rows } else { rows };
-                let full_h =
-                    (fence_head + shown_rows as f32 * cell.1 + fence_pad).min(max_h);
+                // it moves its rows (or its columns, horizontal).
+                let full_h = grid.full_h;
                 // 0.7.8: una caja auto-ocultable reserva solo su
                 // pestaña en el layout, esté expandida o no; al
                 // expandirse se dibuja como overlay desde ese mismo
@@ -233,9 +263,46 @@ impl App {
                     setting,
                     rolled,
                     overlay,
+                    hovered,
+                    horizontal,
+                    full_w: grid.w,
+                    expand,
                 })
             })
             .collect();
+        // 0.7.9: solo UNA categoría auto-ocultable expandida a la
+        // vez. El overlay expandido tapa las pestañas de debajo y
+        // el puntero dentro de él también está sobre ellas, así
+        // que sin esto dos se expandían encimadas. La ganadora se
+        // expande en su sitio como en 0.7.8; las demás se quedan
+        // en su pestaña exacta (el layout no se mueve: una
+        // auto-ocultable siempre reserva solo su pestaña).
+        let candidatas: Vec<(&str, Rect)> = groups
+            .iter()
+            .filter(|g| g.overlay && g.hovered)
+            .filter_map(|g| {
+                desk.fences
+                    .iter()
+                    .find(|(key, _)| key == g.group.key())
+                    .map(|(_, r)| (g.group.key(), *r))
+            })
+            .collect();
+        let ganadora = desk.pointer.and_then(|pointer| {
+            ganadora_overlay(
+                &candidatas,
+                desk.overlay_fence
+                    .as_ref()
+                    .map(|(key, r)| (key.as_str(), *r)),
+                pointer,
+                fence_head,
+            )
+        });
+        for g in &mut groups {
+            if g.overlay && ganadora.as_deref() != Some(g.group.key()) {
+                g.overlay = false;
+                g.rolled = true;
+            }
+        }
         let mut rects: Vec<Option<Rect>> = vec![None; groups.len()];
         // Boxes the user placed keep their place (moved aside only if a
         // widget now sits there).
@@ -292,14 +359,22 @@ impl App {
         let mut overlay_fences = Vec::new();
         for (g, rect) in groups.iter().zip(rects) {
             let Some(anchor) = rect else { continue };
-            // Mismo sitio que su pestaña colapsada, creciendo hacia
-            // abajo por encima de lo demás; sin overlay, su rect de
-            // siempre.
+            // Mismo sitio que su pestaña colapsada, creciendo
+            // hacia el lado elegido (0.7.9; abajo, el de siempre)
+            // por encima de lo demás y sin salirse de la zona
+            // útil; sin overlay, su rect de siempre.
             let rect = if g.overlay {
-                norbanner_core::geom::fence_overlay_rect(
+                norbanner_core::geom::fence_overlay_rect_dir(
                     anchor,
+                    g.full_w,
                     g.full_h,
-                    work.bottom() - fence_pad,
+                    g.expand,
+                    Rect::new(
+                        work.x + fence_pad,
+                        work.y + fence_pad,
+                        (work.w - fence_pad * 2.0).max(0.0),
+                        (work.h - fence_pad * 2.0).max(0.0),
+                    ),
                 )
             } else {
                 anchor
@@ -311,24 +386,40 @@ impl App {
                     rect.w,
                     (rect.h - fence_head - fence_pad).max(0.0),
                 );
-                let content = g.members.len().div_ceil(g.cols as usize) as f32 * cell.1;
+                // El scroll va en el eje que crece: vertical en
+                // las de siempre, horizontal en las horizontales
+                // (0.7.9).
+                let (content, view_len) = if g.horizontal {
+                    (g.cols as f32 * cell.0, view.w - fence_pad * 2.0)
+                } else {
+                    (
+                        g.members.len().div_ceil(g.cols as usize) as f32 * cell.1,
+                        view.h,
+                    )
+                };
                 let offset = self
                     .fence_scroll
                     .get(g.group.key())
                     .copied()
                     .unwrap_or(0.0)
-                    .min((content - view.h).max(0.0));
+                    .min((content - view_len).max(0.0));
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
                     let icon = Rect::new(
-                        rect.x + fence_pad + c as f32 * cell.0,
-                        rect.y + fence_head + r as f32 * cell.1 - offset,
+                        rect.x + fence_pad + c as f32 * cell.0
+                            - if g.horizontal { offset } else { 0.0 },
+                        rect.y + fence_head + r as f32 * cell.1
+                            - if g.horizontal { 0.0 } else { offset },
                         cell.0,
                         cell.1,
                     );
-                    // Only rows fully inside the box are drawn (and
-                    // clickable): a half row would stick out of it.
-                    if icon.y < view.y || icon.bottom() > view.bottom() {
+                    // Only icons fully inside the box are drawn (and
+                    // clickable): a half one would stick out of it.
+                    if icon.y < view.y
+                        || icon.bottom() > view.bottom()
+                        || icon.x < rect.x + fence_pad
+                        || icon.right() > rect.right() - fence_pad
+                    {
                         continue;
                     }
                     let desk_icon = DeskIcon {
@@ -678,6 +769,49 @@ impl App {
                 .into(),
                 crate::icons::EXPAND_LESS,
             ),
+            // 0.7.9: orientación de la categoría y hacia qué
+            // lado se expande al auto-ocultarse, por categoría.
+            Entry::SubIcon(
+                "caja.orientacion",
+                word("orientation").into(),
+                crate::icons::APPS,
+                vec![
+                    Entry::Check(
+                        "",
+                        930,
+                        word("vertical").to_string(),
+                        !setting.horizontal(),
+                    ),
+                    Entry::Check(
+                        "",
+                        931,
+                        word("horizontal").to_string(),
+                        setting.horizontal(),
+                    ),
+                ],
+            ),
+            Entry::SubIcon(
+                "caja.expandir",
+                word("expand_towards").into(),
+                crate::icons::EXPAND_LESS,
+                [
+                    ("down", "expand_down"),
+                    ("up", "expand_up"),
+                    ("left", "expand_left"),
+                    ("right", "expand_right"),
+                ]
+                .iter()
+                .enumerate()
+                .map(|(n, (value, label))| {
+                    Entry::Check(
+                        "",
+                        940 + n as u32,
+                        word(label).to_string(),
+                        setting.expand_dir() == *value,
+                    )
+                })
+                .collect(),
+            ),
             Entry::Separator,
             self.organize_entry(),
         ];
@@ -700,6 +834,11 @@ impl App {
                 f.background = ["glass", "liquid", "frosted", "dark", "solid", "none"]
                     [(n - 920) as usize]
                     .to_string();
+            }),
+            930 => self.edit_fence(key, |f| f.orientation = "vertical".into()),
+            931 => self.edit_fence(key, |f| f.orientation = "horizontal".into()),
+            n @ 940..=943 => self.edit_fence(key, |f| {
+                f.expand = ["down", "up", "left", "right"][(n - 940) as usize].to_string();
             }),
             n => {
                 self.organize(n);
@@ -1195,6 +1334,47 @@ impl App {
     }
 }
 
+/// 0.7.9: la única categoría auto-ocultable que se expande este
+/// frame, entre las candidatas (auto-ocultables, sin colapsar a
+/// mano, con el puntero sobre su sitio del frame anterior).
+///
+/// - Si el puntero está sobre la pestaña (el título) de una
+///   candidata nueva y esa pestaña no está tapada por el overlay
+///   anterior, gana la nueva: al expandir otra, la anterior se
+///   colapsa sola a su pestaña exacta.
+/// - Si no, la que ya estaba expandida se queda mientras el
+///   puntero siga dentro de ella, aunque debajo de su overlay
+///   queden pestañas de otras (esas no se ven: no cuentan).
+/// - Sin anterior (pestañas solapadas a mano), gana la última,
+///   la que se dibuja encima.
+///
+/// Sin candidatas no se expande ninguna. Nunca dos.
+fn ganadora_overlay(
+    candidatas: &[(&str, Rect)],
+    anterior: Option<(&str, Rect)>,
+    pointer: (f32, f32),
+    fence_head: f32,
+) -> Option<String> {
+    let (px, py) = pointer;
+    let tapada = anterior.is_some_and(|(_, r)| r.contains(px, py));
+    if let Some((key, _)) = candidatas.iter().rev().find(|(key, r)| {
+        anterior.map(|(a, _)| a) != Some(*key)
+            && !tapada
+            && px >= r.x
+            && px < r.right()
+            && py >= r.y
+            && py < r.y + fence_head
+    }) {
+        return Some((*key).to_string());
+    }
+    if let Some((anterior, _)) = anterior
+        && candidatas.iter().any(|(key, _)| *key == anterior)
+    {
+        return Some(anterior.to_string());
+    }
+    candidatas.last().map(|(key, _)| (*key).to_string())
+}
+
 fn cell_rect(work: Rect, cell: (f32, f32), c: u32, r: u32) -> Rect {
     Rect::new(
         work.x + c as f32 * cell.0,
@@ -1246,6 +1426,62 @@ mod tests {
 
             assert_eq!(cell_at_point(work, cell, point, 4, 4), (1, 2));
         }
+    }
+
+    #[test]
+    fn solo_una_categoria_autoocultable_expandida_a_la_vez() {
+        // Juegos expandida como overlay (0.7.8) tapando la
+        // pestaña de otra categoría que queda debajo.
+        let juegos = Rect::new(100.0, 50.0, 300.0, 420.0);
+        let otra_tab = Rect::new(100.0, 200.0, 300.0, 38.0);
+        let candidatas = [("juegos", juegos), ("otra", otra_tab)];
+        // Puntero dentro de Juegos y sobre la pestaña tapada de
+        // la otra: se queda Juegos, la otra NO se expande
+        // encimada (el fallo de la captura).
+        assert_eq!(
+            ganadora_overlay(&candidatas, Some(("juegos", juegos)), (200.0, 210.0), 38.0)
+                .as_deref(),
+            Some("juegos")
+        );
+        // Puntero en el cuerpo de Juegos, sin pestañas debajo.
+        assert_eq!(
+            ganadora_overlay(&candidatas, Some(("juegos", juegos)), (200.0, 400.0), 38.0)
+                .as_deref(),
+            Some("juegos")
+        );
+        // El puntero sale a la pestaña visible de otra categoría
+        // (fuera del overlay de Juegos): gana la nueva y Juegos
+        // se colapsa sola a su pestaña exacta.
+        let visible_tab = Rect::new(500.0, 50.0, 300.0, 38.0);
+        assert_eq!(
+            ganadora_overlay(
+                &[("otra", visible_tab)],
+                Some(("juegos", juegos)),
+                (600.0, 60.0),
+                38.0
+            )
+            .as_deref(),
+            Some("otra")
+        );
+        // Sin anterior y dos pestañas solapadas a mano bajo el
+        // puntero: solo una, la que se dibuja encima (la última).
+        let a = Rect::new(100.0, 50.0, 300.0, 38.0);
+        let b = Rect::new(150.0, 50.0, 300.0, 38.0);
+        assert_eq!(
+            ganadora_overlay(&[("a", a), ("b", b)], None, (200.0, 60.0), 38.0).as_deref(),
+            Some("b")
+        );
+        // Una sola candidata sin anterior: ella.
+        assert_eq!(
+            ganadora_overlay(&[("a", a)], None, (200.0, 60.0), 38.0).as_deref(),
+            Some("a")
+        );
+        // Sin candidatas (puntero fuera de todas): ninguna; la
+        // anterior vuelve a su pestaña.
+        assert_eq!(
+            ganadora_overlay(&[], Some(("juegos", juegos)), (900.0, 900.0), 38.0),
+            None
+        );
     }
 
     #[test]

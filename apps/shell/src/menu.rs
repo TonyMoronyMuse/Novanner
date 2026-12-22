@@ -19,6 +19,13 @@
 //! menú que dibuja Novanner: no se toca el registro de terceros,
 //! así que en el Explorer original siguen saliendo. En los menús
 //! de archivos/carpetas las entradas de Windows no se filtran.
+//!
+//! Novanner 0.7.9: el submenú «Añadir widget» va uno a uno: los
+//! ocho widgets propios llevan su id `anadir-widget.<tipo>` y
+//! cada widget de plugin instalado su id dinámico
+//! `anadir-widget.plugin-<id>` (clave owned, `Entry::IconOwned`).
+//! Si se apagan todos, el submenú queda vacío y `filtrar` lo
+//! quita entero, sin separadores huérfanos.
 
 use std::sync::Arc;
 
@@ -60,6 +67,10 @@ pub enum Entry {
     Item(&'static str, u32, String),
     /// An item with a Material Symbols icon.
     Icon(&'static str, u32, String, char),
+    /// 0.7.9: como `Icon`, con clave dinámica owned (un widget
+    /// de plugin en «Añadir widget»: su id depende de lo
+    /// instalado, no es del catálogo estático).
+    IconOwned(String, u32, String, char),
     /// An item with a check mark when `true`.
     Check(&'static str, u32, String, bool),
     Separator,
@@ -68,9 +79,10 @@ pub enum Entry {
 }
 
 impl Entry {
-    fn clave(&self) -> &'static str {
+    fn clave(&self) -> &str {
         match self {
             Entry::Item(clave, ..) | Entry::Icon(clave, ..) | Entry::Check(clave, ..) => clave,
+            Entry::IconOwned(clave, ..) => clave,
             Entry::SubIcon(clave, ..) => clave,
             Entry::Separator => "",
         }
@@ -173,7 +185,7 @@ fn nodes(entries: &[Entry], offset: u32) -> Vec<Node> {
         .iter()
         .map(|entry| match entry {
             Entry::Item(_, id, label) => Node::item(id + offset, label.clone()),
-            Entry::Icon(_, id, label, glyph) => Node {
+            Entry::Icon(_, id, label, glyph) | Entry::IconOwned(_, id, label, glyph) => Node {
                 glyph: Some(*glyph),
                 ..Node::item(id + offset, label.clone())
             },
@@ -555,7 +567,7 @@ fn clean(label: &str) -> String {
 mod tests {
     use super::*;
 
-    fn claves(entries: &[Entry]) -> Vec<&'static str> {
+    fn claves(entries: &[Entry]) -> Vec<&str> {
         entries
             .iter()
             .map(|entry| match entry {
@@ -649,6 +661,105 @@ mod tests {
         assert_eq!(
             claves(&filtrar(&entries, &ocultas)),
             ["escritorio.organizar"]
+        );
+    }
+
+    #[test]
+    fn filtrar_anadir_widget_uno_a_uno_y_todos_apagados_oculta_la_entrada() {
+        // 0.7.9: el submenú real, con propios y de plugins.
+        let hijos = vec![
+            Entry::Icon("anadir-widget.clock", 600, "Reloj".into(), 'a'),
+            Entry::Icon("anadir-widget.music", 601, "Música".into(), 'b'),
+            Entry::Separator,
+            Entry::IconOwned(
+                "anadir-widget.plugin-pagina-web".into(),
+                1000,
+                "Página web".into(),
+                'c',
+            ),
+            Entry::IconOwned(
+                "anadir-widget.plugin-aplicacion".into(),
+                1001,
+                "Aplicación".into(),
+                'd',
+            ),
+        ];
+        let entries = vec![
+            Entry::SubIcon(
+                "escritorio.anadir-widget",
+                "Añadir widget".into(),
+                'e',
+                hijos,
+            ),
+            Entry::Icon("escritorio.editar", 1, "Editar".into(), 'f'),
+            Entry::Separator,
+            Entry::Icon("escritorio.ajustes", 8, "Ajustes".into(), 'g'),
+        ];
+        // Sin ocultas: todo, en su orden.
+        let out = filtrar(&entries, &[]);
+        let Entry::SubIcon(_, _, _, hijos) = &out[0] else {
+            panic!("añadir widget debe seguir");
+        };
+        assert_eq!(
+            claves(hijos),
+            [
+                "anadir-widget.clock",
+                "anadir-widget.music",
+                "|",
+                "anadir-widget.plugin-pagina-web",
+                "anadir-widget.plugin-aplicacion",
+            ]
+        );
+        // Apagar un propio y un plugin: fuera solo esos; el
+        // separador entre grupos se queda porque quedan hijos a
+        // ambos lados.
+        let ocultas: Vec<String> = ["anadir-widget.clock", "anadir-widget.plugin-aplicacion"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let out = filtrar(&entries, &ocultas);
+        let Entry::SubIcon(_, _, _, hijos) = &out[0] else {
+            panic!("añadir widget debe seguir");
+        };
+        assert_eq!(
+            claves(hijos),
+            [
+                "anadir-widget.music",
+                "|",
+                "anadir-widget.plugin-pagina-web"
+            ]
+        );
+        // Apagar todos los de plugin: sin separador colgando.
+        let ocultas: Vec<String> = [
+            "anadir-widget.plugin-pagina-web",
+            "anadir-widget.plugin-aplicacion",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        let out = filtrar(&entries, &ocultas);
+        let Entry::SubIcon(_, _, _, hijos) = &out[0] else {
+            panic!("añadir widget debe seguir");
+        };
+        assert_eq!(
+            claves(hijos),
+            ["anadir-widget.clock", "anadir-widget.music"]
+        );
+        // Todos apagados: la entrada «Añadir widget» desaparece
+        // entera, sin submenú vacío ni separadores huérfanos; el
+        // resto del menú queda como estaba.
+        let ocultas: Vec<String> = [
+            "anadir-widget.clock",
+            "anadir-widget.music",
+            "anadir-widget.plugin-pagina-web",
+            "anadir-widget.plugin-aplicacion",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        assert_eq!(
+            claves(&filtrar(&entries, &ocultas)),
+            ["escritorio.editar", "|", "escritorio.ajustes"]
         );
     }
 

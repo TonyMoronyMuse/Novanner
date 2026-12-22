@@ -21,7 +21,16 @@ import type { Texts } from "./i18n";
  * `windows.…` en el mismo `menuOcultas`). Apagar una solo la
  * oculta del menú que dibuja Novanner; no se toca el registro de
  * terceros. Las desactivadas bajan al final de su grupo (también
- * en este) y al reactivar vuelven a su sitio. */
+ * en este) y al reactivar vuelven a su sitio.
+ *
+ * 0.7.9: grupo «Añadir widget» con un interruptor por cada
+ * widget del submenú: los ocho propios en el catálogo y cada
+ * widget de plugin instalado (página web, aplicación y plugins
+ * de usuario, inventariados en vivo desde la lista de plugins)
+ * con id dinámico `anadir-widget.plugin-<id>`. Apagar uno solo
+ * lo quita del submenú; el ya puesto en el escritorio no se
+ * toca. Si se apagan todos, la entrada «Añadir widget»
+ * desaparece del menú. */
 
 export interface MenuEntry {
   id: string;
@@ -63,6 +72,19 @@ export const MENU_GROUPS: MenuGroup[] = [
     ],
   },
   {
+    id: "anadir-widget", es: "Añadir widget (submenú del escritorio)", en: "Add widget (desktop submenu)",
+    entries: [
+      e("anadir-widget.clock", "Reloj", "Clock"),
+      e("anadir-widget.music", "Música", "Music"),
+      e("anadir-widget.lyrics", "Letra", "Lyrics"),
+      e("anadir-widget.calendar", "Calendario", "Calendar"),
+      e("anadir-widget.notes", "Notas", "Notes"),
+      e("anadir-widget.system", "Sistema", "System"),
+      e("anadir-widget.claude", "Claude", "Claude"),
+      e("anadir-widget.visualizer", "Visualizador", "Visualizer"),
+    ],
+  },
+  {
     id: "widget", es: "Widgets", en: "Widgets",
     entries: [
       e("widget.estilo", "Estilo (submenú)", "Style (submenu)"),
@@ -93,6 +115,8 @@ export const MENU_GROUPS: MenuGroup[] = [
       e("caja.colocar-auto", "Colocar automáticamente", "Place automatically"),
       e("caja.bloquear", "Bloquear / Desbloquear", "Lock / Unlock"),
       e("caja.autoocultar", "Autoocultar / Mostrar siempre", "Auto-hide / Always show"),
+      e("caja.orientacion", "Orientación (submenú)", "Orientation (submenu)"),
+      e("caja.expandir", "Expandir hacia (submenú)", "Expand towards (submenu)"),
     ],
   },
   {
@@ -183,17 +207,60 @@ export function externasListadas(
   return [...externas, ...huerfanas];
 }
 
-export function MenuContextualCard({ t, es, ocultas, externas, onChange }: {
+/** 0.7.9: un widget de plugin instalado, para su interruptor en
+ * el grupo «Añadir widget». */
+export interface WidgetPlugin {
+  id: string;
+  nombre: string;
+}
+
+/** 0.7.9: el id dinámico de un widget de plugin, espejo de
+ * `id_widget_plugin` en menu_contextual.rs (el id del plugin ya
+ * es un slug válido: minúsculas, dígitos y guiones). */
+export function idWidgetPlugin(pluginId: string): string {
+  return `anadir-widget.plugin-${pluginId}`;
+}
+
+/** 0.7.9: las entradas de widget de plugin que se listan en el
+ * grupo «Añadir widget»: los plugins instalados en su orden,
+ * más los apagados que ya no están instalados (con su slug como
+ * etiqueta), para poder reactivarlos. Sin duplicados. */
+export function widgetsPluginListados(
+  plugins: WidgetPlugin[],
+  ocultas: ReadonlySet<string>,
+): MenuEntry[] {
+  const listados: MenuEntry[] = [];
+  const conocidos = new Set<string>();
+  for (const plugin of plugins) {
+    const id = idWidgetPlugin(plugin.id);
+    if (conocidos.has(id)) continue;
+    conocidos.add(id);
+    listados.push(e(id, plugin.nombre, plugin.nombre));
+  }
+  const huerfanas = [...ocultas]
+    .filter((id) => id.startsWith("anadir-widget.plugin-") && !conocidos.has(id))
+    .sort();
+  for (const id of huerfanas) {
+    listados.push(e(id, id.slice("anadir-widget.plugin-".length).replaceAll("-", " "),
+      id.slice("anadir-widget.plugin-".length).replaceAll("-", " ")));
+  }
+  return listados;
+}
+
+export function MenuContextualCard({ t, es, ocultas, externas, widgetsPlugin, onChange }: {
   t: Texts;
   es: boolean;
   /** Entradas apagadas (`menuOcultas`); ausente = todo visible. */
   ocultas?: string[];
   /** 0.7.8: entradas de Windows/otras apps inventariadas en vivo. */
   externas?: EntradaExterna[];
+  /** 0.7.9: widgets de plugins instalados, inventariados en vivo. */
+  widgetsPlugin?: WidgetPlugin[];
   onChange: (ocultas: string[]) => void;
 }) {
   const hidden = new Set(ocultas ?? []);
   const externasGrupo = externasListadas(externas ?? [], hidden);
+  const pluginGrupo = widgetsPluginListados(widgetsPlugin ?? [], hidden);
   const toggle = (id: string, visible: boolean) => {
     const next = new Set(hidden);
     if (visible) next.delete(id); else next.add(id);
@@ -201,6 +268,7 @@ export function MenuContextualCard({ t, es, ocultas, externas, onChange }: {
     // shell al guardar; ningún id apagado se pierde al tocar otro.
     const conocidas = [
       ...MENU_GROUPS.flatMap((group) => group.entries.map((entry) => entry.id)),
+      ...pluginGrupo.map((entry) => entry.id),
       ...externasGrupo.map((entry) => entry.id),
     ];
     onChange([
@@ -221,7 +289,15 @@ export function MenuContextualCard({ t, es, ocultas, externas, onChange }: {
       {MENU_GROUPS.map((group) => (
         <div key={group.id} className="menu-group">
           <h3 className="menu-group-title">{es ? group.es : group.en}</h3>
-          {ordenarEntradasMenu(group.entries, hidden).map((entry) => {
+          {ordenarEntradasMenu(
+            // 0.7.9: en «Añadir widget» van también los de
+            // plugins, en el mismo grupo: las desactivadas bajan
+            // al final de todo el grupo y al reactivar vuelven.
+            group.id === "anadir-widget"
+              ? [...group.entries, ...pluginGrupo]
+              : group.entries,
+            hidden,
+          ).map((entry) => {
             const label = es ? entry.es : entry.en;
             return (
               <Row key={entry.id} label={label}>

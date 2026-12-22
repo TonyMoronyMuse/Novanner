@@ -6,6 +6,94 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.7.9] — Novanner by TonyMorony
+
+### Español
+
+- **«Añadir widget» uno a uno**: en **Escritorio › Menú
+  contextual** hay un grupo nuevo, **Añadir widget**, con un
+  interruptor por cada widget del submenú: Reloj, Música,
+  Letra, Calendario, Notas, Sistema, Claude y Visualizador, y
+  también cada widget de plugin instalado (Página web,
+  Aplicación y los plugins de usuario que tengas,
+  inventariados en vivo). El submenú del clic derecho ahora
+  trae también los de plugins. Apagar uno lo quita solo del
+  submenú — el que ya tengas puesto en el escritorio no se
+  borra ni se oculta — y baja al final de su grupo en
+  Configuración, como las demás entradas; al reactivarlo
+  vuelve a su sitio. Si los apagas todos, la entrada
+  **Añadir widget** desaparece del menú, sin submenú vacío.
+  Cada uno se encuentra en el buscador y viaja en
+  exportar/importar configuración.
+- **Solo una categoría auto-ocultable expandida a la vez**:
+  al pasar el ratón a otra categoría, la que estaba expandida
+  se colapsa sola a su pestaña de siempre. Ya no se expanden
+  dos encimadas. Como en la 0.7.8, la expandida crece en su
+  mismo sitio, por encima de los widgets y de las demás
+  categorías, sin mover ninguna pestaña.
+- **Categorías en horizontal o vertical, y hacia qué lado se
+  expanden**: en el menú de clic derecho de cada categoría,
+  **Orientación** (Vertical, como siempre, u Horizontal: una
+  fila que crece a lo ancho) y **Expandir hacia** (Abajo,
+  Arriba, Izquierda o Derecha) para las auto-ocultables. Es
+  por categoría y se guarda con tu configuración, también en
+  exportar/importar. La expandida sigue saliendo en su sitio,
+  por encima de los widgets y de las demás categorías, sin
+  mover pestañas, solo una a la vez y sin salirse de la
+  pantalla, en los cuatro lados y en las dos orientaciones.
+- **Botón ⚙ solo el círculo**: el botón de configuración del
+  widget de página web ya no lleva el marco cuadrado oscuro
+  alrededor: fuera del círculo es transparente y se ve la
+  página, y el clic solo entra en el círculo. El engranaje,
+  su tamaño, el aviso de descargas y el panel quedan como
+  estaban.
+- **Uptime del panel**: «Encendido X» ahora dice «Desde el
+  último reinicio completo: X», porque con el Inicio rápido
+  de Windows ese tiempo cuenta desde el último reinicio
+  completo o apagado real, no desde que encendiste el PC.
+
+### English
+
+- **“Add widget” one by one**: under **Desktop › Context
+  menu** there is a new group, **Add widget**, with a switch
+  for every widget in the submenu: Clock, Music, Lyrics,
+  Calendar, Notes, System, Claude and Visualizer, plus every
+  installed plugin widget (web page, application and your own
+  plugins, inventoried live). The right-click submenu now
+  includes the plugin ones too. Turning one off only removes
+  it from the submenu — one already on your desktop is not
+  deleted or hidden — and sinks it to the end of its group in
+  Settings, like the other entries; turning it back on
+  returns it to its place. Turning them all off removes the
+  **Add widget** entry from the menu, with no empty submenu.
+  Each one is findable in search and travels in settings
+  export/import.
+- **Only one auto-hide category expanded at a time**: hovering
+  another category collapses the expanded one back to its
+  usual tab by itself. Two no longer expand on top of each
+  other. As in 0.7.8, the expanded one grows in its very
+  place, above the widgets and the other categories, without
+  moving any tab.
+- **Categories horizontal or vertical, and which way they
+  expand**: in each category's right-click menu,
+  **Orientation** (Vertical, as always, or Horizontal: a row
+  that grows wide) and **Expand towards** (Down, Up, Left or
+  Right) for auto-hide ones. It is per category and saved
+  with your settings, including export/import. The expanded
+  one still appears in its place, above the widgets and the
+  other categories, without moving tabs, only one at a time
+  and never off-screen, on all four sides and in both
+  orientations.
+- **⚙ button, just the circle**: the web page widget's
+  settings button no longer has the dark square frame around
+  it: outside the circle it is transparent and the page shows
+  through, and clicks only land on the circle. The gear, its
+  size, the download badge and the panel are unchanged.
+- **Dashboard uptime**: “Up X” now reads “Since the last
+  full restart: X”, because with Windows Fast Startup that
+  time counts from the last full restart or real shutdown,
+  not from when you switched the PC on.
+
 ## [0.7.8] — Novanner by TonyMorony
 
 ### Español

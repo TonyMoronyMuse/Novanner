@@ -33,13 +33,15 @@ const rustCatalog = readFileSync(
   path.join(repo, "crates/norbanner-config/src/menu_contextual.rs"), "utf8",
 );
 const rustIds = [...rustCatalog.split("#[cfg(test)]")[0]
-  .matchAll(/"([a-z-]+\.[a-z-]+)"/g)].map((m) => m[1]);
+  // Sin guión final: el prefijo dinámico "anadir-widget.plugin-"
+  // no es una entrada del catálogo.
+  .matchAll(/"([a-z-]+\.[a-z]+(?:-[a-z]+)*)"/g)].map((m) => m[1]);
 
-test("0.7.7 catálogo del menú: TS y Rust coinciden, 73 entradas", () => {
+test("0.7.7 catálogo del menú: TS y Rust coinciden, 83 entradas", () => {
   const tsIds = MENU_GROUPS.flatMap((g) => g.entries.map((e) => e.id));
   assert.deepEqual(tsIds, rustIds);
-  assert.equal(tsIds.length, 73);
-  assert.equal(new Set(tsIds).size, 73);
+  assert.equal(tsIds.length, 83);
+  assert.equal(new Set(tsIds).size, 83);
   for (const group of MENU_GROUPS) {
     assert.ok(group.es && group.en, group.id);
     for (const entry of group.entries) {
@@ -160,7 +162,8 @@ test("0.7.8 reactivar devuelve la entrada a su sitio original", () => {
   assert.deepEqual(group.entries.map((e) => e.id), original);
   // La tarjeta usa el orden nuevo y el buscador sigue por catálogo.
   const card = readFileSync(path.join(source, "MenuContextual.tsx"), "utf8");
-  assert.match(card, /ordenarEntradasMenu\(group\.entries, hidden\)\.map/);
+  assert.match(card, /ordenarEntradasMenu\(/);
+  assert.match(card, /group\.id === "anadir-widget"/);
   const app = readFileSync(path.join(source, "App.tsx"), "utf8");
   assert.match(app, /MENU_GROUPS\.flatMap/);
 });
@@ -213,4 +216,79 @@ test("0.7.8 externas: inventario + huérfanas apagadas, buscables", async () => 
   const es = JSON.parse(readFileSync(path.join(source, "i18n/es.json"), "utf8"));
   assert.match(es.contextMenuExternal, /Windows y otras aplicaciones/);
   assert.doesNotMatch(es.contextMenuNote, /no se pueden apagar/);
+});
+
+test("0.7.9 grupo Añadir widget completo: 8 propios en orden del submenú", () => {
+  const grupo = MENU_GROUPS.find((g) => g.id === "anadir-widget");
+  assert.ok(grupo, "grupo anadir-widget");
+  assert.match(grupo.es, /Añadir widget/);
+  assert.match(grupo.en, /Add widget/);
+  assert.deepEqual(grupo.entries.map((e) => e.id), [
+    "anadir-widget.clock", "anadir-widget.music", "anadir-widget.lyrics",
+    "anadir-widget.calendar", "anadir-widget.notes", "anadir-widget.system",
+    "anadir-widget.claude", "anadir-widget.visualizer",
+  ]);
+  assert.deepEqual(grupo.entries.map((e) => e.es), [
+    "Reloj", "Música", "Letra", "Calendario", "Notas", "Sistema",
+    "Claude", "Visualizador",
+  ]);
+  // Tras el grupo escritorio, que lleva la entrada padre.
+  assert.equal(MENU_GROUPS[1].id, "anadir-widget");
+  // Sin duplicados con el resto del catálogo.
+  const todos = MENU_GROUPS.flatMap((g) => g.entries.map((e) => e.id));
+  assert.equal(new Set(todos).size, todos.length);
+});
+
+test("0.7.9 widgets de plugin: inventario + huérfanos, desactivadas abajo", async () => {
+  const { widgetsPluginListados, idWidgetPlugin } = await load("MenuContextual.tsx", {
+    "./controls": { Card: () => null, Row: () => null, Toggle: () => null },
+  });
+  assert.equal(idWidgetPlugin("pagina-web"), "anadir-widget.plugin-pagina-web");
+  assert.equal(idWidgetPlugin("aplicacion"), "anadir-widget.plugin-aplicacion");
+  const instalados = [
+    { id: "pagina-web", nombre: "Página web" },
+    { id: "aplicacion", nombre: "Aplicación" },
+    { id: "mi-widget", nombre: "Mi widget" },
+    { id: "pagina-web", nombre: "Duplicado" },
+  ];
+  // Inventario en orden, sin duplicados.
+  assert.deepEqual(
+    widgetsPluginListados(instalados, new Set()).map((e) => e.id),
+    [
+      "anadir-widget.plugin-pagina-web",
+      "anadir-widget.plugin-aplicacion",
+      "anadir-widget.plugin-mi-widget",
+    ],
+  );
+  // Apagado uno ya desinstalado: se lista detrás con su slug
+  // para reactivarlo; las demás ocultas no se cuelan.
+  assert.deepEqual(
+    widgetsPluginListados(instalados, new Set([
+      "anadir-widget.plugin-viejo", "widget.quitar", "windows.new",
+    ])).map((e) => e.id).at(-1),
+    "anadir-widget.plugin-viejo",
+  );
+  // En el grupo, propios + plugins juntos: las desactivadas
+  // bajan al final de TODO el grupo y al reactivar vuelven.
+  const grupo = MENU_GROUPS.find((g) => g.id === "anadir-widget");
+  const completo = [...grupo.entries, ...widgetsPluginListados(instalados, new Set())];
+  const off = new Set(["anadir-widget.clock", "anadir-widget.plugin-pagina-web"]);
+  assert.deepEqual(ordenarEntradasMenu(completo, off).map((e) => e.id), [
+    ...completo.map((e) => e.id).filter((id) => !off.has(id)),
+    "anadir-widget.clock", "anadir-widget.plugin-pagina-web",
+  ]);
+  off.delete("anadir-widget.clock");
+  assert.equal(ordenarEntradasMenu(completo, off)[0].id, "anadir-widget.clock");
+  // Cableado: la tarjeta recibe los plugins instalados y el
+  // buscador los encuentra.
+  const app = readFileSync(path.join(source, "App.tsx"), "utf8");
+  assert.match(app, /widgetsPlugin=\{plugins\.map/);
+  assert.match(app, /widgetsPluginListados\(/);
+  const card = readFileSync(path.join(source, "MenuContextual.tsx"), "utf8");
+  assert.match(card, /group\.id === "anadir-widget"/);
+  // i18n es/en: la nota menciona el submenú uno a uno.
+  const es = JSON.parse(readFileSync(path.join(source, "i18n/es.json"), "utf8"));
+  const en = JSON.parse(readFileSync(path.join(source, "i18n/en.json"), "utf8"));
+  assert.match(es.contextMenuNote, /Añadir widget.*uno a uno/);
+  assert.match(en.contextMenuNote, /Add widget.*one by one/);
 });

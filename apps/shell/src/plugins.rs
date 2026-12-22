@@ -75,7 +75,8 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateEllipticRgn, CreateFontW,
+            CreatePen,
             CreateRoundRectRgn, CreateSolidBrush, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
             DeleteObject, DrawTextW, FillRect, InvalidateRect, PS_SOLID, RoundRect,
             RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SRCCOPY, SelectObject,
@@ -1056,7 +1057,16 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             (destino, item.rcItem, Default::default())
         };
         // Corners first with the bar surface, then the pill.
-        let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(colores.superficie)));
+        // 0.7.9: el chip ⚙ no pinta cuadrado: su fondo es su
+        // propio relleno y la región elíptica del popup recorta
+        // las esquinas (transparente de verdad, se ve la página),
+        // así que solo queda el círculo con su AA de GDI+.
+        let es_config = GetDlgCtrlID(item.hwndItem) as usize == ID_WEB_CONFIG;
+        let fondo = CreateSolidBrush(COLORREF(rgb_a_colorref(if es_config {
+            fill
+        } else {
+            colores.superficie
+        })));
         let _ = FillRect(hdc, &r, fondo);
         let _ = DeleteObject(fondo.into());
         // 0.6.5: píldora con antialiasing GDI+ (la RoundRect de GDI
@@ -1088,7 +1098,6 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
             (brush, pen, old_brush, old_pen)
         };
         // 0.6.6: the ⚙ button is a drawn gear, not text.
-        let es_config = GetDlgCtrlID(item.hwndItem) as usize == ID_WEB_CONFIG;
         if es_config {
             let dibujado = gdiplus_aa::engranaje(
                 hdc.0,
@@ -1116,10 +1125,14 @@ fn dibujar_boton(item: &DRAWITEMSTRUCT) {
                 // 0.6.7: the badge scales with the chosen ⚙ size.
                 let lado = (r.bottom - r.top) as f32;
                 let radio_badge = (lado * 0.15).clamp(4.0, lado * 0.18);
+                // 0.7.9: dentro del círculo (la región elíptica
+                // recortaría lo que salga): centro en la diagonal,
+                // tangente al borde interior.
+                let diag = (lado / 2.0 - radio_badge - 1.0) / std::f32::consts::SQRT_2;
                 gdiplus_aa::circulo(
                     hdc.0,
-                    r.right as f32 - radio_badge - 2.0,
-                    r.top as f32 + radio_badge + 2.0,
+                    (r.left + r.right) as f32 / 2.0 + diag,
+                    (r.top + r.bottom) as f32 / 2.0 - diag,
                     radio_badge,
                     colores.primario,
                     colores.superficie,
@@ -4520,6 +4533,25 @@ fn layout_controles_web(view: &mut View) {
         // sin la región dentada de la 0.6.4. Se reafirma en cada
         // layout por si el tema cambió el color del borde.
         esquinas_dwm(b.ventana);
+        // 0.7.9: solo el círculo. Con el panel cerrado el popup
+        // es el chip ⚙ y lleva una región elíptica: fuera del
+        // círculo es transparente de verdad (se ve la página, sin
+        // marco cuadrado del tema) y el clic solo entra en el
+        // círculo. Es una máscara binaria (sin alpha por píxel:
+        // el panel lleva controles hijos, que no componen en una
+        // ventana layered de alpha por píxel), pero el borde lo
+        // dibuja GDI+ con AA dentro de la región. Con el panel
+        // abierto se quita la región y quedan las esquinas DWM.
+        // Solo se toca aquí, cuando la firma de layout cambió:
+        // quieto no repinta ni parpadea.
+        if view.panel_abierto {
+            let _ = SetWindowRgn(b.ventana, None, true);
+        } else {
+            let region = CreateEllipticRgn(0, 0, vw + 1, vh + 1);
+            if !region.is_invalid() && SetWindowRgn(b.ventana, Some(region), true) == 0 {
+                let _ = DeleteObject(region.into());
+            }
+        }
         // 0.6.9: the ⚙/panel popup hides while editing too — the
         // marker is the whole card then, and no widget surface may
         // sit over the editor layer or its bar.

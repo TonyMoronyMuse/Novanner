@@ -53,6 +53,19 @@ const WIDGET_GLYPHS: [char; widgets::KINDS.len()] = [
     crate::icons::TERMINAL,
     crate::icons::GRAPHIC_EQ,
 ];
+/// 0.7.9: ids del catálogo del menú contextual de cada tipo, en
+/// `widgets::KINDS` order (grupo `anadir-widget` de
+/// `norbanner_config::menu_contextual`, mismo orden).
+const WIDGET_MENU_IDS: [&str; widgets::KINDS.len()] = [
+    "anadir-widget.clock",
+    "anadir-widget.music",
+    "anadir-widget.lyrics",
+    "anadir-widget.calendar",
+    "anadir-widget.notes",
+    "anadir-widget.system",
+    "anadir-widget.claude",
+    "anadir-widget.visualizer",
+];
 
 /// Vertical tilt presets of the widget menu: degrees and their words.
 const PITCHES: [(f32, &str); 5] = [
@@ -1842,8 +1855,16 @@ impl App {
         else {
             return;
         };
-        // A notch of the wheel moves a row; the layout clamps the rest.
-        let step = -delta as f32 / 120.0 * widgets::icon_cell(self.config.desktop.icon_size_px()).1;
+        // A notch of the wheel moves a row (a column in a
+        // horizontal category, 0.7.9); the layout clamps the rest.
+        let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let horizontal = self
+            .config
+            .desktop
+            .fences
+            .get(&key)
+            .is_some_and(|f| f.horizontal());
+        let step = -delta as f32 / 120.0 * if horizontal { cell.0 } else { cell.1 };
         let offset = self.fence_scroll.entry(key).or_insert(0.0);
         *offset = (*offset + step).max(0.0);
         self.desks[i].dirty = true;
@@ -2227,17 +2248,50 @@ impl App {
             "Claude",
             word("visualizer"),
         ];
+        // 0.7.9: el submenú «Añadir widget» completo: los ocho
+        // propios con su id y, tras un separador, cada widget de
+        // plugin instalado y activo (página web, aplicación y
+        // plugins de usuario), inventariado en vivo como en la
+        // barra del editor. Apagar uno en Configuración lo quita
+        // de aquí (filtrar, en menu.rs); si se apagan todos, la
+        // entrada entera desaparece. Los ya puestos no se tocan.
+        // (id del plugin, clave del menú, nombre visible)
+        let plugin_widgets: Vec<(String, String, String)> = self
+            .plugins
+            .manifests()
+            .iter()
+            .filter(|m| !self.config.plugins_desactivados.contains(&m.id))
+            .filter_map(|m| {
+                norbanner_config::menu_contextual::id_widget_plugin(&m.id)
+                    .map(|clave| (m.id.clone(), clave, m.nombre.clone()))
+            })
+            .collect();
+        let mut anadir: Vec<Entry> = names
+            .iter()
+            .zip(WIDGET_GLYPHS)
+            .zip(WIDGET_MENU_IDS)
+            .enumerate()
+            .map(|(n, ((name, glyph), clave))| {
+                Entry::Icon(clave, 600 + n as u32, (*name).into(), glyph)
+            })
+            .collect();
+        if !plugin_widgets.is_empty() {
+            anadir.push(Entry::Separator);
+            for (n, (_id, clave, nombre)) in plugin_widgets.iter().enumerate() {
+                anadir.push(Entry::IconOwned(
+                    clave.clone(),
+                    1000 + n as u32,
+                    nombre.clone(),
+                    crate::icons::APPS,
+                ));
+            }
+        }
         let entries = vec![
             Entry::SubIcon(
                 "escritorio.anadir-widget",
                 word("add_widget").into(),
                 crate::icons::APPS,
-                names
-                    .iter()
-                    .zip(WIDGET_GLYPHS)
-                    .enumerate()
-                    .map(|(n, (name, glyph))| Entry::Icon("", 600 + n as u32, (*name).into(), glyph))
-                    .collect(),
+                anadir,
             ),
             Entry::Icon(
                 "escritorio.editar",
@@ -2322,6 +2376,12 @@ impl App {
             n if (600..600 + widgets::KINDS.len() as u32).contains(&n) => {
                 let kind = widgets::KINDS[(n - 600) as usize].to_string();
                 self.perform(Action::Desk(Desk::Add(kind, self.desk_number(i))));
+            }
+            // 0.7.9: un widget de plugin del submenú, como en la
+            // barra del editor.
+            n if (1000..1000 + plugin_widgets.len() as u32).contains(&n) => {
+                let plugin = plugin_widgets[(n - 1000) as usize].0.clone();
+                self.perform(Action::Desk(Desk::AddPlugin(plugin, self.desk_number(i))));
             }
             1 => self.perform(Action::Desk(Desk::Edit(!self.desk_editing))),
             3 => {

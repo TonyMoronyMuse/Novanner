@@ -22,7 +22,7 @@ import { Desinstalar } from "./Desinstalar";
 import { RendimientoPage } from "./RendimientoExtra";
 import { Gaming } from "./Gaming";
 import { SubTabs, TARGET_SUBTAB, type SubTab } from "./SubTabs";
-import { MENU_GROUPS, MenuContextualCard, externasListadas } from "./MenuContextual";
+import { MENU_GROUPS, MenuContextualCard, externasListadas, widgetsPluginListados } from "./MenuContextual";
 import novannerLogo from "./assets/novanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "gaming" | "plugins" | "general" | "pluginsft" | "desinstalar" | "about";
@@ -640,6 +640,18 @@ export function App() {
       target: "menu-contextual",
       keywords: `menu contextual clic derecho right click windows externa ${entry.id} ${entry.label}`,
     })),
+    // 0.7.9: los widgets de plugin de «Añadir widget» también
+    // se buscan, incluidos los apagados ya desinstalados.
+    ...widgetsPluginListados(
+      plugins.map((plugin) => ({ id: plugin.id, nombre: plugin.nombre })),
+      new Set(config?.menuOcultas ?? []),
+    ).map((entry) => ({
+      section: "desktop" as Section,
+      label: entry.es,
+      hint: `${t.contextMenu} · ${es ? "Añadir widget" : "Add widget"}`,
+      target: "menu-contextual",
+      keywords: `menu contextual clic derecho right click anadir widget add plugin ${entry.id} ${entry.es}`,
+    })),
     // 0.7.7: las subpestañas también se buscan por su nombre.
     ...([
       ["wallpaper", "galeria", t.tabGallery], ["wallpaper", "animado", t.tabAnimated],
@@ -1003,6 +1015,7 @@ export function App() {
       </> },
       { id: "menu", label: t.contextMenu, icon: "M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01", content: <>
       <MenuContextualCard t={t} es={es} ocultas={config.menuOcultas} externas={menuExternas}
+        widgetsPlugin={plugins.map((plugin) => ({ id: plugin.id, nombre: plugin.nombre }))}
         onChange={(menuOcultas) => change({ menuOcultas })} />
       </> },
     ]),

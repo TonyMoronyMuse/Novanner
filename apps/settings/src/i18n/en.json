@@ -482,7 +482,7 @@
   "pluginsFtRemoveError": "Could not remove the plugin",
   "contextMenu": "Context menu",
   "contextMenuHint": "Choose which entries appear in right-click menus: Novanner's own and, at the end, Windows' and other apps' on the desktop. Turning one off removes it from the menu and sinks it to the end of its group; everything on is the usual behaviour.",
-  "contextMenuNote": "At the end are the entries Windows and other apps add to the desktop right-click menu (Terminal, Git Bash, New, Display settings…), inventoried live: turning one off only hides it from Novanner's menu, without touching those apps' registry entries, so it still shows in the original Explorer. A submenu's values (styles, colours, fonts, categories…) are not one by one either: the whole submenu turns off. An empty submenu is not shown.",
+  "contextMenuNote": "The “Add widget” submenu is one by one: every built-in widget and every installed plugin widget (web page, application and your own) has its switch; turning one off only removes it from the submenu, without touching one already on your desktop, and turning them all off removes the entry. At the end are the entries Windows and other apps add to the desktop right-click menu (Terminal, Git Bash, New, Display settings…), inventoried live: turning one off only hides it from Novanner's menu, without touching those apps' registry entries, so it still shows in the original Explorer. Other submenu values (styles, colours, fonts, categories…) are not one by one: the whole submenu turns off. An empty submenu is not shown.",
   "contextMenuShowAll": "Show everything",
   "contextMenuExternal": "Windows and other apps (desktop right-click)",
   "tabGallery": "Gallery",

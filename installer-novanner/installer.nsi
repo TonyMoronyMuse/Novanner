@@ -1,6 +1,7 @@
 ; Instalador de Novanner by TonyMorony (proyecto aparte, basado en
 ; Norbanner de NobodyNot543, MIT).
 ;
+; 0.7.9: Submenu Anadir widget uno a uno (propios + plugins), solo una categoria auto-ocultable expandida a la vez, orientacion horizontal/vertical y lado de expansion por categoria, boton de configuracion web solo el circulo.
 ; 0.7.8: Menu contextual (desactivadas abajo + entradas de Windows/otras apps) y categorias auto-ocultables overlay sin saltos.
 ; 0.7.7: menu contextual configurable, subpestanas en secciones largas y tecla Windows sin destello de Inicio.
 ; 0.7.6: modo ligero Auto/Ligero/Completo para PCs sin GPU dedicada o poco potentes.
@@ -44,15 +45,15 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Novanner by TonyMorony"
-!define VERSION "0.7.8"
+!define VERSION "0.7.9"
 !define PUBLISHER "TonyMorony"
 !define RELDIR "..\target\x86_64-pc-windows-msvc\release"
 
 Name "${PRODUCT}"
-OutFile "..\Novanner-by-TonyMorony_0.7.8_x64-setup.exe"
+OutFile "..\Novanner-by-TonyMorony_0.7.9_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Novanner"
 InstallDirRegKey HKCU "Software\NovannerByTonyMorony" "InstallDir"
-VIProductVersion "0.7.8.0"
+VIProductVersion "0.7.9.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
