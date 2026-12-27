@@ -6,6 +6,60 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.8.8] — Novanner by TonyMorony
+
+### Español
+
+- **Vigilancia de la ventana «Buscar» (SearchHost)**. En la PC de
+  Tony, Buscar seguía saliendo (7 procesos, unos 132 MB) pese al
+  ajuste de 0.8.7: Windows relanza SearchHost y volvía a residente.
+  Ahora, mientras el ajuste «Ventana Buscar de Windows apagada»
+  siga aplicado, Novanner revisa cada 2 segundos y termina solo
+  SearchHost.exe (nombre exacto y ruta dentro de SystemApps
+  verificada; un impostor en otra carpeta no se toca), nunca
+  Explorer ni ningún otro proceso, sin tocar archivos del sistema
+  ni claves Policies y con CPU despreciable. No hay que reaplicar
+  nada: si el ajuste ya estaba aplicado, la vigilancia arranca sola
+  al abrir Novanner; Restaurar devuelve los valores anteriores
+  exactos y apaga la vigilancia en la siguiente revisión. Cada
+  desaparición queda en `novanner.log` como línea `buscar:` (con
+  freno de un aviso por minuto). Si invocas la búsqueda de Windows
+  (Win+S), la ventanita puede asomar un instante y desaparece.
+  Instalar encima de 0.8.7 no borra configuración, widgets ni
+  sesiones; el autostart robusto de 0.8.5 queda intacto.
+- Originales revisados: Bear Performance sigue en 0.5.3 (86b2f1d).
+  Norbanner avanzó de 0.2.23 a 0.2.40 (88bda82) desde la última
+  integración; NO se integra en esta versión, queda pendiente de
+  la aprobación de Tony. SmartScreen seguirá en rojo («Editor
+  desconocido») por la firma autofirmada, y Defender podría repetir
+  la cuarentena: no se promete lo contrario.
+
+### English
+
+- **Windows Search window (SearchHost) watch**. On Tony's PC,
+  Search kept showing up (7 processes, about 132 MB) despite the
+  0.8.7 tweak: Windows relaunches SearchHost and it became
+  resident again. Now, while the "Windows Search window off" tweak
+  stays applied, Novanner checks every 2 seconds and terminates
+  only SearchHost.exe (exact name and verified SystemApps path; an
+  impostor in another folder is not touched), never Explorer or
+  any other process, without touching system files or Policies
+  keys and with negligible CPU. Nothing needs re-applying: if the
+  tweak was already applied, the watch starts by itself when
+  Novanner opens; Restore returns the exact previous values and
+  turns the watch off on the next check. Each disappearance is
+  noted in `novanner.log` as a `buscar:` line (throttled to one
+  note per minute). If you invoke Windows Search (Win+S), the
+  window may peek for a moment and then disappears. Installing
+  over 0.8.7 keeps settings, widgets and sessions; the robust
+  0.8.5 autostart stays intact.
+- Originals checked: Bear Performance is still 0.5.3 (86b2f1d).
+  Norbanner moved from 0.2.23 to 0.2.40 (88bda82) since the last
+  integration; it is NOT integrated in this release and awaits
+  Tony's approval. SmartScreen will still show red ("Unknown
+  publisher") for the self-signed certificate, and Defender could
+  quarantine again: the opposite is not promised.
+
 ## [0.8.7] — Novanner by TonyMorony
 
 ### Español

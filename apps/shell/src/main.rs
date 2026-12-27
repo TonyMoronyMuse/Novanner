@@ -27,6 +27,7 @@ mod arranque;
 mod app;
 mod backdrop;
 mod bluetooth;
+mod buscar_guard;
 mod desktop;
 mod draft;
 mod dragdrop;
@@ -247,6 +248,9 @@ fn run(recovered: Option<u32>, autostart_launch: bool) -> Result<()> {
     norbanner_shell::log::line("shell starting");
     // FPS/crosshair overlays (off unless config enables them).
     gaming_overlay::start();
+    // 0.8.8: si el ajuste «Ventana Buscar apagada» sigue aplicado,
+    // SearchHost no vuelve a quedarse residente.
+    buscar_guard::start();
     let mut message = MSG::default();
     // Ensure the UI thread has a message queue before a console control event
     // can post WM_QUIT to it.
